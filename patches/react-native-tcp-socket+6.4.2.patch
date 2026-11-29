@@ -172,10 +172,16 @@ index 7511570..a660f49 100644
          }
      }
 diff --git a/node_modules/react-native-tcp-socket/android/src/main/java/com/asterinet/react/tcpsocket/TcpSocketModule.java b/node_modules/react-native-tcp-socket/android/src/main/java/com/asterinet/react/tcpsocket/TcpSocketModule.java
-index 121edb4..d451afc 100644
+index 121edb4..d5ffd09 100644
 --- a/node_modules/react-native-tcp-socket/android/src/main/java/com/asterinet/react/tcpsocket/TcpSocketModule.java
 +++ b/node_modules/react-native-tcp-socket/android/src/main/java/com/asterinet/react/tcpsocket/TcpSocketModule.java
-@@ -64,4 +64,20 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
+@@ -39,4 +39,5 @@ import java.util.concurrent.CountDownLatch;
+ import java.util.concurrent.ExecutorService;
+ import java.util.concurrent.Executors;
++import java.util.concurrent.RejectedExecutionException;
+ import java.util.concurrent.ScheduledThreadPoolExecutor;
+ import java.util.concurrent.TimeUnit;
+@@ -64,4 +65,36 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
      }
 
 +    @Override
@@ -194,15 +200,38 @@ index 121edb4..d451afc 100644
 +        super.invalidate();
 +    }
 +
++    private void runSocketTask(final int id, final Runnable operation) {
++        try {
++            executorService.execute(() -> {
++                try {
++                    operation.run();
++                } catch (IllegalArgumentException e) {
++                    // Invalidation can clear the socket map after a close has been dequeued.
++                    if (!executorService.isShutdown()) tcpEvtListener.onError(id, e);
++                }
++            });
++        } catch (RejectedExecutionException e) {
++            // A native call can arrive while this runtime's pool is shutting down.
++            if (!executorService.isShutdown()) tcpEvtListener.onError(id, e);
++        }
++    }
++
      @Override
      public @NonNull
-@@ -89,4 +105,5 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
+@@ -82,5 +115,5 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
+     @ReactMethod
+     public void connect(@NonNull final Integer cId, @NonNull final String host, @NonNull final Integer port, @NonNull final ReadableMap options) {
+-        executorService.execute(new Runnable() {
++        runSocketTask(cId, new Runnable() {
+             @Override
+             public void run() {
+@@ -89,4 +122,5 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
                      return;
                  }
 +                TcpSocketClient client = null;
                  try {
                      // Get the network interface
-@@ -96,11 +113,18 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
+@@ -96,11 +130,18 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
                      final String iotDeviceHost = options.hasKey("host") ? options.getString("host") : null;
                      selectNetwork(iface, localAddress, iotDeviceHost);
 -                    TcpSocketClient client = new TcpSocketClient(tcpEvtListener, cId, null);
@@ -223,7 +252,28 @@ index 121edb4..d451afc 100644
 +                    if (client != null) client.destroy();
                  }
              }
-@@ -176,4 +200,10 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
+@@ -138,5 +179,5 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
+     @ReactMethod
+     public void end(final Integer cId) {
+-        executorService.execute(new Runnable() {
++        runSocketTask(cId, new Runnable() {
+             @Override
+             public void run() {
+@@ -156,5 +197,5 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
+     @ReactMethod
+     public void close(final Integer cId) {
+-        executorService.execute(new Runnable() {
++        runSocketTask(cId, new Runnable() {
+             @Override
+             public void run() {
+@@ -170,5 +211,5 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
+     @ReactMethod
+     public void listen(final Integer cId, final ReadableMap options) {
+-        executorService.execute(new Runnable() {
++        runSocketTask(cId, new Runnable() {
+             @Override
+             public void run() {
+@@ -176,4 +217,10 @@ public class TcpSocketModule extends ReactContextBaseJavaModule {
                      TcpSocketServer server = new TcpSocketServer(mReactContext, socketMap, tcpEvtListener, cId, options);
                      socketMap.put(cId, server);
 +                    if (executorService.isShutdown()) {
