@@ -6,6 +6,7 @@ import com.facebook.react.bridge.*
 import com.facebook.react.uimanager.ViewManager
 import computer.iroh.*
 import kotlinx.coroutines.*
+import kotlin.use as useHandle
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -47,16 +48,17 @@ class IrohModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(
                 // A bind can finish after close. Keep its native handle until we can
                 // either publish it or await shutdown, even when its caller was cancelled.
                 withContext(NonCancellable) {
-                    val endpoint = try { Endpoint.bind(EndpointOptions(
+                    val options = EndpointOptions(
                         preset = if (discovery) presetN0() else presetMinimal(),
                         secretKey = key, alpns = emptyList(), relayMode = mode,
-                    )) } finally { key.fill(0) }
+                    )
+                    val endpoint = try { Endpoint.bind(options) } finally { key.fill(0); options.destroy() }
                     if (!job.isActive) {
                         shutdownEndpoint(endpoint)
                         error("Iroh endpoint closed")
                     }
                     endpoints[id] = endpoint
-                    endpoint.id().toString()
+                    endpoint.id().useHandle { it.toString() }
                 }
             } finally { binding.remove(id, job) }
         }
@@ -67,41 +69,53 @@ class IrohModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(
             dialing[id] = owner to job
             try {
                 val endpoint = endpoints[owner] ?: error("Iroh endpoint is closed")
-                val conn = endpoint.connect(EndpointAddr(EndpointId.fromString(peer), relay.ifEmpty { null }, strings(addresses)), "beignet/bolt8/1".toByteArray())
+                val address = EndpointId.fromString(peer).useHandle { EndpointAddr(it, relay.ifEmpty { null }, strings(addresses)) }
+                val conn = address.useHandle { endpoint.connect(it, "beignet/bolt8/1".toByteArray()) }
+                var opened: BiStream? = null
                 try {
                     conn.setMaxConcurrentBiStreams(0u)
                     conn.setMaxConcurrentUniStreams(0u)
                     val stream = conn.openBi()
+                    opened = stream
                     currentCoroutineContext().ensureActive()
                     if (endpoints[owner] !== endpoint) error("Iroh endpoint closed")
                     links[id] = Link(owner, conn, stream)
                     // Already advertised stream credits cannot be withdrawn. Reject any extra stream.
-                    scope.launch { try { conn.acceptBi(); conn.close(1, "Unexpected stream".toByteArray()) } catch (_: Exception) {} }
-                    scope.launch { try { conn.acceptUni(); conn.close(1, "Unexpected stream".toByteArray()) } catch (_: Exception) {} }
+                    scope.launch { try { conn.acceptBi().close(); conn.close(1, "Unexpected stream".toByteArray()) } catch (_: Exception) {} }
+                    scope.launch { try { conn.acceptUni().close(); conn.close(1, "Unexpected stream".toByteArray()) } catch (_: Exception) {} }
                     null
-                } catch (e: Exception) { conn.close(0, byteArrayOf()); throw e }
+                } catch (e: Exception) { releaseLink(conn, opened); throw e }
             } finally { dialing.remove(id, owner to job) }
         }
     }
     @ReactMethod fun read(id: String, limit: Double, promise: Promise) { run(promise) {
         require(limit >= 1 && limit <= 65536 && limit == limit.toInt().toDouble())
-        Base64.encodeToString(link(id).stream.recv().read(limit.toInt().toUInt()), Base64.NO_WRAP)
+        Base64.encodeToString(link(id).stream.recv().useHandle { it.read(limit.toInt().toUInt()) }, Base64.NO_WRAP)
     } }
     @ReactMethod fun write(id: String, data: String, promise: Promise) { run(promise) {
         require(data.length <= 350000)
-        link(id).stream.send().writeAll(Base64.decode(data, Base64.NO_WRAP)); null
+        link(id).stream.send().useHandle { it.writeAll(Base64.decode(data, Base64.NO_WRAP)) }; null
     } }
     @ReactMethod fun closed(id: String, promise: Promise) { run(promise) { links[id]?.connection?.closed(); null } }
     @ReactMethod fun diagnostics(id: String, promise: Promise) { run(promise) {
         val conn = link(id).connection
         val path = conn.paths().firstOrNull { it.isSelected }
-        JSONObject().put("endpointId", conn.remoteId().toString())
+        JSONObject().put("endpointId", conn.remoteId().useHandle { it.toString() })
             .put("path", if (path?.isIp == true) "direct" else if (path?.isRelay == true) "relay" else "unknown")
             .apply { path?.let { put("rttMs", it.rttMs.toDouble()) } }.toString()
     } }
+    private fun releaseLink(connection: Connection, stream: BiStream?) {
+        try {
+            connection.close(0, byteArrayOf())
+        } finally {
+            stream?.close()
+            connection.close()
+        }
+    }
+
     private fun closeLink(id: String) {
         dialing.remove(id)?.second?.cancel()
-        links.remove(id)?.connection?.close(0, byteArrayOf())
+        links.remove(id)?.let { releaseLink(it.connection, it.stream) }
     }
     @ReactMethod fun closeConnection(id: String, promise: Promise) { run(promise) { closeLink(id); null } }
     @ReactMethod fun closeEndpoint(id: String, promise: Promise) { run(promise) {
@@ -124,7 +138,9 @@ class IrohModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(
 
     private suspend fun shutdownEndpoint(endpoint: Endpoint) {
         try {
-            withContext(NonCancellable) { endpoint.shutdown() }
+            // shutdown() stops the protocol. The separate UniFFI close()
+            // drops the Rust handle owning the socket without waiting for GC.
+            withContext(NonCancellable) { endpoint.useHandle { it.shutdown() } }
         } catch (error: Exception) {
             endpointCloseFailed = true
             throw error
