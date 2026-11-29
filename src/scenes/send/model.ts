@@ -21,9 +21,9 @@ import { pubkyOf } from './pubky';
 
 type Balance = WalletSnapshot['balance'];
 
-function parsed(request: string) {
+function parsed(request: string, network?: string) {
   try {
-    return parsePayment(request.trim());
+    return parsePayment(request.trim(), { network });
   } catch {
     return null;
   }
@@ -34,8 +34,8 @@ function parsed(request: string) {
  * The same precedence prepareSend applies: the request's own amount, else the
  * amount of the Lightning invoice a Bitcoin link carries.
  */
-export function fixedAmount(request: string): number | null {
-  const payment = parsed(request);
+export function fixedAmount(request: string, network?: string): number | null {
+  const payment = parsed(request, network);
   if (!payment) return null;
   const sats =
     payment.kind === 'bolt11' || payment.kind === 'bolt12'
@@ -55,8 +55,11 @@ export function fixedAmount(request: string): number | null {
  * an envelope and nothing else, and on chain otherwise. A request that does
  * not read as one has no rail yet; the engine has the last word either way.
  */
-export function requestRail(request: string): GlyphName | null {
-  const payment = parsed(request);
+export function requestRail(
+  request: string,
+  network?: string,
+): GlyphName | null {
+  const payment = parsed(request, network);
   if (payment?.kind === 'bolt11' || payment?.kind === 'bolt12') return 'bolt';
   if (payment?.kind !== 'onchain') return null;
   if (payment.lightning) return 'bolt';
@@ -441,12 +444,12 @@ function failureOf(
  * brought by a link, or typed and left) by the parser the engine reads it
  * with, or null when it reads as a payment or is empty. A refused request
  * never takes the accepted look: it stays in the well with a cross
- * (REDESIGN.md 6, Engine errors). The engine still has the last word at
- * review, for what only it can know, such as the wallet's network. A pubky
+ * (REDESIGN.md 6, Engine errors). When the wallet's network is known, it
+ * also rejects requests for a different network at entry. A pubky
  * is not refused: it is taken, and looked up (`lookupFailure`).
  */
-export function requestRefusal(request: string): Failure | null {
-  const payment = parsed(request);
+export function requestRefusal(request: string, network?: string): Failure | null {
+  const payment = parsed(request, network);
   if (payment?.kind !== 'invalid' || pubkyOf(request)) return null;
   return failureOf(payment.code, payment.message, 'request', 'radish', [
     'cross',
@@ -505,26 +508,45 @@ export function reviewWaiting(
  * amount has one. Home draws the circle that lands on the review in this
  * look (`launchLook` in stage/layout), so the two agree.
  */
-export function reviewOpensLive(request: string): boolean {
+export function reviewOpensLive(request: string, network?: string): boolean {
   return (
     reviewWaiting(
       request,
-      requestRefusal(request) !== null,
-      fixedAmount(request) ?? 0,
+      requestRefusal(request, network) !== null,
+      fixedAmount(request, network) ?? 0,
     ) === null
   );
 }
 
 export function sendFailure(
   error: unknown,
-  context: { message: string; amountSats: number | null; balance?: Balance },
+  context: {
+    message: string;
+    amountSats: number | null;
+    balance?: Balance;
+    addressMax?: boolean;
+  },
 ): Failure {
   const code = errorCode(error);
+  // A max request supplies no amount. The core rejects a zero splice
+  // maximum as INVALID_AMOUNT, even if a valid amount is on the keypad.
+  if (context.addressMax && code === 'INVALID_AMOUNT') {
+    return failureOf(code, copy.send.noAddressMaximum, 'control', 'radish', [
+      'bang',
+    ]);
+  }
   const failure = (
     target: Failure['target'],
     tone: Failure['tone'],
     glyphs: GlyphName[],
-  ): Failure => failureOf(code, context.message, target, tone, glyphs);
+  ): Failure =>
+    failureOf(
+      code,
+      context.message,
+      context.addressMax && target === 'amount' ? 'control' : target,
+      tone,
+      glyphs,
+    );
   if (REFUSED.has(code) || REFUSED_FAMILY.test(code)) {
     return failure('request', 'radish', ['cross']);
   }
