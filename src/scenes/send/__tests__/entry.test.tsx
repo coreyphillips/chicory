@@ -14,6 +14,7 @@ import { copy } from '../../../design/copy';
 import { GLYPHS, HISTORY_GLYPH } from '../../../design/glyphs';
 import { palette } from '../../../design/palette';
 import { SendScreen } from '../../../screens/Send';
+import type { SendHandle } from '../../../screens/Send';
 import { shortRequest } from '../model';
 import {
   clearDiagnostics,
@@ -115,6 +116,32 @@ beforeEach(() => {
 });
 
 describe('a request the parser refuses', () => {
+  test.each(['scan', 'link', 'typed'])(
+    'a fixed mainnet request from a %s is refused at entry on regtest',
+    async source => {
+      const request = `bitcoin:${ADDRESS}?amount=0.000042`;
+      const ref = React.createRef<SendHandle>();
+      const prepareSend = jest.fn();
+      const quoteMax = jest.fn();
+      const tree = await draw(
+        { prepareSend, quoteMax },
+        { ref, network: 'regtest', initialRequest: source === 'link' ? request : '' },
+      );
+      if (source === 'scan') await act(async () => ref.current!.receive(request, 'camera'));
+      if (source === 'typed') {
+        await act(async () => well(tree)!.props.onChangeText(request));
+        await leave(tree);
+      }
+      expect(well(tree)!.props.value).toBe(request);
+      expect(alerts(tree)).toEqual([copy.send.wrongNetwork]);
+      expect(logged()).toContain('WRONG_NETWORK');
+      expect(find(tree, copy.send.review)).toBeUndefined();
+      expect(prepareSend).not.toHaveBeenCalled();
+      expect(quoteMax).not.toHaveBeenCalled();
+      await act(async () => tree.unmount());
+    },
+  );
+
   test('pasted, stays in the well with a cross, felt, said and logged, and is never a chip', async () => {
     jest.mocked(Clipboard.getString).mockResolvedValueOnce(LNURL);
     const tree = await draw();

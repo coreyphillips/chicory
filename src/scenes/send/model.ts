@@ -444,12 +444,12 @@ function failureOf(
  * brought by a link, or typed and left) by the parser the engine reads it
  * with, or null when it reads as a payment or is empty. A refused request
  * never takes the accepted look: it stays in the well with a cross
- * (REDESIGN.md 6, Engine errors). The engine still has the last word at
- * review, for what only it can know, such as the wallet's network. A pubky
+ * (REDESIGN.md 6, Engine errors). When the wallet's network is known, it
+ * also rejects requests for a different network at entry. A pubky
  * is not refused: it is taken, and looked up (`lookupFailure`).
  */
-export function requestRefusal(request: string): Failure | null {
-  const payment = parsed(request);
+export function requestRefusal(request: string, network?: string): Failure | null {
+  const payment = parsed(request, network);
   if (payment?.kind !== 'invalid' || pubkyOf(request)) return null;
   return failureOf(payment.code, payment.message, 'request', 'radish', [
     'cross',
@@ -508,12 +508,12 @@ export function reviewWaiting(
  * amount has one. Home draws the circle that lands on the review in this
  * look (`launchLook` in stage/layout), so the two agree.
  */
-export function reviewOpensLive(request: string): boolean {
+export function reviewOpensLive(request: string, network?: string): boolean {
   return (
     reviewWaiting(
       request,
-      requestRefusal(request) !== null,
-      fixedAmount(request) ?? 0,
+      requestRefusal(request, network) !== null,
+      fixedAmount(request, network) ?? 0,
     ) === null
   );
 }
