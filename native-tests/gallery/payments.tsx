@@ -244,10 +244,15 @@ const sends: Shot[] = [
   pubky('a pubky whose lookup failed', async () => {
     throw new LookupError('LOOKUP_FAILED', 'unreachable');
   }),
-  send('on a test network', () => ({
-    snapshot: fresh(),
-    steps: [...AMOUNT_4200, REVIEW],
-  })),
+  send('on a test network', () => {
+    const request = 'bcrt1qpg0xyjz3p06mkjy8mju437lezq57ad90yq0hq3';
+    return {
+      request,
+      snapshot: fresh(),
+      client: { prepareSend: async () => ratedReviewOf({ destination: request }) },
+      steps: [...AMOUNT_4200, REVIEW],
+    };
+  }),
   send('preparing', () => ({
     client: { prepareSend: never },
     steps: [...AMOUNT_4200, REVIEW],
