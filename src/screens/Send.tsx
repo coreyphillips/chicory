@@ -385,7 +385,7 @@ export function SendScreen({
   // and one the parser refuses stays in the well with its cross, so it never
   // takes the accepted look first.
   const [collapsed, setCollapsed] = useState(
-    () => initialRequest !== '' && !requestRefusal(initialRequest),
+    () => initialRequest !== '' && !requestRefusal(initialRequest, network),
   );
   // Without the overlay, the camera is a view inside this screen, so a typed
   // request or amount survives a scan that is cancelled or replaces it.
@@ -461,7 +461,7 @@ export function SendScreen({
   const askAgain = useRef<ReturnType<typeof setTimeout> | null>(null);
   const composeBusy = busy || queued || parked;
   const [failure, setFailure] = useState<Failure | null>(() =>
-    requestRefusal(initialRequest),
+    requestRefusal(initialRequest, network),
   );
   // Each refusal of the amount shakes it, the same one again included.
   const [amountShakes, setAmountShakes] = useState(0);
@@ -1137,7 +1137,7 @@ export function SendScreen({
     dropQuote();
     changeRequest(code);
     setScanning(false);
-    const refused = requestRefusal(code);
+    const refused = requestRefusal(code, network);
     if (refused) {
       refuse(refused);
       return false;
@@ -1243,7 +1243,7 @@ export function SendScreen({
     // refusal stands until the request changes.
     const again = key !== null && failure?.code === 'PUBKY_LOOKUP_FAILED';
     if (failure?.target === 'request' && !again) return;
-    const refused = requestRefusal(request);
+    const refused = requestRefusal(request, network);
     if (refused) {
       refuse(refused);
       return;

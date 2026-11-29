@@ -53,6 +53,10 @@ describe('a request', () => {
     const request = `bitcoin:${address}?lightning=${INVOICE}`;
     expect(fixedAmount(request, 'regtest')).toBeNull();
     expect(requestRail(request, 'regtest')).toBe('chain');
+    expect(requestRefusal(request, 'regtest')).toBeNull();
+    const fixed = `bitcoin:${ADDRESS}?amount=0.000042`;
+    expect(reviewOpensLive(fixed, 'regtest')).toBe(false);
+    expect(reviewOpensLive(fixed, 'mainnet')).toBe(true);
   });
 
   test('shows where it pays, its prefix whole, grouped and shortened in the middle', () => {

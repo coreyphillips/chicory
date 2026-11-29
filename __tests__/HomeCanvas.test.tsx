@@ -930,12 +930,9 @@ describe('the circle becomes the control it lands on', () => {
         launchLook('send', { live: reviewOpensLive(request), test: false }),
       );
     }
-    expect([PRICED, ADDRESS, 'lnbc1', ''].map(reviewOpensLive)).toEqual([
-      true,
-      false,
-      false,
-      false,
-    ]);
+    expect(
+      [PRICED, ADDRESS, 'lnbc1', ''].map(request => reviewOpensLive(request, 'mainnet')),
+    ).toEqual([true, false, false, false]);
     const receive = (receivableSats: number) => (
       <ReceiveScreen
         client={none}
@@ -1183,7 +1180,7 @@ describe('the circle becomes the control it lands on', () => {
   });
 
   test('on the canvas, Home is told the look of the control Send lands on', async () => {
-    const read = snapshotOf();
+    const read = snapshotOf({ wallet: { network: 'mainnet' } });
     const test = isTestNetwork(read.wallet.network);
     const tree = await mount(<OnCanvas read={read} />);
     await act(async () => stage.actions.openSend());
@@ -1387,7 +1384,7 @@ describe('a request that is held or already paid', () => {
     // The device pass (P12): a link to a held request, and to a paid one,
     // sent the circle in the live review's look to a review the held ring
     // and the paid mark never draw, over their history glyph for 270ms.
-    const read = snapshotOf();
+    const read = snapshotOf({ wallet: { network: 'mainnet' } });
     const opened = async (prefill: string) => {
       const tree = await mount(<OnCanvas read={read} />);
       await act(async () => stage.actions.openSend(prefill));
