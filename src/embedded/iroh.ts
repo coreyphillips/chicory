@@ -28,6 +28,9 @@ interface NativeIroh {
   closeConnection(id: string): Promise<void>;
   closeEndpoint(id: string): Promise<void>;
 }
+// PeerManager reuses its secretKey object when it retries a discarded factory.
+// A weak key keeps cleanup local to that identity without retaining key bytes.
+const retiringBindings = new WeakMap<Uint8Array, Promise<void>>();
 let serial = 0;
 const handle = () => `iroh-${Date.now()}-${++serial}`;
 
@@ -61,7 +64,7 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
   const sockets = new Set<IrohTransport>();
   let closed = false;
   let binding: Promise<string> | null = null;
-  let cleanup: Promise<void> = Promise.resolve();
+  let cleanup = retiringBindings.get(options.secretKey) ?? Promise.resolve();
   const bind = () => {
     if (!binding) {
       const current = owner;
@@ -83,6 +86,7 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
           // A retry reuses this owner and secret. Wait until native releases
           // even an endpoint whose bind completes after the deadline.
           cleanup = cleanup.then(() => native.closeEndpoint(current));
+          retiringBindings.set(options.secretKey, cleanup);
           cleanup.catch(() => {});
         },
       );
