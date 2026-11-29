@@ -5,6 +5,7 @@ import type { SqliteTally } from '../services/perf';
 
 export type Diagnostic = { phase: string; message: string; stack?: string };
 export type HostEvent =
+  | { type: 'quote'; id: string; snapshot: string }
   | { type: 'diagnostic'; event: Diagnostic }
   | { type: 'log'; event: Diagnostic }
   | { type: 'boot'; name: string; at: number; detail?: string }

@@ -34,6 +34,7 @@ import rs.craby.reactnativenitrotor.ReactNativeNitroTorPackage
 
 internal interface ChicoryWalletEngine : JavaScriptModule {
     fun receive(id: String, request: String)
+    fun quoteReply(id: String, response: String)
 }
 
 internal interface ChicoryWalletEvents : JavaScriptModule {
@@ -83,6 +84,10 @@ internal class WalletHostModule(
 
     @ReactMethod fun reply(id: String, response: String) {
         generation?.let { AndroidWallet.hosts.main.post { AndroidWallet.hosts.reply(it, id, response) } }
+    }
+
+    @ReactMethod fun quoteReply(id: String, response: String) {
+        if (generation == null) AndroidWallet.hosts.main.post { AndroidWallet.hosts.quoteReply(this, id, response) }
     }
 
     @ReactMethod fun notify(session: String, event: String) {
@@ -186,6 +191,17 @@ internal class WalletHosts(
 
     fun reply(token: Any, id: String, response: String) {
         if (generation === token) pending.remove(id)?.resolve(response)
+    }
+
+    // Returning a public quote must never start or reopen a wallet.
+    fun quoteReply(module: WalletHostModule, id: String, response: String) {
+        if (owner !== module || module.invalidated) return
+        try {
+            endpoint?.quoteReply(id, response)
+        } catch (_: Exception) {
+            // A retiring JS instance can detach before its invalidation reaches
+            // the main looper. An undelivered read-only quote has a deadline.
+        }
     }
 
     fun notify(token: Any, session: String, event: String) {

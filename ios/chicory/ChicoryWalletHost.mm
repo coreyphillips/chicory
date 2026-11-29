@@ -262,6 +262,15 @@ RCT_EXPORT_METHOD(notify:(NSString *)session event:(NSString *)event)
   }
 }
 
+// A late calculation may finish after the runtime closed. Only route to a
+// running wallet and let its session-scoped request ID select the recipient.
+RCT_EXPORT_METHOD(quoteReply:(NSString *)key response:(NSString *)response)
+{
+  if (!_engine && !_closed && _ready) {
+    [_factory.reactHost callFunctionOnJSModule:@"ChicoryWalletEngine" method:@"quoteReply" args:@[key, response]];
+  }
+}
+
 - (void)workerFailed:(WalletRuntimeDelegate *)worker reason:(NSString *)reason
 {
   if (worker == _worker) {

@@ -40,6 +40,16 @@ export function receiveWalletEvent(session: string, payload: string) {
   if (event.type === 'log') return appendDiagnostic(event.event);
   if (!listener) return;
   switch (event.type) {
+    case 'quote':
+      if (!listener.closing) {
+        return import('./priceSpliceQuote')
+          .then(({ priceSpliceQuote }) => priceSpliceQuote(event.snapshot))
+          .then(
+            quote => walletHost.quoteReply(event.id, JSON.stringify(quote)),
+            () => walletHost.quoteReply(event.id, 'null'),
+          );
+      }
+      return;
     case 'diagnostic':
       return listener.onDiagnostic?.(event.event);
     case 'boot':

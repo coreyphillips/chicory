@@ -512,6 +512,72 @@ describe('opening a device wallet', () => {
     }
   });
 
+  test('wallet quotes use a separate compute runtime and ignore a cancelled attempt and its late reply', async () => {
+    const worklets = require('react-native-worklets');
+    const create = jest
+      .spyOn(worklets, 'createWorkletRuntime')
+      .mockReturnValue({});
+    const price = jest.spyOn(worklets, 'runOnRuntimeAsync');
+    const { createPortableRuntime } = require('@beignet/portable-engine');
+    const {
+      calculateSpliceOutQuote,
+    } = require('@beignet/portable-engine/splice-out-quote');
+    const result = {
+      direction: 'out',
+      maxAmountSats: 299455,
+      spendableSats: 299817,
+      feeSats: 362,
+      reserveSats: 0,
+      commitmentCostSats: 183,
+    };
+    const api = await openDeviceWallet(
+      profile({ host: '127.0.0.1', port: 60001, tls: false }),
+    );
+    try {
+      const { runSpliceOutQuote } = createPortableRuntime.mock.lastCall[0];
+      let started!: () => void;
+      let finish!: (quote: typeof result) => void;
+      const calculating = new Promise<void>(resolve => {
+        started = resolve;
+      });
+      price.mockImplementationOnce(() => {
+        started();
+        return new Promise(resolve => {
+          finish = resolve;
+        });
+      });
+      const first = new AbortController();
+      const cancelled = runSpliceOutQuote('old snapshot', first.signal);
+      await calculating;
+      first.abort();
+      await expect(cancelled).rejects.toThrow('cancelled');
+      price.mockResolvedValueOnce(result);
+      const retry = runSpliceOutQuote(
+        'fresh snapshot',
+        new AbortController().signal,
+      );
+      finish({ ...result, maxAmountSats: 1 });
+      await expect(retry).resolves.toEqual(result);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(price.mock.calls.map(args => args.slice(1))).toEqual([
+        [calculateSpliceOutQuote, 'old snapshot'],
+        [calculateSpliceOutQuote, 'fresh snapshot'],
+      ]);
+      price.mockResolvedValueOnce({ direction: 'out' });
+      await expect(
+        runSpliceOutQuote('invalid result', new AbortController().signal),
+      ).rejects.toThrow('Could not price');
+      price.mockRejectedValueOnce(new Error('Worklet unavailable'));
+      await expect(
+        runSpliceOutQuote('failed', new AbortController().signal),
+      ).rejects.toThrow('Could not price');
+    } finally {
+      await api.close();
+      price.mockRestore();
+      create.mockRestore();
+    }
+  });
+
   test('the open Android wallet receives background and foreground state until it closes', async () => {
     const { AppState, Platform } = require('react-native');
     const originalOs = Platform.OS;

@@ -9,6 +9,9 @@ export function registerWalletEngine(
 ) {
   if (walletHost.isEngineRuntime) {
     registerCallableModule('ChicoryWalletEngine', () => ({
+      quoteReply(id: string, response: string) {
+        require('./walletQuote').finishWalletQuote(id, response);
+      },
       async receive(id: string, request: string) {
         let response: string;
         try {

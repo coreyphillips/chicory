@@ -3,6 +3,7 @@ import { openOwnedDeviceWallet, loadOwnedPreferences } from './deviceRuntime';
 import { setDiagnosticSink } from '../services/diagnosticLog';
 import { forwardWalletPerf } from '../services/perf';
 import { walletHost } from './walletHostNative';
+import { requestWalletQuote } from './walletQuote';
 import { failure } from './walletHostProtocol';
 import type { HostRequest, HostEvent } from './walletHostProtocol';
 
@@ -58,6 +59,7 @@ async function dispatch(message: HostRequest): Promise<unknown> {
           const wallet = await openOwnedDeviceWallet(
             message.settings,
             event => send({ type: 'diagnostic', event }),
+            (snapshot, signal) => requestWalletQuote(session, snapshot, signal),
             message.options,
           );
           active = { session, wallet };

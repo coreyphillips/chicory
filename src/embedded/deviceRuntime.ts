@@ -15,6 +15,7 @@ import { ensureTorReady, isOnionHost } from '../services/tor';
 import { markBoot } from '../services/perf';
 import type { DeviceSettings } from './deviceSettings';
 import { validateDeviceSettings } from './deviceSettings';
+import type { SpliceOutQuoteResult } from '@beignet/portable-engine/splice-out-quote';
 
 const LEGACY_SERVICE = 'com.beignet.wallet.embedded.settings';
 
@@ -179,11 +180,15 @@ function addedHost(body: unknown): string {
 /** Open the device vault and its single live node on the wallet thread. */
 export async function openOwnedDeviceWallet(
   settings: DeviceSettings,
-  onDiagnostic?: (event: {
+  onDiagnostic: (event: {
     phase: string;
     message: string;
     stack?: string;
   }) => void,
+  runSpliceOutQuote: (
+    snapshot: string,
+    signal: AbortSignal,
+  ) => Promise<SpliceOutQuoteResult>,
   options?: { existingOnly?: boolean; allowEmpty?: boolean },
 ) {
   validateDeviceSettings(settings);
@@ -304,6 +309,7 @@ export async function openOwnedDeviceWallet(
     engine = await createPortableRuntime({
       ...runtimeStorage,
       socketFactory,
+      runSpliceOutQuote,
       ...(settings.transport === 'native'
         ? {
             iroh: { factory: createNativeIrohEndpoint, discovery: false },

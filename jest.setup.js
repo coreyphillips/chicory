@@ -97,6 +97,7 @@ jest.mock('./src/embedded/walletHostNative', () => ({
     isEngineRuntime: false,
     dispatch: jest.fn(payload => require('./src/embedded/walletEngineServer').handleEngineMessage(payload)),
     notify: (session, event) => require('./src/embedded/client').receiveWalletEvent(session, event),
+    quoteReply: (id, reply) => require('./src/embedded/walletQuote').finishWalletQuote(id, reply),
     claimTorStart: () => true,
   },
 }));
