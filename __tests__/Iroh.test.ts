@@ -165,6 +165,64 @@ test('a resume bind that times out during cleanup cannot start later', async () 
   await endpoint.close();
 });
 
+test('a discarded initial bind drains before another factory for the same wallet retries', async () => {
+  jest.useFakeTimers();
+  bridge.bind.mockImplementationOnce(pending);
+  let release!: () => void;
+  bridge.closeEndpoint.mockImplementationOnce(
+    () =>
+      new Promise<void>(resolve => {
+        release = resolve;
+      }),
+  );
+  const abandoned = createNativeIrohEndpoint({ secretKey: key });
+  const rejected = abandoned.catch(error => error);
+  await jest.advanceTimersByTimeAsync(15001);
+  expect(await rejected).toEqual(new Error('Iroh connection timed out'));
+  const retry = createNativeIrohEndpoint({ secretKey: key });
+  const other = await createNativeIrohEndpoint({
+    secretKey: new Uint8Array(32).fill(8),
+  });
+  expect(bridge.bind).toHaveBeenCalledTimes(2);
+  expect(bridge.bind.mock.calls[1][1]).not.toBe(bridge.bind.mock.calls[0][1]);
+  release();
+  const recovered = await retry;
+  expect(bridge.bind).toHaveBeenCalledTimes(3);
+  expect(bridge.bind.mock.calls[2][1]).toBe(bridge.bind.mock.calls[0][1]);
+  await Promise.all([recovered.close(), other.close()]);
+});
+
+test('retrying a timed out foreground bind waits for the same native identity to close', async () => {
+  jest.useFakeTimers();
+  const before = jest.mocked(AppState.addEventListener).mock.calls.length;
+  const endpoint = await createNativeIrohEndpoint({ secretKey: key });
+  bridge.bind.mockImplementationOnce(pending);
+  let release!: () => void;
+  bridge.closeEndpoint.mockResolvedValueOnce(undefined).mockImplementationOnce(
+    () =>
+      new Promise<void>(resolve => {
+        release = resolve;
+      }),
+  );
+  const listener = jest.mocked(AppState.addEventListener).mock.calls[before][1];
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+  listener('background');
+  now.mockReturnValue(32000);
+  listener('active');
+  await jest.advanceTimersByTimeAsync(15001);
+  expect(bridge.bind).toHaveBeenCalledTimes(2);
+  const owner = bridge.bind.mock.calls[1][0];
+  expect(bridge.closeEndpoint).toHaveBeenNthCalledWith(2, owner);
+  const retry = endpoint.connect({ endpointId: peer }, 1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(bridge.bind).toHaveBeenCalledTimes(2);
+  release();
+  const socket = await retry;
+  expect(bridge.bind.mock.calls[2][0]).toBe(owner);
+  socket.destroy();
+  await endpoint.close();
+});
+
 test.each([
   ['ios', 2000],
   ['android', 60000],
