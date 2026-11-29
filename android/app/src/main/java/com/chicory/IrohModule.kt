@@ -13,11 +13,15 @@ import java.util.concurrent.ConcurrentHashMap
 /** One outbound BOLT 8 stream per connection. No Lightning keys or frames are interpreted here. */
 class IrohModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
     // Serialize ownership and cancellation off the UI thread, including FFI and encoding work.
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val operations = SupervisorJob()
+    private val scope = CoroutineScope(operations + dispatcher)
+    private var endpointCloseFailed = false
     private val endpoints = ConcurrentHashMap<String, Endpoint>()
     private data class Link(val owner: String, val connection: Connection, val stream: BiStream)
     private val links = ConcurrentHashMap<String, Link>()
     private val binding = ConcurrentHashMap<String, Job>()
+    private val closing = mutableMapOf<String, Job>()
     private val dialing = ConcurrentHashMap<String, Pair<String, Job>>()
     override fun getName() = "ChicoryIroh"
     private fun strings(json: String): List<String> = JSONArray(json).let { a -> (0 until a.length()).map { a.getString(it) } }
@@ -29,6 +33,9 @@ class IrohModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(
     @ReactMethod fun bind(id: String, secret: String, relays: String, discovery: Boolean, promise: Promise) {
         run(promise) {
             val job = currentCoroutineContext().job
+            check(!endpointCloseFailed && id !in closing && binding[id] == null && endpoints[id] == null) {
+                "Iroh endpoint is already in use"
+            }
             binding[id] = job
             try {
                 IrohAndroid.installAndroidContext(reactApplicationContext)
@@ -37,16 +44,20 @@ class IrohModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(
                 val mode = if (relays.isEmpty()) RelayMode.defaultMode() else strings(relays).let {
                     if (it.isEmpty()) RelayMode.disabled() else RelayMode.customFromUrls(it)
                 }
-                val endpoint = try { Endpoint.bind(EndpointOptions(
-                    preset = if (discovery) presetN0() else presetMinimal(),
-                    secretKey = key, alpns = emptyList(), relayMode = mode,
-                )) } finally { key.fill(0) }
-                if (!currentCoroutineContext().isActive) {
-                    withContext(NonCancellable) { endpoint.shutdown() }
-                    error("Iroh endpoint closed")
+                // A bind can finish after close. Keep its native handle until we can
+                // either publish it or await shutdown, even when its caller was cancelled.
+                withContext(NonCancellable) {
+                    val endpoint = try { Endpoint.bind(EndpointOptions(
+                        preset = if (discovery) presetN0() else presetMinimal(),
+                        secretKey = key, alpns = emptyList(), relayMode = mode,
+                    )) } finally { key.fill(0) }
+                    if (!job.isActive) {
+                        shutdownEndpoint(endpoint)
+                        error("Iroh endpoint closed")
+                    }
+                    endpoints[id] = endpoint
+                    endpoint.id().toString()
                 }
-                endpoints[id] = endpoint
-                endpoint.id().toString()
             } finally { binding.remove(id, job) }
         }
     }
@@ -94,24 +105,57 @@ class IrohModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(
     }
     @ReactMethod fun closeConnection(id: String, promise: Promise) { run(promise) { closeLink(id); null } }
     @ReactMethod fun closeEndpoint(id: String, promise: Promise) { run(promise) {
-        binding.remove(id)?.cancel()
-        dialing.entries.filter { it.value.first == id }.forEach { closeLink(it.key) }
-        links.entries.filter { it.value.owner == id }.forEach { closeLink(it.key) }
-        endpoints.remove(id)?.shutdown(); null
+        val previous = closing[id]
+        if (previous != null) { previous.join(); return@run null }
+        val job = currentCoroutineContext().job
+        closing[id] = job
+        try {
+            val pendingBind = binding.remove(id)
+            pendingBind?.cancel()
+            dialing.entries.filter { it.value.first == id }.forEach { closeLink(it.key) }
+            links.entries.filter { it.value.owner == id }.forEach { closeLink(it.key) }
+            withContext(NonCancellable) {
+                endpoints.remove(id)?.let { shutdownEndpoint(it) }
+                pendingBind?.join()
+            }
+        } finally { closing.remove(id, job) }
+        null
     } }
-    override fun invalidate() {
-        scope.launch {
-            binding.values.forEach { it.cancel() }
-            dialing.keys.toList().forEach(::closeLink)
-            links.keys.toList().forEach(::closeLink)
-            val remaining = endpoints.values.toList(); endpoints.clear()
-            try { remaining.forEach { it.shutdown() } } finally { scope.cancel() }
+
+    private suspend fun shutdownEndpoint(endpoint: Endpoint) {
+        try {
+            withContext(NonCancellable) { endpoint.shutdown() }
+        } catch (error: Exception) {
+            endpointCloseFailed = true
+            throw error
         }
+    }
+
+    // Native invalidation can return immediately. The wallet host separately awaits
+    // this completion before letting a replacement use the previous node's identity.
+    private val shutdownTask by lazy {
+        CoroutineScope(dispatcher).async {
+            operations.cancel()
+            links.keys.toList().forEach(::closeLink)
+            val remaining = endpoints.values.toList()
+            endpoints.clear()
+            for (endpoint in remaining) {
+                try { shutdownEndpoint(endpoint) } catch (_: Exception) { /* checked after draining */ }
+            }
+            operations.join() // Includes a bind returning late and an already running close.
+            check(!endpointCloseFailed) { "Iroh endpoint shutdown failed" }
+        }
+    }
+
+    internal fun shutdown(): Deferred<Unit> = shutdownTask
+    override fun invalidate() {
+        shutdown()
         super.invalidate()
     }
 }
 
-class IrohPackage : ReactPackage {
-    override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> = listOf(IrohModule(context))
+class IrohPackage(private val onCreated: (IrohModule) -> Unit = {}) : ReactPackage {
+    override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> =
+        listOf(IrohModule(context).also(onCreated))
     override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
 }

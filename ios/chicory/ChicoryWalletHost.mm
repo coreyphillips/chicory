@@ -24,6 +24,12 @@
 @end
 #endif
 
+// The worker supplies its own instance of the Swift bridge module so its
+// native endpoint shutdown can participate in the worker's lifetime.
+@interface ChicoryIroh : NSObject <RCTBridgeModule>
+- (void)shutdownWithCompletion:(void (^)(BOOL))completion;
+@end
+
 @class WalletRuntimeDelegate;
 
 @interface ChicoryWalletHost : NSObject <RCTBridgeModule, RCTInvalidating>
@@ -35,6 +41,7 @@
 @interface WalletRuntimeDelegate : RCTDefaultReactNativeFactoryDelegate
 @property (nonatomic, weak) ChicoryWalletHost *owner;
 @property (nonatomic, strong) ChicoryWalletHost *endpoint;
+@property (nonatomic, strong) ChicoryIroh *iroh;
 - (void)failWithReason:(NSString *)reason;
 @end
 
@@ -91,6 +98,7 @@ static NSString *walletJSError(NSString *name, NSArray<NSDictionary *> *stack)
 // of that Hermes instance. A replacement wallet must wait for this ownership
 // to end before it can open the device vault or start native transports.
 static dispatch_group_t walletRuntimeLifetime;
+static BOOL walletTransportTeardownFailed;
 
 @implementation ChicoryWalletHost {
   BOOL _engine;
@@ -152,7 +160,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(claimTorStart)
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
     ChicoryWalletHost *owner = weakSelf;
     if (owner && owner->_generation == generation && !owner->_ready) {
-      [owner closeWithMessage:@"The wallet engine did not finish starting."];
+      [owner failWithMessage:@"The wallet engine did not finish starting."];
     }
   });
 }
@@ -160,6 +168,10 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(claimTorStart)
 - (void)startGeneration:(NSObject *)generation
 {
   if (_generation != generation) return;
+  if (walletTransportTeardownFailed) {
+    [self failWithMessage:@"The previous wallet transport could not close. Restart the app to reopen it."];
+    return;
+  }
   if (walletRuntimeLifetime && dispatch_group_wait(walletRuntimeLifetime, DISPATCH_TIME_NOW) != 0) {
     __weak ChicoryWalletHost *weakSelf = self;
     dispatch_group_notify(walletRuntimeLifetime, dispatch_get_main_queue(), ^{
@@ -169,13 +181,14 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(claimTorStart)
   }
   NSURL *url = self.bundleManager.bundleURL;
   if (!url) {
-    [self closeWithMessage:@"The wallet engine bundle is unavailable."];
+    [self failWithMessage:@"The wallet engine bundle is unavailable."];
     return;
   }
 
   _worker = [WalletRuntimeDelegate new];
   _worker.dependencyProvider = [RCTAppDependencyProvider new];
   _worker.owner = self;
+  _worker.iroh = [ChicoryIroh new];
   walletRuntimeLifetime = dispatch_group_create();
   _worker.endpoint = [[ChicoryWalletHost alloc] initWithOwner:self lifetime:walletRuntimeLifetime];
 
@@ -271,11 +284,22 @@ RCT_EXPORT_METHOD(quoteReply:(NSString *)key response:(NSString *)response)
   }
 }
 
+- (void)reportFailure:(NSString *)reason
+{
+  NSString *event = RCTJSONStringify(@{@"type": @"log", @"event": @{@"phase": @"wallet-runtime", @"message": reason}}, nil);
+  [self.callableJSModules invokeModule:@"ChicoryWalletEvents" method:@"receive" withArgs:@[@"", event]];
+}
+
+- (void)failWithMessage:(NSString *)reason
+{
+  [self reportFailure:reason];
+  [self closeWithMessage:reason];
+}
+
 - (void)workerFailed:(WalletRuntimeDelegate *)worker reason:(NSString *)reason
 {
   if (worker == _worker) {
-    NSString *event = RCTJSONStringify(@{@"type": @"log", @"event": @{@"phase": @"wallet-runtime", @"message": reason}}, nil);
-    [self.callableJSModules invokeModule:@"ChicoryWalletEvents" method:@"receive" withArgs:@[@"", event]];
+    [self reportFailure:reason];
     [self closeWithMessage:@"The wallet engine stopped. Check payment history before trying again."];
   }
 }
@@ -289,6 +313,20 @@ RCT_EXPORT_METHOD(quoteReply:(NSString *)key response:(NSString *)response)
   }
   [_pending removeAllObjects];
   [_waiting removeAllObjects];
+  if (_worker.iroh) {
+    dispatch_group_t lifetime = walletRuntimeLifetime;
+    dispatch_group_enter(lifetime);
+    __weak ChicoryWalletHost *weakSelf = self;
+    [_worker.iroh shutdownWithCompletion:^(BOOL closed) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (!closed) {
+          walletTransportTeardownFailed = YES;
+          [weakSelf reportFailure:@"The previous wallet transport could not close."];
+        }
+        dispatch_group_leave(lifetime);
+      });
+    }];
+  }
   _factory.reactHost = nil;
   _factory = nil;
   _worker = nil;
@@ -329,7 +367,7 @@ RCT_EXPORT_METHOD(quoteReply:(NSString *)key response:(NSString *)response)
   @synchronized (self) {
     if (_endpoint && !_issuedEndpoint) {
       _issuedEndpoint = YES;
-      return @[_endpoint];
+      return @[_endpoint, _iroh];
     }
   }
   [self failWithReason:@"Unexpected wallet runtime reload."];

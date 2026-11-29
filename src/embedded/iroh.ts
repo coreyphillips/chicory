@@ -80,7 +80,10 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
         15000,
         () => {
           cancelled = true;
-          native.closeEndpoint(current).catch(() => {});
+          // A retry reuses this owner and secret. Wait until native releases
+          // even an endpoint whose bind completes after the deadline.
+          cleanup = cleanup.then(() => native.closeEndpoint(current));
+          cleanup.catch(() => {});
         },
       );
       binding = attempt;

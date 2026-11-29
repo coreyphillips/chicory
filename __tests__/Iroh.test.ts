@@ -165,6 +165,37 @@ test('a resume bind that times out during cleanup cannot start later', async () 
   await endpoint.close();
 });
 
+test('retrying a timed out foreground bind waits for the same native identity to close', async () => {
+  jest.useFakeTimers();
+  const before = jest.mocked(AppState.addEventListener).mock.calls.length;
+  const endpoint = await createNativeIrohEndpoint({ secretKey: key });
+  bridge.bind.mockImplementationOnce(pending);
+  let release!: () => void;
+  bridge.closeEndpoint.mockResolvedValueOnce(undefined).mockImplementationOnce(
+    () =>
+      new Promise<void>(resolve => {
+        release = resolve;
+      }),
+  );
+  const listener = jest.mocked(AppState.addEventListener).mock.calls[before][1];
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+  listener('background');
+  now.mockReturnValue(32000);
+  listener('active');
+  await jest.advanceTimersByTimeAsync(15001);
+  expect(bridge.bind).toHaveBeenCalledTimes(2);
+  const owner = bridge.bind.mock.calls[1][0];
+  expect(bridge.closeEndpoint).toHaveBeenNthCalledWith(2, owner);
+  const retry = endpoint.connect({ endpointId: peer }, 1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(bridge.bind).toHaveBeenCalledTimes(2);
+  release();
+  const socket = await retry;
+  expect(bridge.bind.mock.calls[2][0]).toBe(owner);
+  socket.destroy();
+  await endpoint.close();
+});
+
 test.each([
   ['ios', 2000],
   ['android', 60000],

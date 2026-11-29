@@ -27,6 +27,7 @@ import com.facebook.react.shell.MainReactPackage
 import com.facebook.react.uimanager.ViewManager
 import com.oblador.keychain.KeychainPackage
 import com.op.sqlite.OPSQLitePackage
+import kotlinx.coroutines.Deferred
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import org.linusu.RNGetRandomValuesPackage
@@ -111,13 +112,17 @@ internal class WalletHostModule(
 /** Route on the main looper so dispatch, replies and Activity lifecycle share one ordering.
  * The two ReactHosts each have their own JS thread. No surface is mounted in the wallet host.
  */
+internal class WalletGeneration {
+    @Volatile var shutdownIroh: (() -> Deferred<Unit>)? = null
+}
+
 internal class WalletHosts(
     val main: Handler,
-    private val newHost: (ReactApplicationContext, Any, (Exception) -> Unit) -> ReactHost,
+    private val newHost: (ReactApplicationContext, WalletGeneration, (Exception) -> Unit) -> ReactHost,
 ) {
     private var owner: WalletHostModule? = null
     private var engine: ReactHost? = null
-    private var generation: Any? = null
+    private var generation: WalletGeneration? = null
     private var endpoint: ChicoryWalletEngine? = null
     private var walletContext: JavaScriptContextHolder? = null
     private var destroying = false
@@ -125,7 +130,7 @@ internal class WalletHosts(
     private var nextId = 0L
     private val pending = mutableMapOf<String, Promise>()
     private val outgoing = ArrayDeque<Pair<String, String>>()
-    private val startupTimeout = Runnable { stop("Wallet runtime did not start") }
+    private val startupTimeout = Runnable { fail("Wallet runtime did not start") }
 
     fun hostFor(module: WalletHostModule): ReactHost? = if (owner === module) engine else null
 
@@ -148,7 +153,7 @@ internal class WalletHosts(
     }
 
     private fun start(module: WalletHostModule) {
-        val token = Any()
+        val token = WalletGeneration()
         generation = token
         try {
             val host = newHost(module.context, token) { error ->
@@ -170,7 +175,7 @@ internal class WalletHosts(
         walletContext = context.javaScriptContextHolder
         endpoint = context.getJSModule(ChicoryWalletEngine::class.java)
         if (endpoint == null) {
-            stop("Wallet runtime has no message handler")
+            fail("Wallet runtime has no message handler")
             return
         }
         main.removeCallbacks(startupTimeout)
@@ -215,19 +220,23 @@ internal class WalletHosts(
         if (owner === module || (token != null && generation === token)) stop("Wallet runtime closed")
     }
 
-    private fun fail(reason: String, error: Exception) {
+    private fun report(module: WalletHostModule?, message: String) {
         try {
-            val cause = walletFailureCategory(error)
-            owner?.takeUnless { it.invalidated }?.context?.getJSModule(ChicoryWalletEvents::class.java)
-                ?.receive("", """{"type":"log","event":{"phase":"wallet-runtime","message":"$reason ($cause)"}}""")
+            module?.takeUnless { it.invalidated }?.context?.getJSModule(ChicoryWalletEvents::class.java)
+                ?.receive("", """{"type":"log","event":{"phase":"wallet-runtime","message":"$message"}}""")
         } catch (_: Exception) {
             // The UI may already be tearing down.
-        } finally {
-            stop(reason)
         }
     }
 
+    private fun fail(reason: String, error: Exception? = null) {
+        report(owner, if (error == null) reason else "$reason (${walletFailureCategory(error)})")
+        stop(reason)
+    }
+
     private fun stop(reason: String) {
+        val retired = generation
+        val previousOwner = owner
         main.removeCallbacks(startupTimeout)
         generation = null
         endpoint = null
@@ -240,28 +249,55 @@ internal class WalletHosts(
         walletContext = null
         engine = null
         destroying = true
-        previous.destroy(reason, null) { destroyed ->
-            // RN 0.88 converts destroy failures to soft exceptions. ReactInstance.destroy
-            // clears this holder only after native modules and the JS runtime are released.
-            val released = contextHolder != null && synchronized(contextHolder) { contextHolder.get() == 0L }
-            previous.invalidate()
+        fun teardownFailure(reason: String) {
+            teardownFailed = true
+            report(owner ?: previousOwner, reason)
+            stop(reason)
+        }
+        val deadline = Runnable {
+            teardownFailure("Wallet runtime shutdown timed out. Restart the app to reopen it")
+        }
+        main.postDelayed(deadline, 60_000)
+        fun finish(success: Boolean) {
             main.post {
-                if (destroyed && released) {
-                    destroying = false
-                    owner?.let(::start)
-                } else {
-                    teardownFailed = true
-                    stop("Could not close the previous wallet runtime")
+                main.removeCallbacks(deadline)
+                // A missed deadline permanently closes admission in this process.
+                if (!teardownFailed) {
+                    if (success) {
+                        destroying = false
+                        owner?.let(::start)
+                    } else {
+                        teardownFailure("Could not close the previous wallet runtime")
+                    }
                 }
             }
         }
+        try {
+            previous.destroy(reason, null) { destroyed ->
+                // RN can convert a destroy failure to a soft exception. The holder
+                // certifies Hermes release. The transport also has to finish closing.
+                val released = contextHolder != null && synchronized(contextHolder) { contextHolder.get() == 0L }
+                previous.invalidate()
+                val shutdownIroh = retired?.shutdownIroh
+                if (destroyed && released && shutdownIroh != null) {
+                    shutdownIroh().invokeOnCompletion { finish(it == null) }
+                } else {
+                    finish(destroyed && released)
+                }
+            }
+        } catch (_: Exception) {
+            finish(false)
+        }
     }
 }
+
+internal class WalletBundleUnavailable : IllegalStateException()
 
 private val jsErrorKinds = listOf("TypeError", "ReferenceError", "RangeError", "SyntaxError")
 private val frameLocation = Regex("[0-9]{1,7}:[0-9]{1,8}")
 
 internal fun walletFailureCategory(error: Exception): String = when (error) {
+    is WalletBundleUnavailable -> "bundle unavailable"
     is JavascriptException -> {
         val stack = error.message.orEmpty()
         val kind = jsErrorKinds.firstOrNull { stack.startsWith("$it:") } ?: "Error"
@@ -284,16 +320,16 @@ private object AndroidWallet {
     private val walletHostExecutor = Executors.newSingleThreadExecutor()
 
     @OptIn(UnstableReactNativeAPI::class)
-    private fun createWalletHost(context: ReactApplicationContext, generation: Any, onError: (Exception) -> Unit): ReactHost {
+    private fun createWalletHost(context: ReactApplicationContext, generation: WalletGeneration, onError: (Exception) -> Unit): ReactHost {
         val app = context.applicationContext
-        val source = checkNotNull(context.sourceURL) { "Missing app bundle" }
+        val source = context.sourceURL ?: throw WalletBundleUnavailable()
         // Metro already downloaded the exact bundle running in the app. Reuse its local file
         // so only the UI host owns the packager connection and reload lifecycle.
         val loader = when {
             source.startsWith("assets://") -> JSBundleLoader.createAssetLoader(app, source, true)
             source.startsWith("http://") || source.startsWith("https://") -> {
                 val uiHost = (app as ReactApplication).reactHost
-                val cached = checkNotNull(uiHost?.devSupportManager?.downloadedJSBundleFile)
+                val cached = uiHost?.devSupportManager?.downloadedJSBundleFile ?: throw WalletBundleUnavailable()
                 JSBundleLoader.createCachedBundleFromNetworkLoader(source, cached)
             }
             else -> JSBundleLoader.createFileLoader(source)
@@ -303,7 +339,7 @@ private object AndroidWallet {
             jsBundleLoader = loader,
             reactPackages = listOf(
                 MainReactPackage(), OPSQLitePackage(), RNGetRandomValuesPackage(), KeychainPackage(),
-                TcpSocketPackage(), ReactNativeNitroTorPackage(), IrohPackage(), WalletHostPackage(generation),
+                TcpSocketPackage(), ReactNativeNitroTorPackage(), IrohPackage { generation.shutdownIroh = it::shutdown }, WalletHostPackage(generation),
             ),
             turboModuleManagerDelegateBuilder = DefaultTurboModuleManagerDelegate.Builder(),
             exceptionHandler = onError,

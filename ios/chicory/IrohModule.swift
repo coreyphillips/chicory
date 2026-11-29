@@ -7,25 +7,38 @@ private struct IrohFailure: Error { let message: String }
 /** Serialized ownership, with cancellation across every suspension point. */
 private actor IrohState {
     struct Link { let owner: String; let connection: Connection; let stream: BiStream }
+    private var stopped = false
+    private(set) var closeFailed = false
     var endpoints: [String: Endpoint] = [:]
     var links: [String: Link] = [:]
-    var bindings: [String: Task<Endpoint, Error>] = [:]
+    var bindings: [String: (token: UUID, task: Task<Endpoint, Error>)] = [:]
+    var closing: [String: Task<Void, Never>] = [:]
     var dials: [String: (String, Task<Link, Error>)] = [:]
 
     func bind(_ id: String, _ secret: String, _ relays: String, _ discovery: Bool) async throws -> String {
+        guard !stopped else { throw CancellationError() }
         guard let key = Data(base64Encoded: secret), key.count == 32 else { throw IrohFailure(message: "Invalid endpoint key") }
         let urls = relays.isEmpty ? nil : try JSONDecoder().decode([String].self, from: Data(relays.utf8))
         let mode = try urls.map { $0.isEmpty ? RelayMode.disabled() : try RelayMode.customFromUrls(urls: $0) } ?? RelayMode.defaultMode()
-        let task = Task { try await Endpoint.bind(options: EndpointOptions(preset: discovery ? presetN0() : presetMinimal(), secretKey: key, alpns: [], relayMode: mode)) }
-        bindings[id] = task
-        defer { bindings.removeValue(forKey: id) }
-        let endpoint = try await task.value
-        guard bindings[id] != nil, !task.isCancelled else { try? await endpoint.close(); throw CancellationError() }
-        endpoints[id] = endpoint
-        return endpoint.id().description
+        guard !closeFailed, closing[id] == nil, bindings[id] == nil, endpoints[id] == nil else {
+            throw IrohFailure(message: "Iroh endpoint is already in use")
+        }
+        let token = UUID()
+        let task = Task { () throws -> Endpoint in
+            let endpoint = try await Endpoint.bind(options: EndpointOptions(preset: discovery ? presetN0() : presetMinimal(), secretKey: key, alpns: [], relayMode: mode))
+            guard !stopped, bindings[id]?.token == token else {
+                await release(endpoint)
+                throw CancellationError()
+            }
+            endpoints[id] = endpoint
+            return endpoint
+        }
+        bindings[id] = (token, task)
+        defer { if bindings[id]?.token == token { bindings.removeValue(forKey: id) } }
+        return try await task.value.id().description
     }
     func connect(_ owner: String, _ id: String, _ peer: String, _ relay: String, _ addresses: String) async throws {
-        guard let endpoint = endpoints[owner] else { throw IrohFailure(message: "Iroh endpoint closed") }
+        guard !stopped, let endpoint = endpoints[owner] else { throw IrohFailure(message: "Iroh endpoint closed") }
         let addr = EndpointAddr(id: try EndpointId.fromString(s: peer), relayUrl: relay.isEmpty ? nil : relay, addresses: try JSONDecoder().decode([String].self, from: Data(addresses.utf8)))
         let task = Task { () throws -> Link in
             let connection = try await endpoint.connect(addr: addr, alpn: Data("beignet/bolt8/1".utf8))
@@ -75,13 +88,26 @@ private actor IrohState {
         if let link = links.removeValue(forKey: id) { try? link.connection.close(errorCode: 0, reason: Data()) }
     }
     func closeEndpoint(_ id: String) async {
-        bindings.removeValue(forKey: id)?.cancel()
+        if let previous = closing[id] { await previous.value; return }
+        let binding = bindings.removeValue(forKey: id)?.task
+        let endpoint = endpoints.removeValue(forKey: id)
         for key in dials.filter({ $0.value.0 == id }).map({ $0.key }) { closeConnection(key) }
         for key in links.filter({ $0.value.owner == id }).map({ $0.key }) { closeConnection(key) }
-        if let endpoint = endpoints.removeValue(forKey: id) { try? await endpoint.close() }
+        let close = Task {
+            if let endpoint { await release(endpoint) }
+            // The bind task itself closes a late endpoint before it completes.
+            if let binding { _ = await binding.result }
+        }
+        closing[id] = close
+        await close.value
+        closing.removeValue(forKey: id)
+    }
+    private func release(_ endpoint: Endpoint) async {
+        do { try await endpoint.close() } catch { closeFailed = true }
     }
     func closeAll() async {
-        let ids = Set(endpoints.keys).union(bindings.keys)
+        stopped = true
+        let ids = Set(endpoints.keys).union(bindings.keys).union(closing.keys)
         for id in ids { await closeEndpoint(id) }
     }
 }
@@ -89,9 +115,23 @@ private actor IrohState {
 @objc(ChicoryIroh)
 class IrohModule: NSObject, RCTInvalidating {
     private let state = IrohState()
+    private let gate = NSLock()
+    private let operations = DispatchGroup()
+    private var stopping = false
     @objc static func requiresMainQueueSetup() -> Bool { false }
     private func run(_ resolve: @escaping RCTPromiseResolveBlock, _ reject: @escaping RCTPromiseRejectBlock, _ body: @escaping () async throws -> Any?) {
-        Task { do { resolve(try await body()) } catch { reject("IROH_ERROR", (error as? IrohFailure)?.message ?? error.localizedDescription, error) } }
+        gate.lock()
+        if stopping {
+            gate.unlock()
+            reject("IROH_ERROR", "Iroh endpoint closed", nil)
+            return
+        }
+        operations.enter()
+        gate.unlock()
+        Task {
+            defer { operations.leave() }
+            do { resolve(try await body()) } catch { reject("IROH_ERROR", (error as? IrohFailure)?.message ?? error.localizedDescription, error) }
+        }
     }
     @objc func bind(_ id: String, secret: String, relays: String, discovery: Bool, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
         run(resolve, reject) { try await self.state.bind(id, secret, relays, discovery) }
@@ -105,5 +145,20 @@ class IrohModule: NSObject, RCTInvalidating {
     @objc func diagnostics(_ id: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) { run(resolve, reject) { try await self.state.diagnostics(id) } }
     @objc func closeConnection(_ id: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) { run(resolve, reject) { await self.state.closeConnection(id); return nil } }
     @objc func closeEndpoint(_ id: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) { run(resolve, reject) { await self.state.closeEndpoint(id); return nil } }
-    func invalidate() { Task { await state.closeAll() } }
+    @objc(shutdownWithCompletion:)
+    func shutdown(_ completion: @escaping (Bool) -> Void) {
+        gate.lock()
+        if !stopping {
+            stopping = true
+            operations.enter()
+            Task { await state.closeAll(); operations.leave() }
+        }
+        gate.unlock()
+        // A caller can already be closing an endpoint or awaiting a late bind.
+        // Both its native close and the invalidator itself must finish.
+        operations.notify(queue: .global()) {
+            Task { completion(await !self.state.closeFailed) }
+        }
+    }
+    func invalidate() { shutdown { _ in } }
 }
