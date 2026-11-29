@@ -96,8 +96,8 @@ android {
         applicationId "com.chicory"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 36
-        versionName "0.7.23"
+        versionCode 37
+        versionName "0.7.24"
     }
     signingConfigs {
         debug {

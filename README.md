@@ -9,7 +9,7 @@ A Lightning-first wallet for iOS and Android, running the Beignet engine on the 
 
 The app's design, from its product rules to its motion, is specified in [REDESIGN.md](REDESIGN.md).
 
-App version 0.7.23 (Android `versionCode` 36). The version shown in Settings comes from `package.json`; `android/app/build.gradle` and the Xcode `MARKETING_VERSION` are kept in step with it.
+App version 0.7.24 (Android `versionCode` 37). The version shown in Settings comes from `package.json`; `android/app/build.gradle` and the Xcode `MARKETING_VERSION` are kept in step with it.
 
 ## What the phone adds
 
@@ -245,6 +245,8 @@ Chicory 0.7.21 (build 34) starts a new mainnet wallet on the requested node's re
 Chicory 0.7.22 (build 35) runs Beignet 0.41.0, on portable engine commit `01fe049` and wallet-core commit `190854c`. After a dropped connection the wallet no longer re-sends its primary updates the primary already holds; an LND primary answered those with an error and closed the channel. Invoice descriptions now follow Lightning's text rules: a receive note's line breaks become spaces and a joined emoji is shown as its parts, and requests saved by earlier versions still load. Checked on an Android emulator: the Porch fixture on 0.41.0 paid both ways, reconnected after an app restart and after a relay restart, and the release APK installed over 0.7.21 opened its wallet. Going back to 0.7.21 keeps the wallet; that version cannot read the preimage a fulfilled payment now keeps for crash recovery. The [GitHub release](https://github.com/coreyphillips/chicory/releases/tag/v0.7.22) includes the arm64 Android APK and its SHA-256 checksum.
 
 Chicory 0.7.23 (build 36) applies the Auto-pay limit to fixed-amount Lightning invoices scanned with the camera, regardless of hop count. The amount plus the maximum routing fee must fit within the limit. Turn on **Settings > This phone > Auto-pay > Include tap-to-pay** to use the same limit at an NFC terminal. This switch is off by default. The [0.7.23 release](https://github.com/coreyphillips/chicory/releases/tag/v0.7.23) includes the signed arm64 Android APK.
+
+Chicory 0.7.24 (build 37) keeps Send responsive after scanning an amountless Bitcoin address. The keypad opens without pricing a maximum, and the **100%** chip prices it once and opens the review at that amount. An amountless Lightning invoice still shows its maximum as a chip. The portable engine, at commit `2288e77`, carries the splice-out quote search from Beignet #2162: the same maximum and fee, from far fewer commitment checks. A request for another network is refused as it is entered, with the reason. The [0.7.24 release](https://github.com/coreyphillips/chicory/releases/tag/v0.7.24) includes the signed arm64 Android APK.
 
 The React Native 0.87.1 to 0.88.1 upgrade was tested on November 11, 2026. On Android 17 (API 37), installing the arm64 release over the published 0.7.16 APK preserved the existing wallet and its hidden-balance setting. Both warm and cold Bitcoin links opened with the requested amount. On an iOS 27.0 simulator, an in-place upgrade reopened an encrypted regtest wallet and its existing invoice history, and delivered cold Bitcoin and warm Lightning links to JavaScript. The unsigned arm64 iPhone release also built with its iOS 17.5 minimum unchanged. All 3,995 Jest tests and TypeScript passed. No physical phone was used.
 
