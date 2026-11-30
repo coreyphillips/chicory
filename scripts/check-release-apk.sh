@@ -2,7 +2,8 @@
 # Checks an APK before it is published on a GitHub release, which the other
 # Android stores take it from too (#162). It must be Chicory's application id,
 # signed by the release key alone, with APK Signature Scheme v2 and v3, and its
-# signing block must hold nothing but those signatures and padding.
+# signing block must hold nothing but those signatures and padding. It must
+# carry no Google Play services, ML Kit, Firebase or Google data transport code.
 # Usage: scripts/check-release-apk.sh path/to/chicory-X.Y.Z-arm64.apk
 # Needs the Android build tools the app builds with, a JDK on JAVA_HOME or PATH,
 # and Node.
@@ -121,6 +122,38 @@ $entries
 EOF
 if [ "$unexpected" -eq 0 ]; then
   pass "signing block holds only signatures and padding"
+fi
+
+# No Google Play services, ML Kit, Firebase or Google data transport classes in
+# any dex (#162), counted from each dex's class definitions, and no ML Kit
+# decoder library.
+google='com/google/android/gms com/google/mlkit com/google/android/datatransport com/google/firebase'
+classes=""
+for dex in $(unzip -Z1 "$apk" | grep -E '^classes[0-9]*\.dex$'); do
+  classes="$classes$(unzip -p "$apk" "$dex" | node -e '
+const dex = require("fs").readFileSync(0);
+const u32 = (at) => dex.readUInt32LE(at);
+const descriptor = (type) => {
+  let at = u32(u32(0x3c) + 4 * u32(u32(0x44) + 4 * type));
+  while (dex[at++] & 0x80);
+  return dex.toString("latin1", at, dex.indexOf(0, at));
+};
+for (let i = 0, defs = u32(0x64); i < u32(0x60); i++) console.log(descriptor(u32(defs + 32 * i)));
+')
+"
+done
+for prefix in $google; do
+  count="$(echo "$classes" | grep -c "^L$prefix/" || true)"
+  if [ "$count" -eq 0 ]; then
+    pass "no $prefix classes"
+  else
+    fail "$count $prefix classes in the dex"
+  fi
+done
+if unzip -Z1 "$apk" | grep -q 'libbarhopper'; then
+  fail "ML Kit's decoder library ($(unzip -Z1 "$apk" | grep libbarhopper | tr '\n' ' '))"
+else
+  pass "no ML Kit decoder library"
 fi
 
 if [ "$failed" -ne 0 ]; then

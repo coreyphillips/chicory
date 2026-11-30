@@ -1,0 +1,589 @@
+diff --git a/node_modules/react-native-camera-kit/android/build.gradle b/node_modules/react-native-camera-kit/android/build.gradle
+index 145733b..0ecb56a 100644
+--- a/node_modules/react-native-camera-kit/android/build.gradle
++++ b/node_modules/react-native-camera-kit/android/build.gradle
+@@ -66,8 +66,10 @@ dependencies {
+     // If you want to additionally use the CameraX Extensions library
+     // implementation "androidx.camera:camera-extensions:${camerax_version}"
+ 
+-    implementation 'com.google.mlkit:barcode-scanning:17.3.0'
+-    implementation 'com.google.android.gms:play-services-mlkit-face-detection:17.1.0'
++    // Patched by Chicory (patches/react-native-camera-kit+18.0.1.patch): codes are
++    // read with zxing-cpp in place of ML Kit, and face detection is gone, so no
++    // Google Play services code reaches the app (chicory#162).
++    implementation 'io.github.zxing-cpp:android:2.3.0'
+ }
+ repositories {
+     mavenCentral()
+diff --git a/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/CKCamera.kt b/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/CKCamera.kt
+index bf8d9e7..7ce85a1 100644
+--- a/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/CKCamera.kt
++++ b/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/CKCamera.kt
+@@ -45,9 +45,7 @@ import android.graphics.Rect
+ import android.graphics.RectF
+ import android.util.Size
+ import com.facebook.react.uimanager.UIManagerHelper
+-import com.google.android.gms.tasks.Task
+-import com.google.android.gms.tasks.Tasks
+-import com.google.mlkit.vision.barcode.common.Barcode
++import zxingcpp.BarcodeReader
+ import com.rncamerakit.events.*
+ 
+ class RectOverlay constructor(context: Context) :
+@@ -85,7 +83,6 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+     private var preview: Preview? = null
+     private var imageCapture: ImageCapture? = null
+     private var imageAnalyzer: ImageAnalysis? = null
+-    private var faceAnalyzer: FaceAnalyzer? = null
+     private var orientationListener: OrientationEventListener? = null
+     private var viewFinder: PreviewView = PreviewView(context)
+     private var rectOverlay: RectOverlay = RectOverlay(context)
+@@ -115,9 +112,11 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+     private var barcodeFrameSize: Size? = null
+     private var allowedBarcodeTypes: Array<CodeFormat>? = null
+ 
+-    // Face detection props
++    // Face detection props. Chicory's patch removes face detection, which ran on
++    // ML Kit through Google Play services (see FaceAnalyzer.kt); the props are
++    // kept so the view manager still accepts them, and do nothing.
+     private var faceDetectionEnabled: Boolean = false
+-    private var faceDetectionThrottleMs: Long = FaceAnalyzer.DEFAULT_THROTTLE_MS
++    private var faceDetectionThrottleMs: Long = 100L
+ 
+     private fun getActivity() : Activity {
+         return currentContext.currentActivity!!
+@@ -149,8 +148,6 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+     override fun onDetachedFromWindow() {
+         super.onDetachedFromWindow()
+ 
+-        faceAnalyzer?.close()
+-        faceAnalyzer = null
+         cameraExecutor.shutdown()
+         orientationListener?.disable()
+         cameraProvider?.unbindAll()
+@@ -358,11 +355,9 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+ 
+         val useCases = mutableListOf(preview, imageCapture)
+ 
+-        faceAnalyzer?.close()
+-        faceAnalyzer = null
+ 
+         val barcodeAnalyzer: QRCodeAnalyzer? = if (scanBarcode) {
+-            QRCodeAnalyzer({ barcodes, imageSize ->
++            QRCodeAnalyzer(convertAllowedBarcodeTypes(), { barcodes, imageSize ->
+                 if (barcodes.isEmpty()) return@QRCodeAnalyzer
+ 
+                 // 1. Filter by allowed barcode formats
+@@ -394,7 +389,7 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+ 
+                 // 4. filter barcodes inside the frame
+                 val filteredBarcodes = filteredByType.filter { barcode ->
+-                    val barcodeBoundingBox = barcode.boundingBox ?: return@filter false
++                    val barcodeBoundingBox = barcode.boundingBox()
+ 
+                     val scaledBarcodeBoundingBox = Rect(
+                         (barcodeBoundingBox.left * scaleX).toInt(),
+@@ -412,25 +407,9 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+             }, scanThrottleDelay)
+         } else null
+ 
+-        faceAnalyzer = if (faceDetectionEnabled) {
+-            FaceAnalyzer(
+-                faceDetectionThrottleMs,
+-                context,
+-                viewFinder,
+-                { state -> onFaceDetectionInstallStatus(state) },
+-                { payloads -> onFaceDetected(payloads) }
+-            )
+-        } else null
+-
+-        val activeFaceAnalyzer = faceAnalyzer
+-        if (barcodeAnalyzer != null || activeFaceAnalyzer != null) {
+-            imageAnalyzer!!.setAnalyzer(cameraExecutor) { image ->
+-                val tasks = mutableListOf<Task<*>>()
+-                barcodeAnalyzer?.analyzeWithoutClosing(image)?.let { tasks.add(it) }
+-                activeFaceAnalyzer?.analyzeWithoutClosing(image)?.let { tasks.add(it) }
+-                if (tasks.isEmpty()) image.close()
+-                else Tasks.whenAllComplete(tasks).addOnCompleteListener { image.close() }
+-            }
++        // The analyzer reads each frame on the camera executor and closes it.
++        if (barcodeAnalyzer != null) {
++            imageAnalyzer!!.setAnalyzer(cameraExecutor, barcodeAnalyzer)
+             useCases.add(imageAnalyzer)
+         }
+ 
+@@ -579,33 +558,12 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+         rectOverlay.drawRectBounds(focusRects)
+     }
+ 
+-    private fun onBarcodeRead(barcodes: List<Barcode>) {
++    private fun onBarcodeRead(barcodes: List<BarcodeReader.Result>) {
+         val codeFormat = CodeFormat.fromBarcodeType(barcodes.first().format);
+         val surfaceId = UIManagerHelper.getSurfaceId(currentContext)
+         UIManagerHelper
+             .getEventDispatcherForReactTag(currentContext, id)
+-            ?.dispatchEvent(ReadCodeEvent(surfaceId, id, barcodes.first().rawValue, codeFormat.code))
+-    }
+-
+-    private fun onFaceDetected(payloads: List<FacePayload>) {
+-        // CameraX auto-mirrors the front-camera Preview but not ImageAnalysis,
+-        // so flip X here to keep bounds in preview-space for JS consumers.
+-        val mirrored = if (lensType == CameraSelector.LENS_FACING_FRONT) {
+-            payloads.map { it.copy(boundsX = 1.0 - it.boundsX - it.boundsWidth) }
+-        } else {
+-            payloads
+-        }
+-        val surfaceId = UIManagerHelper.getSurfaceId(currentContext)
+-        UIManagerHelper
+-            .getEventDispatcherForReactTag(currentContext, id)
+-            ?.dispatchEvent(FaceDetectedEvent(surfaceId, id, mirrored))
+-    }
+-
+-    private fun onFaceDetectionInstallStatus(state: String) {
+-        val surfaceId = UIManagerHelper.getSurfaceId(currentContext)
+-        UIManagerHelper
+-            .getEventDispatcherForReactTag(currentContext, id)
+-            ?.dispatchEvent(FaceDetectionInstallStatusEvent(surfaceId, id, state))
++            ?.dispatchEvent(ReadCodeEvent(surfaceId, id, barcodes.first().text, codeFormat.code))
+     }
+ 
+     private fun onOrientationChange(orientation: Int) {
+@@ -736,16 +694,11 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+     }
+ 
+     fun setFaceDetectionEnabled(enabled: Boolean) {
+-        val restartCamera = enabled != faceDetectionEnabled
+         faceDetectionEnabled = enabled
+-        if (restartCamera) bindCameraUseCases()
+     }
+ 
+     fun setFaceDetectionThrottleMs(throttleMs: Int) {
+-        val newThrottle = if (throttleMs < 0) FaceAnalyzer.DEFAULT_THROTTLE_MS else throttleMs.toLong()
+-        if (faceDetectionThrottleMs == newThrottle) return
+-        faceDetectionThrottleMs = newThrottle
+-        faceAnalyzer?.throttleMs = newThrottle
++        faceDetectionThrottleMs = if (throttleMs < 0) 100L else throttleMs.toLong()
+     }
+ 
+     fun setScanThrottleDelay(delayMs: Int) {
+@@ -847,8 +800,8 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+         return false
+     }
+ 
+-    private fun convertAllowedBarcodeTypes(): Set<Int> {
+-        return allowedBarcodeTypes?.map { it.toBarcodeType() }?.toSet() ?: emptySet()
++    private fun convertAllowedBarcodeTypes(): Set<BarcodeReader.Format> {
++        return allowedBarcodeTypes?.mapNotNull { it.toBarcodeType() }?.toSet() ?: emptySet()
+     }
+ 
+     companion object {
+@@ -858,3 +811,9 @@ class CKCamera(context: ThemedReactContext) : FrameLayout(context), LifecycleObs
+         private const val RATIO_16_9_VALUE = 16.0 / 9.0
+     }
+ }
++
++/** The box around a code's four corners, in the frame zxing-cpp read. */
++private fun BarcodeReader.Result.boundingBox(): Rect {
++    val corners = with(position) { listOf(topLeft, topRight, bottomRight, bottomLeft) }
++    return Rect(corners.minOf { it.x }, corners.minOf { it.y }, corners.maxOf { it.x }, corners.maxOf { it.y })
++}
+diff --git a/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/CodeFormat.kt b/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/CodeFormat.kt
+index 907c6c3..7b75b16 100644
+--- a/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/CodeFormat.kt
++++ b/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/CodeFormat.kt
+@@ -1,6 +1,9 @@
+ package com.rncamerakit
+ 
+-import com.google.mlkit.vision.barcode.common.Barcode
++import zxingcpp.BarcodeReader
++
++// Patched by Chicory (patches/react-native-camera-kit+18.0.1.patch): formats map
++// to zxing-cpp's in place of ML Kit's (chicory#162).
+ 
+ enum class CodeFormat(val code: String) {
+     CODE_128("code-128"),
+@@ -18,41 +21,41 @@ enum class CodeFormat(val code: String) {
+     DATA_MATRIX("data-matrix"),
+     UNKNOWN("unknown");
+ 
+-    fun toBarcodeType(): Int {
++    fun toBarcodeType(): BarcodeReader.Format? {
+         return when (this) {
+-            CODE_128 -> Barcode.FORMAT_CODE_128
+-            CODE_39 -> Barcode.FORMAT_CODE_39
+-            CODE_93 -> Barcode.FORMAT_CODE_93
+-            CODABAR -> Barcode.FORMAT_CODABAR
+-            EAN_13 -> Barcode.FORMAT_EAN_13
+-            EAN_8 -> Barcode.FORMAT_EAN_8
+-            ITF -> Barcode.FORMAT_ITF
+-            UPC_A -> Barcode.FORMAT_UPC_A
+-            UPC_E -> Barcode.FORMAT_UPC_E
+-            QR -> Barcode.FORMAT_QR_CODE
+-            PDF_417 -> Barcode.FORMAT_PDF417
+-            AZTEC -> Barcode.FORMAT_AZTEC
+-            DATA_MATRIX -> Barcode.FORMAT_DATA_MATRIX
+-            UNKNOWN -> -1 // Or any other default value you prefer
++            CODE_128 -> BarcodeReader.Format.CODE_128
++            CODE_39 -> BarcodeReader.Format.CODE_39
++            CODE_93 -> BarcodeReader.Format.CODE_93
++            CODABAR -> BarcodeReader.Format.CODABAR
++            EAN_13 -> BarcodeReader.Format.EAN_13
++            EAN_8 -> BarcodeReader.Format.EAN_8
++            ITF -> BarcodeReader.Format.ITF
++            UPC_A -> BarcodeReader.Format.UPC_A
++            UPC_E -> BarcodeReader.Format.UPC_E
++            QR -> BarcodeReader.Format.QR_CODE
++            PDF_417 -> BarcodeReader.Format.PDF_417
++            AZTEC -> BarcodeReader.Format.AZTEC
++            DATA_MATRIX -> BarcodeReader.Format.DATA_MATRIX
++            UNKNOWN -> null
+         }
+     }
+ 
+     companion object {
+-        fun fromBarcodeType(@Barcode.BarcodeFormat barcodeType: Int): CodeFormat =
++        fun fromBarcodeType(barcodeType: BarcodeReader.Format): CodeFormat =
+             when (barcodeType) {
+-                Barcode.FORMAT_CODE_128 -> CODE_128
+-                Barcode.FORMAT_CODE_39 -> CODE_39
+-                Barcode.FORMAT_CODE_93 -> CODE_93
+-                Barcode.FORMAT_CODABAR -> CODABAR
+-                Barcode.FORMAT_EAN_13 -> EAN_13
+-                Barcode.FORMAT_EAN_8 -> EAN_8
+-                Barcode.FORMAT_ITF -> ITF
+-                Barcode.FORMAT_UPC_A -> UPC_A
+-                Barcode.FORMAT_UPC_E -> UPC_E
+-                Barcode.FORMAT_QR_CODE -> QR
+-                Barcode.FORMAT_PDF417 -> PDF_417
+-                Barcode.FORMAT_AZTEC -> AZTEC
+-                Barcode.FORMAT_DATA_MATRIX -> DATA_MATRIX
++                BarcodeReader.Format.CODE_128 -> CODE_128
++                BarcodeReader.Format.CODE_39 -> CODE_39
++                BarcodeReader.Format.CODE_93 -> CODE_93
++                BarcodeReader.Format.CODABAR -> CODABAR
++                BarcodeReader.Format.EAN_13 -> EAN_13
++                BarcodeReader.Format.EAN_8 -> EAN_8
++                BarcodeReader.Format.ITF -> ITF
++                BarcodeReader.Format.UPC_A -> UPC_A
++                BarcodeReader.Format.UPC_E -> UPC_E
++                BarcodeReader.Format.QR_CODE -> QR
++                BarcodeReader.Format.PDF_417 -> PDF_417
++                BarcodeReader.Format.AZTEC -> AZTEC
++                BarcodeReader.Format.DATA_MATRIX -> DATA_MATRIX
+                 else -> UNKNOWN
+             }
+         
+diff --git a/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/FaceAnalyzer.kt b/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/FaceAnalyzer.kt
+index 058ef88..017301d 100644
+--- a/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/FaceAnalyzer.kt
++++ b/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/FaceAnalyzer.kt
+@@ -1,27 +1,10 @@
+ package com.rncamerakit
+ 
+-import android.annotation.SuppressLint
+-import android.content.Context
+-import android.util.Log
+-import androidx.camera.core.ExperimentalGetImage
+-import androidx.camera.core.ImageAnalysis
+-import androidx.camera.core.ImageProxy
+-import androidx.camera.view.PreviewView
+-import com.google.android.gms.common.ConnectionResult
+-import com.google.android.gms.common.GoogleApiAvailability
+-import com.google.android.gms.common.moduleinstall.InstallStatusListener
+-import com.google.android.gms.common.moduleinstall.ModuleInstall
+-import com.google.android.gms.common.moduleinstall.ModuleInstallClient
+-import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+-import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
+-import com.google.android.gms.tasks.Task
+-import com.google.mlkit.vision.common.InputImage
+-import com.google.mlkit.vision.face.Face
+-import com.google.mlkit.vision.face.FaceDetection
+-import com.google.mlkit.vision.face.FaceDetector
+-import com.google.mlkit.vision.face.FaceDetectorOptions
+-import kotlin.math.max
+-
++// Patched by Chicory (patches/react-native-camera-kit+18.0.1.patch): face
++// detection ran on ML Kit through Google Play services, which Chicory keeps out
++// of its APK (chicory#162). Chicory never turns it on, so the analyzer is gone
++// and the faceDetection props do nothing. FacePayload stays for
++// FaceDetectedEvent, which is no longer sent.
+ data class FacePayload(
+     val id: Int,
+     val yaw: Double,
+@@ -32,187 +15,3 @@ data class FacePayload(
+     val boundsWidth: Double,
+     val boundsHeight: Double,
+ )
+-
+-class FaceAnalyzer(
+-    @Volatile var throttleMs: Long,
+-    context: Context,
+-    private val previewView: PreviewView,
+-    private val onInstallStatus: (state: String) -> Unit,
+-    private val onFaceDetected: (payloads: List<FacePayload>) -> Unit
+-) : ImageAnalysis.Analyzer {
+-
+-    @Volatile private var detector: FaceDetector? = null
+-    @Volatile private var closed = false
+-    @Volatile private var moduleClient: ModuleInstallClient? = null
+-    @Volatile private var installListener: InstallStatusListener? = null
+-
+-    private var lastEmitMs = 0L
+-    private var nextLocalId: Int = -1
+-
+-    init {
+-        ensureModuleAndCreateDetector(context.applicationContext)
+-    }
+-
+-    private fun createDetector() = FaceDetection.getClient(
+-        FaceDetectorOptions.Builder()
+-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+-            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
+-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+-            .setMinFaceSize(MIN_FACE_SIZE)
+-            .enableTracking()
+-            .build()
+-    )
+-
+-    private fun setDetectorIfAlive(d: FaceDetector) {
+-        if (closed) d.close() else detector = d
+-    }
+-
+-    private fun ensureModuleAndCreateDetector(context: Context) {
+-        val status = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+-        if (status != ConnectionResult.SUCCESS) {
+-            Log.w(TAG, "Google Play Services unavailable (status=$status); face detection disabled.")
+-            onInstallStatus("unavailable")
+-            return
+-        }
+-
+-        val newDetector = createDetector()
+-        val client = ModuleInstall.getClient(context).also { moduleClient = it }
+-
+-        client.areModulesAvailable(newDetector)
+-            .addOnSuccessListener { response ->
+-                if (response.areModulesAvailable()) {
+-                    setDetectorIfAlive(newDetector)
+-                    onInstallStatus("ready")
+-                } else {
+-                    onInstallStatus("pending")
+-                    requestInstall(client, newDetector)
+-                }
+-            }
+-            .addOnFailureListener {
+-                onInstallStatus("pending")
+-                requestInstall(client, newDetector)
+-            }
+-    }
+-
+-    private fun requestInstall(client: ModuleInstallClient, newDetector: FaceDetector) {
+-        val listener = InstallStatusListener { update ->
+-            when (update.installState) {
+-                ModuleInstallStatusUpdate.InstallState.STATE_DOWNLOADING ->
+-                    onInstallStatus("downloading")
+-                ModuleInstallStatusUpdate.InstallState.STATE_INSTALLING ->
+-                    onInstallStatus("installing")
+-                ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED -> {
+-                    setDetectorIfAlive(newDetector)
+-                    onInstallStatus("ready")
+-                    unregisterInstallListener()
+-                }
+-                ModuleInstallStatusUpdate.InstallState.STATE_FAILED,
+-                ModuleInstallStatusUpdate.InstallState.STATE_CANCELED -> {
+-                    newDetector.close()
+-                    Log.w(TAG, "MLKit face module install ended in state=${update.installState}")
+-                    onInstallStatus("failed")
+-                    unregisterInstallListener()
+-                }
+-                else -> {}
+-            }
+-        }
+-        installListener = listener
+-
+-        val request = ModuleInstallRequest.newBuilder()
+-            .addApi(newDetector)
+-            .setListener(listener)
+-            .build()
+-
+-        client.installModules(request)
+-            .addOnSuccessListener { response ->
+-                if (response.areModulesAlreadyInstalled()) {
+-                    setDetectorIfAlive(newDetector)
+-                    onInstallStatus("ready")
+-                    unregisterInstallListener()
+-                }
+-            }
+-            .addOnFailureListener { e ->
+-                newDetector.close()
+-                Log.w(TAG, "MLKit face module install request failed: ${e.message}")
+-                onInstallStatus("failed")
+-                unregisterInstallListener()
+-            }
+-    }
+-
+-    private fun unregisterInstallListener() {
+-        val l = installListener ?: return
+-        installListener = null
+-        moduleClient?.unregisterListener(l)
+-    }
+-
+-    @SuppressLint("UnsafeExperimentalUsageError")
+-    @ExperimentalGetImage
+-    fun analyzeWithoutClosing(image: ImageProxy): Task<*>? {
+-        val det = detector ?: return null
+-        val mediaImage = image.image ?: return null
+-
+-        val now = System.currentTimeMillis()
+-        if (now - lastEmitMs < throttleMs) {
+-            return null
+-        }
+-        lastEmitMs = now
+-
+-        val rotation = image.imageInfo.rotationDegrees
+-        val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
+-        val width = if (rotation == 90 || rotation == 270) image.height else image.width
+-        val height = if (rotation == 90 || rotation == 270) image.width else image.height
+-
+-        return det.process(inputImage)
+-            .addOnSuccessListener { faces -> dispatch(faces, width, height) }
+-    }
+-
+-    @SuppressLint("UnsafeExperimentalUsageError")
+-    @ExperimentalGetImage
+-    override fun analyze(image: ImageProxy) {
+-        val task = analyzeWithoutClosing(image)
+-        if (task == null) {
+-            image.close()
+-            return
+-        }
+-        task.addOnCompleteListener { image.close() }
+-    }
+-
+-    private fun dispatch(faces: List<Face>, imgWidth: Int, imgHeight: Int) {
+-        val viewW = previewView.width.toFloat()
+-        val viewH = previewView.height.toFloat()
+-        if (viewW <= 0f || viewH <= 0f) return
+-        val srcW = imgWidth.toFloat().coerceAtLeast(1f)
+-        val srcH = imgHeight.toFloat().coerceAtLeast(1f)
+-        val scale = max(viewW / srcW, viewH / srcH)
+-        val offsetX = (viewW - srcW * scale) / 2f
+-        val offsetY = (viewH - srcH * scale) / 2f
+-
+-        val payloads = faces.map { face ->
+-            val box = face.boundingBox
+-            FacePayload(
+-                id = face.trackingId ?: nextLocalId.also { nextLocalId-- },
+-                yaw = face.headEulerAngleY.toDouble(),
+-                pitch = face.headEulerAngleX.toDouble(),
+-                roll = face.headEulerAngleZ.toDouble(),
+-                boundsX = ((offsetX + box.left * scale) / viewW).toDouble(),
+-                boundsY = ((offsetY + box.top * scale) / viewH).toDouble(),
+-                boundsWidth = (box.width() * scale / viewW).toDouble(),
+-                boundsHeight = (box.height() * scale / viewH).toDouble(),
+-            )
+-        }
+-        onFaceDetected(payloads)
+-    }
+-
+-    fun close() {
+-        closed = true
+-        unregisterInstallListener()
+-        detector?.close()
+-        detector = null
+-    }
+-
+-    companion object {
+-        private const val TAG = "FaceAnalyzer"
+-        private const val MIN_FACE_SIZE = 0.15f
+-        const val DEFAULT_THROTTLE_MS = 100L
+-    }
+-}
+diff --git a/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/QRCodeAnalyzer.kt b/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/QRCodeAnalyzer.kt
+index 9faf67b..0555e8e 100644
+--- a/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/QRCodeAnalyzer.kt
++++ b/node_modules/react-native-camera-kit/android/src/main/java/com/rncamerakit/QRCodeAnalyzer.kt
+@@ -1,53 +1,47 @@
+ package com.rncamerakit
+ 
+-import android.annotation.SuppressLint
++import android.util.Log
+ import android.util.Size
+-import androidx.camera.core.ExperimentalGetImage
+ import androidx.camera.core.ImageAnalysis
+ import androidx.camera.core.ImageProxy
+-import com.google.android.gms.tasks.Task
+-import com.google.mlkit.vision.barcode.BarcodeScanning
+-import com.google.mlkit.vision.barcode.common.Barcode
+-import com.google.mlkit.vision.common.InputImage
++import zxingcpp.BarcodeReader
+ 
++// Patched by Chicory (patches/react-native-camera-kit+18.0.1.patch): codes are
++// read with zxing-cpp, which works on the phone alone, in place of ML Kit, which
++// needs Google Play services and reports its use to Google (chicory#162).
+ class QRCodeAnalyzer (
+-    private val onQRCodesDetected: (qrCodes: List<Barcode>, imageSize: Size) -> Unit,
++    formats: Set<BarcodeReader.Format>,
++    private val onQRCodesDetected: (qrCodes: List<BarcodeReader.Result>, imageSize: Size) -> Unit,
+     private val scanThrottleDelay: Long = 0L
+ ) : ImageAnalysis.Analyzer {
++    // An empty set reads every format, as ML Kit's default client did. The
++    // Android wrapper's defaults are its fastest; trying harder, on a
++    // downscaled copy and inverted reads the noisy, dim frames a phone sees in
++    // low light, which the defaults miss.
++    private val reader = BarcodeReader(BarcodeReader.Options(
++        formats = formats, tryHarder = true, tryDownscale = true, tryInvert = true,
++    ))
++
+     // Time in milliseconds of the last time we dispatched detected barcodes
+     private var lastBarcodeDetectedTime: Long = 0L
+ 
+-    @SuppressLint("UnsafeExperimentalUsageError")
+-    @ExperimentalGetImage
+-    fun analyzeWithoutClosing(image: ImageProxy): Task<*>? {
+-        val mediaImage = image.image ?: return null
+-
+-        val inputImage = InputImage.fromMediaImage(mediaImage, image.imageInfo.rotationDegrees)
+-
+-        val scanner = BarcodeScanning.getClient()
+-        return scanner.process(inputImage)
+-            .addOnSuccessListener { barcodes ->
+-                // Throttle callback invocations based on scanThrottleDelay (ms)
+-                val now = System.currentTimeMillis()
+-                if (scanThrottleDelay > 0 && (now - lastBarcodeDetectedTime) < scanThrottleDelay) {
+-                    return@addOnSuccessListener
+-                }
+-
+-                if (barcodes.isNotEmpty()) {
+-                    lastBarcodeDetectedTime = now
+-                    onQRCodesDetected(barcodes, Size(image.width, image.height))
+-                }
+-            }
+-    }
+-
+-    @SuppressLint("UnsafeExperimentalUsageError")
+-    @ExperimentalGetImage
+     override fun analyze(image: ImageProxy) {
+-        val task = analyzeWithoutClosing(image)
+-        if (task == null) {
+-            image.close()
+-            return
++        image.use {
++            // Within the throttle window after a dispatch nothing would be sent,
++            // so the frame is not read at all.
++            if (scanThrottleDelay > 0 && System.currentTimeMillis() - lastBarcodeDetectedTime < scanThrottleDelay) {
++                return
++            }
++            val barcodes = try {
++                reader.read(image)
++            } catch (e: Exception) {
++                Log.w("CameraKit", "Could not read a camera frame", e)
++                return
++            }
++            if (barcodes.isNotEmpty()) {
++                lastBarcodeDetectedTime = System.currentTimeMillis()
++                onQRCodesDetected(barcodes, Size(image.width, image.height))
++            }
+         }
+-        task.addOnCompleteListener { image.close() }
+     }
+ }

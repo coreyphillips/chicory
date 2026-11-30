@@ -197,8 +197,9 @@ repositories {
 }
 
 dependencies {
-    // The same bundled QR reader used for live scans by camera-kit.
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // The QR reader live scans use too, through the react-native-camera-kit
+    // patch: zxing-cpp, on the phone alone, in place of ML Kit (#162).
+    implementation("io.github.zxing-cpp:android:2.3.0")
     implementation("computer.iroh:iroh-android:1.1.0")
     implementation("org.rustls:rustls-platform-verifier:0.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
