@@ -106,15 +106,28 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // The Play upload key lives outside the repository. The Play build
+        // script passes it in as ORG_GRADLE_PROJECT_CHICORY_UPLOAD_* from
+        // Keychain. Without those properties a release build keeps the public
+        // test certificate below, so the APKs on GitHub releases still update
+        // an existing install in place.
+        release {
+            if (project.hasProperty('CHICORY_UPLOAD_STORE_FILE')) {
+                storeFile file(CHICORY_UPLOAD_STORE_FILE)
+                storePassword CHICORY_UPLOAD_STORE_PASSWORD
+                keyAlias CHICORY_UPLOAD_KEY_ALIAS
+                keyPassword CHICORY_UPLOAD_KEY_PASSWORD
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig(project.hasProperty('CHICORY_UPLOAD_STORE_FILE')
+                ? signingConfigs.release
+                : signingConfigs.debug)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
