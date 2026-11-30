@@ -1,9 +1,11 @@
 #!/bin/sh
 # Checks an APK before it is published on a GitHub release, which the other
 # Android stores take it from too (#162). It must be Chicory's application id,
-# signed by the release key alone, with APK Signature Scheme v2 and v3.
+# signed by the release key alone, with APK Signature Scheme v2 and v3, and its
+# signing block must hold nothing but those signatures and padding.
 # Usage: scripts/check-release-apk.sh path/to/chicory-X.Y.Z-arm64.apk
-# Needs the Android build tools the app builds with, and a JDK on JAVA_HOME or PATH.
+# Needs the Android build tools the app builds with, a JDK on JAVA_HOME or PATH,
+# and Node.
 set -eu
 
 # The release key (the Play upload key). The README gives the same digest
@@ -77,6 +79,48 @@ elif [ "$digests" = "$test_cert" ]; then
   fail "signed by the public test key ($test_cert); build with the release key"
 else
   fail "signed by $(echo "$digests" | tr '\n' ' '), expected $release_cert"
+fi
+
+# The APK signing block sits just before the ZIP central directory. List the id
+# and length of every entry in it: apksigner checks the signatures but says
+# nothing about other entries, such as the encrypted dependency list the
+# Android Gradle Plugin adds unless dependenciesInfo turns it off.
+entries="$(node - "$apk" <<'EOF'
+const fs = require('fs');
+const apk = fs.readFileSync(process.argv[2]);
+let eocd = -1;
+for (let i = apk.length - 22; i >= Math.max(0, apk.length - 65557); i--) {
+  if (apk.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+}
+if (eocd < 0) { console.log('error no-end-of-central-directory'); process.exit(); }
+const centralDirectory = apk.readUInt32LE(eocd + 16);
+if (apk.toString('latin1', centralDirectory - 16, centralDirectory) !== 'APK Sig Block 42') {
+  console.log('error no-signing-block');
+  process.exit();
+}
+const size = Number(apk.readBigUInt64LE(centralDirectory - 24));
+const end = centralDirectory - 24;
+for (let at = centralDirectory - size; at < end; ) {
+  const length = Number(apk.readBigUInt64LE(at));
+  const id = apk.readUInt32LE(at + 8);
+  console.log(`0x${id.toString(16).padStart(8, '0')} ${length - 4}`);
+  at += 8 + length;
+}
+EOF
+)"
+unexpected=0
+while read -r id length; do
+  case "$id" in
+    0x7109871a|0xf05368c0|0x1b93ad61|0x42726577) ;; # v2, v3, v3.1, padding
+    0x504b4453) fail "signing block holds the encrypted dependency list ($length bytes)"; unexpected=1 ;;
+    error) fail "cannot read the signing block: $length"; unexpected=1 ;;
+    *) fail "signing block holds an unknown entry $id ($length bytes)"; unexpected=1 ;;
+  esac
+done <<EOF
+$entries
+EOF
+if [ "$unexpected" -eq 0 ]; then
+  pass "signing block holds only signatures and padding"
 fi
 
 if [ "$failed" -ne 0 ]; then

@@ -116,6 +116,15 @@ android {
         versionCode 37
         versionName "0.7.24"
     }
+    // The Android Gradle Plugin otherwise writes the app's dependency list
+    // into the APK signing block, encrypted so that only Google can read it.
+    // Store scanners flag that block (#162), so the APK carries only its
+    // signatures. The bundle goes only to Play, which reads the list to warn
+    // about outdated SDKs, so it keeps it.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = true
+    }
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
