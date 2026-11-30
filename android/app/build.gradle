@@ -125,6 +125,16 @@ android {
         includeInApk = false
         includeInBundle = true
     }
+    // computer.iroh:iroh, the Kotlin half of iroh-android, also carries Iroh's
+    // desktop libraries as Java resources (win32-x86-64/iroh_ffi.dll and
+    // darwin-aarch64/libiroh_ffi.dylib were 12.2 MB of the 0.7.24 APK, #162).
+    // No phone can load them: JNA loads lib/<abi>/libiroh_ffi.so from
+    // iroh-android. The linux-* entries are dropped already; listed in case.
+    packaging {
+        resources {
+            excludes += ['win32-x86-64/**', 'darwin-*/**', 'linux-*/**']
+        }
+    }
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
