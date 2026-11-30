@@ -134,6 +134,14 @@ android {
         resources {
             excludes += ['win32-x86-64/**', 'darwin-*/**', 'linux-*/**']
         }
+        // Native libraries are stored compressed, which took the download from
+        // 83.6 MB to 46.7 MB when this was set (#162). Android then extracts
+        // them at install, so the app takes about 25 MB more on the phone and
+        // installs a little slower. Extracted libraries need no 16 KB
+        // alignment in the APK.
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
     signingConfigs {
         debug {
