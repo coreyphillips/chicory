@@ -78,12 +78,12 @@ Provide a local JSON configuration containing `network: "regtest"`, a `primaryUr
 node native-tests/send-max/observer.cjs /tmp/regtest-config.json /tmp/send-max-events.jsonl
 ```
 
-Forward Electrum, the primary port and 31081 using `adb reverse`. Build from `android` using the same release signing configuration as the installed side app:
+Forward Electrum, the primary port and 31081 using `adb reverse`. Build from `android` with the same key as the installed side app, the public test key:
 
 ```sh
 ENTRY_FILE=native-tests/SendMax.js ./gradlew :app:assembleRelease \
   -I ../native-tests/send-max/android.gradle \
-  -PreactNativeArchitectures=arm64-v8a --no-daemon
+  -PchicoryTestKey -PreactNativeArchitectures=arm64-v8a --no-daemon
 ```
 
 The Gradle init script selects only `com.chicory.redesign` and permits the fixture's loopback HTTP observer. The observer cannot request payments or operate the wallet. Create receive requests on the phone, pay their public invoices from the regtest payer, and inspect review and hold screens normally. Reinstall the ordinary release with `adb install -r` after qualification, preserving data. Restore any temporary animation and stay-awake settings and remove the added port forwards.

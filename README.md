@@ -105,6 +105,30 @@ Sending to a Bitcoin address splices the channel, which spends the channel's own
 
 Screenshot blocking is not claimed: neither platform offers it through React Native core, and a partial version would be worse than none. The recovery phrase is still cleared whenever the app stops being active, is never copied to the clipboard, and can be put behind the biometric lock. There is also no fiat display, no LNURL or Lightning address, no BOLT12 payment, and no background or push-woken receiving. Restoring from a recovery phrase exists (Settings), but it does not yet offer peer-storage channel recovery (#4).
 
+## Install on Android
+
+Each [GitHub release](https://github.com/coreyphillips/chicory/releases) carries one APK for arm64 phones, `chicory-<version>-arm64.apk`.
+
+### Verifying a download
+
+From the first release after 0.7.24, every APK is signed with Chicory's release key. The SHA-256 of its certificate is:
+
+```
+280440ee8ed092330a44b644baab0ae5a6590d524b1751779530043985d247fd
+```
+
+On the phone, [AppVerifier](https://github.com/soupslurpr/AppVerifier) compares it with an installed app or with an APK shared to it. On a computer with the Android build tools, `apksigner verify --print-certs chicory-<version>-arm64.apk` prints it as `Signer #1 certificate SHA-256 digest`. Each release's notes also give the APK's own SHA-256.
+
+Android installs an update only when it is signed with the same key as the installed app, so once Chicory is installed from a release, nobody without the release key can replace it. Releases up to 0.7.24 were signed with a public test key instead (certificate SHA-256 `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`), which anyone can sign with, so they are test builds.
+
+### Moving from a test build
+
+An APK signed with the release key cannot install over a test build: Android refuses the update. Uninstalling deletes the app's Lightning channel state, which the recovery phrase does not bring back. So empty the old app first:
+
+1. In the old app, empty each wallet you use, on each network, with Settings > Empty wallet to an address. Send to a Bitcoin address in a wallet outside Chicory. This closes the wallet's channel and sends its balance and loose coins to that address.
+2. Follow the send in Activity until it has confirmed. Do not uninstall while a channel is open or a send is still pending. If a wallet cannot be emptied, keep the old app and open an issue.
+3. Uninstall the old app, install the new APK, then create a wallet or restore from your recovery phrase.
+
 ## Develop and build
 
 Use Node.js 22.13 or newer on 22.x, 24.3 or newer on 24.x, or 26 and above.
@@ -166,7 +190,9 @@ ANDROID_HOME=/Users/coreyphillips/Library/Android/sdk \
 
 APK: `android/app/build/outputs/apk/debug/app-debug.apk`. A debug APK expects Metro; use a signed release configuration for distribution.
 
-For a standalone **test APK** with the JavaScript engine bundled, run `:app:assembleRelease` with the same environment and architecture arguments. The artifact is `android/app/build/outputs/apk/release/app-release.apk`. This project's current release configuration uses its existing Android test signing key and application ID `com.chicory`. Install an update over the existing app using the same signing key; do not uninstall or clear app data to replace the APK. A production distribution needs your own signing configuration.
+For a standalone **test APK** with the JavaScript engine bundled, run `:app:assembleRelease` with the same environment and architecture arguments plus `-PchicoryTestKey`. The artifact is `android/app/build/outputs/apk/release/app-release.apk`, application ID `com.chicory`, signed with the public test key in `android/app/debug.keystore`. Anyone can sign with that key, so such an APK is never published, and it cannot update an install signed with the release key, nor the reverse. Install an update over a test build signed with the same key; do not uninstall or clear app data to replace the APK.
+
+A published release is signed with the release key instead (see [Verifying a download](#verifying-a-download)). Its keystore and passwords stay outside the repository and reach Gradle as the `CHICORY_UPLOAD_STORE_FILE`, `CHICORY_UPLOAD_STORE_PASSWORD`, `CHICORY_UPLOAD_KEY_ALIAS` and `CHICORY_UPLOAD_KEY_PASSWORD` properties, as `ORG_GRADLE_PROJECT_*` environment variables for example. With neither those nor `-PchicoryTestKey`, a release build stops before it starts. Before an APK is attached to a release, `scripts/check-release-apk.sh <apk>` checks that it is `com.chicory`, signed by the release key alone, with APK Signature Scheme v2 and v3.
 
 ## Verification
 
@@ -291,7 +317,7 @@ cd android
 ENTRY_FILE=native-tests/Gallery.tsx \
 JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home \
 ANDROID_HOME=/Users/coreyphillips/Library/Android/sdk \
-./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+./gradlew :app:assembleRelease -PchicoryTestKey -PreactNativeArchitectures=arm64-v8a --no-daemon
 adb install -r app/build/outputs/apk/release/app-release.apk
 adb logcat -c
 adb shell monkey -p com.chicory -c android.intent.category.LAUNCHER 1

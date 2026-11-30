@@ -3,6 +3,9 @@ android {
     buildTypes {
         offlineReceiveTest {
             initWith release
+            // Never published, so it keeps the public test key and builds
+            // without the release key.
+            signingConfig signingConfigs.debug
             applicationIdSuffix ".offlinereceivetest"
             matchingFallbacks = ["release"]
             manifestPlaceholders = [usesCleartextTraffic: "true"]
