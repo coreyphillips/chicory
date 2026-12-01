@@ -532,6 +532,114 @@ describe('opening a device wallet', () => {
     expect(RnTor.startTorIfNotRunning).toHaveBeenCalledTimes(1);
   });
 
+  // The engine's chain check gives Electrum 5 seconds, less than Tor takes to
+  // build its first circuit to an onion service (#179).
+  describe('a start with an onion Electrum server', () => {
+    const onionElectrum = () =>
+      profile({ host: ONION, port: 50001, tls: false });
+    const engineRequests = () =>
+      mockRuntime.request.mock.calls.map(([request]) => request.path);
+    const settleAll = async () => {
+      for (let i = 0; i < 10; i++) await settle();
+    };
+    /** Play Tor's side of one SOCKS exchange, ending with this reply. */
+    const answer = (native: any, reply: Buffer) => {
+      native.emit('connect');
+      native.emit('data', Buffer.from([0x05, 0x00]));
+      native.emit('data', reply);
+    };
+    const unreachable = Buffer.from([0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0]);
+
+    test('waits until Tor has opened a connection to the server, then closes it unused', async () => {
+      const client = await openDeviceWallet(onionElectrum());
+      client.selectWallet('w1');
+      const started = client.startWallet();
+      await settleAll();
+      expect(sockets()).toHaveLength(1);
+      const native = sockets()[0];
+      expect(native.connectOptions).toEqual(
+        expect.objectContaining({ host: '127.0.0.1', port: TOR_SOCKS_PORT }),
+      );
+      expect(engineRequests()).toEqual([]);
+      answer(native, grantReply);
+      await started;
+      expect(engineRequests()).toEqual(['/api/wallets/w1/start']);
+      // The SOCKS request named the server; nothing was sent to the server.
+      expect(native.written).toHaveLength(2);
+      expect(native.written[1].includes(Buffer.from(ONION, 'ascii'))).toBe(
+        true,
+      );
+      expect(native.destroyed).toBe(true);
+    });
+
+    test("fails with Tor's reason when Tor cannot reach the server, and never asks the engine", async () => {
+      const client = await openDeviceWallet(onionElectrum());
+      client.selectWallet('w1');
+      const started = client.startWallet().then(
+        () => 'started',
+        (error: Error) => error.message,
+      );
+      await settleAll();
+      answer(sockets()[0], unreachable);
+      expect(await started).toContain('Tor could not reach this address.');
+      expect(engineRequests()).toEqual([]);
+    });
+
+    test('a start and a setup retry at once share one connection', async () => {
+      const client = await openDeviceWallet(onionElectrum());
+      client.selectWallet('w1');
+      const started = client.startWallet();
+      const retried = client.retrySetup();
+      await settleAll();
+      expect(sockets()).toHaveLength(1);
+      answer(sockets()[0], grantReply);
+      await Promise.all([started, retried]);
+      expect(engineRequests()).toEqual([
+        '/api/wallets/w1/start',
+        '/api/wallets/w1/lfbw/setup',
+      ]);
+    });
+
+    test('a later start opens a fresh connection, after a failure too', async () => {
+      const client = await openDeviceWallet(onionElectrum());
+      client.selectWallet('w1');
+      const failed = client.startWallet().catch(() => {});
+      await settleAll();
+      answer(sockets()[0], unreachable);
+      await failed;
+      const started = client.startWallet();
+      await settleAll();
+      expect(sockets()).toHaveLength(2);
+      answer(sockets()[1], grantReply);
+      await started;
+      expect(engineRequests()).toEqual(['/api/wallets/w1/start']);
+    });
+
+    test('closing while the connection opens never starts the engine', async () => {
+      const client = await openDeviceWallet(onionElectrum());
+      client.selectWallet('w1');
+      const started = client.startWallet().then(
+        () => 'started',
+        (error: Error) => error.message,
+      );
+      await settleAll();
+      await client.close();
+      answer(sockets()[0], grantReply);
+      expect(await started).toBe('The wallet closed before it started.');
+      expect(engineRequests()).toEqual([]);
+    });
+
+    test('a clearnet Electrum server starts at once, with no extra connection', async () => {
+      const client = await openDeviceWallet(
+        profile({ host: '127.0.0.1', port: 60001, tls: false }),
+      );
+      client.selectWallet('w1');
+      await client.startWallet();
+      expect(engineRequests()).toEqual(['/api/wallets/w1/start']);
+      expect(sockets()).toHaveLength(0);
+    });
+  });
+
   const onionPrimary = `${'ab'.repeat(33)}@${ONION}:9735`;
   const registry = (primaryUri: string, fallbackUri?: string) =>
     Buffer.from(
