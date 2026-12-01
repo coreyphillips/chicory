@@ -1,0 +1,5 @@
+Chicory 0.7.24
+* Scanning an amountless Bitcoin address no longer prices the maximum at once, so the keypad stays responsive. Tap 100% to price it.
+* The same maximum and fee are found with far fewer checks.
+* A request for another network is refused as it is entered, with the reason.
+* A new scan or paste replaces a pending review, and Review includes the last digit tapped.

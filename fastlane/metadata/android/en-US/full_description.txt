@@ -1,0 +1,33 @@
+Chicory is a Bitcoin wallet that puts Lightning first. It runs a Lightning node, the Beignet engine, on the phone itself. Your keys, channels, invoices and history stay on the device, encrypted with a key held in Android's secure storage.
+
+There is one balance, with Send, Receive and Activity. Scan a code, see the amount and the most it can cost, then hold to send. Receive shows what receiving will cost first, then one code that takes both Lightning and on-chain payments.
+
+What it does:
+
+* Pay Lightning invoices, Bitcoin addresses and BIP 21 requests: scanned with the camera, read from a screenshot, pasted, or opened from a bitcoin: or lightning: link.
+* Pay a pubky, by looking up its owner's public payment list.
+* Tap to pay: take a payment terminal's tap, and present your own request over NFC for another phone to read.
+* Auto-pay, if you turn it on, for invoices scanned with the camera, up to a limit you set. Everything else waits for your review and hold.
+* One balance: a confirmed on-chain deposit of 25,000 sats or more moves into the Lightning channel, and a payment to a Bitcoin address is sent out of it.
+* Amounts in sats with the bitcoin sign (BIP 177), or in BTC. Hold the balance to hide it.
+* An optional fingerprint, face or passcode lock.
+* A built-in Tor client for onion servers and nodes.
+* Mainnet, testnet and regtest, each with its own wallet from the same recovery phrase.
+
+What it connects to:
+
+Chicory has no account, no analytics and no Google Play services. A new mainnet wallet uses, by default:
+
+* the Electrum server at bitkit.to, to follow the blockchain;
+* a primary Lightning node supplied with the app, reached through n0's public Iroh relay, which opens the wallet's channel when it first receives;
+* rapidsync.lightningdevkit.org, for snapshots of the Lightning network map.
+
+The Electrum server and the primary node can be changed in Settings. Paying a pubky also asks its PKARR relays and homeserver.
+
+Good to know:
+
+* Keep the app open to receive, unless a request uses Receive offline: then a fixed amount can be paid while the app is closed, through a channel you already have. The app does not run in the background.
+* Save your recovery phrase. It restores your on-chain funds, but not open Lightning channels, which live only on this phone. Empty the wallet before you uninstall the app.
+* There is no LNURL, Lightning address, BOLT 12 payment or fiat price yet.
+
+Chicory is open source under the MIT license.

@@ -8,6 +8,8 @@
  *   bloom as the foreground inside the 66dp safe circle, and a one-colour
  *   bloom for themed icons) in mipmap-anydpi-v26, and the square and round
  *   icons older launchers use, in each mipmap density.
+ * - The store listing: fastlane/metadata/android/en-US/images/icon.png, the
+ *   full tile at 512 pixels.
  *
  * Run from the repository root after changing the bloom or the palette:
  *
@@ -273,4 +275,15 @@ mkdirSync(anydpi, { recursive: true });
 writeFileSync(path.join(anydpi, 'ic_launcher.xml'), adaptive);
 writeFileSync(path.join(anydpi, 'ic_launcher_round.xml'), adaptive);
 
-console.log('Wrote the iOS icon set and the Android launcher icons.');
+// The store listing's icon, in the Fastlane metadata F-Droid and IzzyOnDroid
+// read: the full tile, opaque, 512 pixels square. Stores apply their own mask.
+render(
+  iosSvg,
+  512,
+  path.join(ROOT, 'fastlane/metadata/android/en-US/images/icon.png'),
+  true,
+);
+
+console.log(
+  'Wrote the iOS icon set, the Android launcher icons and the store icon.',
+);
