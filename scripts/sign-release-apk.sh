@@ -31,6 +31,7 @@ fi
 
 "$tools/apksigner" sign --alignment-preserved true \
   --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+  --v4-signing-enabled false \
   --ks "$CHICORY_UPLOAD_STORE_FILE" --ks-key-alias "$CHICORY_UPLOAD_KEY_ALIAS" \
   --ks-pass env:CHICORY_UPLOAD_STORE_PASSWORD \
   --key-pass env:CHICORY_UPLOAD_KEY_PASSWORD \
