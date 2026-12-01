@@ -69,9 +69,11 @@ tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {
 }
 
 /**
- * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ * R8 shrinks release builds: it drops the Java and Kotlin code nothing
+ * reaches, and proguard-rules.pro keeps what is only reached by reflection or
+ * JNI (#162). Names are kept, so a crash report still reads.
  */
-def enableProguardInReleaseBuilds = false
+def enableProguardInReleaseBuilds = true
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)

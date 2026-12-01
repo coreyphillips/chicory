@@ -11,3 +11,15 @@
 
 # Called from native/paykit-lookup over JNI, by name.
 -keep class org.rustls.platformverifier.** { *; }
+
+# R8 shrinks but does not rename, so code found by name over JNI or through
+# reflection keeps its name, and stack traces in Diagnostics stay readable.
+-dontobfuscate
+
+# JNA, which Iroh's uniffi bindings (computer.iroh) load the native library
+# through, reads interface methods, callbacks and Structure fields by
+# reflection.
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class computer.iroh.** { *; }
+-dontwarn java.awt.**
