@@ -53,12 +53,14 @@ if [ -z "${ANDROID_NDK_HOME:-}" ]; then
 fi
 min_sdk="$(sed -n 's/.*minSdkVersion = \([0-9]*\).*/\1/p' "$root/android/build.gradle")"
 
-# The NDK and Cargo's home, at fixed paths too. OpenSSL records the full path
-# of the compiler, which lives in the NDK, and the cxx crate's C++ records its
-# own source path, which lives under Cargo's home.
+# The NDK at a fixed path too, through a link: OpenSSL records the full path
+# of the compiler, which lives in the NDK.
 ln -sfn "$ANDROID_NDK_HOME" "$work/ndk"
 export ANDROID_NDK_HOME="$work/ndk" ANDROID_NDK_ROOT="$work/ndk"
-export CARGO_HOME="$work/cargo"
+# The cxx crate's C++ records its own source path, under Cargo's home. Only
+# C++ gets this map: OpenSSL is C, and it records its flags as well.
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$cargo_home=/cargo"
 
 # As upstream's own build sets it (scripts/craby-build-env.sh): Android's
 # pipe2 is not what Tor's configure test expects.
@@ -70,10 +72,9 @@ export SOURCE_DATE_EPOCH
 if command -v rustup >/dev/null 2>&1; then
   (cd "$src" && rustup toolchain install >/dev/null)
 fi
-# Rust records source paths in panic messages. The crate and Cargo's home
-# are at fixed paths already; this also names them, and the standard
-# library's local sources, as scripts/build-paykit-android.sh does.
-cargo_home="$CARGO_HOME"
+# Rust records source paths in panic messages: Cargo's home and the
+# standard library's local sources become fixed names, as in
+# scripts/build-paykit-android.sh. The crate itself is at a fixed path.
 sysroot="$(cd "$src" && rustc --print sysroot)"
 rust_commit="$(cd "$src" && rustc -vV | sed -n 's/^commit-hash: //p')"
 RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$cargo_home=/cargo"
