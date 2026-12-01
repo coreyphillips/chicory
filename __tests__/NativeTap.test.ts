@@ -489,13 +489,18 @@ const TILL_TAG = read(
 
 describe('the test till that stands in for a terminal', () => {
   test('is no part of the wallet: its own project and its own application', () => {
-    // The wallet's build names one project, and nothing in it reaches the till.
+    // The wallet's build names the app and the rustls verifier's Android
+    // half built from source (#177), and nothing in it reaches the till.
     const settings = read('android', 'settings.gradle');
-    expect(settings.match(/^include\b.*$/gm)).toEqual(["include ':app'"]);
+    expect(settings.match(/^include\b.*$/gm)).toEqual([
+      "include ':app'",
+      "include ':rustls-platform-verifier'",
+    ]);
     for (const build of [
       settings,
       read('android', 'build.gradle'),
       read('android', 'app', 'build.gradle'),
+      read('android', 'rustls-platform-verifier', 'build.gradle'),
     ])
       expect(build).not.toMatch(/tap-till|taptill/);
     expect(read(...TILL, 'settings.gradle')).toContain(
