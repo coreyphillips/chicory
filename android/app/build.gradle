@@ -99,11 +99,16 @@ def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
  * sign with that key, so such an APK is never published, and it cannot update
  * an install signed with the upload key.
  *
- * With neither, packaging a release APK or bundle stops the build (see the
- * check after the android block) instead of falling back to the test key.
+ * -PchicoryUnsigned leaves the APK unsigned, for the reproducible build
+ * (reproducible/build.sh): the release is signed afterwards, outside the
+ * container, and a rebuild is compared unsigned.
+ *
+ * With none of these, packaging a release APK or bundle stops the build (see
+ * the check after the android block) instead of falling back to the test key.
  */
-def releaseSignedWithTestKey = project.hasProperty('chicoryTestKey')
-def releaseSignedWithUploadKey = !releaseSignedWithTestKey && project.hasProperty('CHICORY_UPLOAD_STORE_FILE')
+def releaseUnsigned = project.hasProperty('chicoryUnsigned')
+def releaseSignedWithTestKey = !releaseUnsigned && project.hasProperty('chicoryTestKey')
+def releaseSignedWithUploadKey = !releaseUnsigned && !releaseSignedWithTestKey && project.hasProperty('CHICORY_UPLOAD_STORE_FILE')
 
 android {
     ndkVersion rootProject.ext.ndkVersion
@@ -188,7 +193,7 @@ android {
 // A release APK or bundle needs a key. Stop before any task runs rather than
 // package an unsigned one, or fall back to the public test key.
 gradle.taskGraph.whenReady { graph ->
-    if (releaseSignedWithTestKey || releaseSignedWithUploadKey) {
+    if (releaseUnsigned || releaseSignedWithTestKey || releaseSignedWithUploadKey) {
         return
     }
     def packaging = ['packageRelease', 'packageReleaseBundle', 'signReleaseBundle', 'packageReleaseUniversalApk']

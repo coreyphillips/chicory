@@ -1,0 +1,10 @@
+# The Rust that builds the Android library, so a release is the same bytes
+# from any build (#162). reproducible/Dockerfile installs it too.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+targets = [
+  "aarch64-linux-android",
+  "armv7-linux-androideabi",
+  "x86_64-linux-android",
+]

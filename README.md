@@ -122,6 +122,17 @@ On the phone, [AppVerifier](https://github.com/soupslurpr/AppVerifier) compares 
 
 Android installs an update only when it is signed with the same key as the installed app, so once Chicory is installed from a release, nobody without the release key can replace it. Releases up to 0.7.24 were signed with a public test key instead (certificate SHA-256 `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`), which anyone can sign with, so they are test builds.
 
+### Rebuilding a release
+
+A release built in the reproducible image can be built again from its tag and compared byte for byte. `scripts/build-reproducible-apk.sh <tag> <dir>` builds the APK unsigned in a pinned Linux x86_64 image (`reproducible/Dockerfile`: Node, the Android SDK and both NDKs, CMake, Rust and cargo-ndk at fixed versions) from a clean clone of the tag. [apksigcopier](https://github.com/obfusk/apksigcopier) then copies the release's signature onto that build and checks that the two match:
+
+```sh
+scripts/build-reproducible-apk.sh v0.7.25 rebuild
+apksigcopier compare chicory-0.7.25-arm64.apk --unsigned rebuild/chicory-v0.7.25-arm64-unsigned.apk
+```
+
+It needs Docker. On Apple silicon the image runs under emulation, and a build takes about half an hour in Docker Desktop's default 8 GB. A build made directly on macOS does not match: its Rust library differs (see [Develop and build](#develop-and-build)).
+
 ### Moving from a test build
 
 An APK signed with the release key cannot install over a test build: Android refuses the update. Uninstalling deletes the app's Lightning channel state, which the recovery phrase does not bring back. So empty the old app first:
@@ -197,7 +208,7 @@ A published release is signed with the release key instead (see [Verifying a dow
 
 Release builds are shrunk with R8, which drops the Java and Kotlin code nothing reaches: the dex went from 46 MB to 9 MB (#162). It does not rename anything (`-dontobfuscate`), so code that native libraries find by name keeps working and a stack trace in Diagnostics stays readable. `android/app/proguard-rules.pro` keeps what is reached only by reflection or JNI: JNA and Iroh's uniffi bindings, and the rustls verifier that `native/paykit-lookup` calls. A library added later that finds its own classes by name needs a rule there too. The state gallery, built as a release, is the quickest check that R8 left the screens whole.
 
-A release APK does not depend on the folder or home directory it was built in (#162). Native libraries carry no absolute paths: `android/reproducible-native.cmake`, which every CMake build includes, maps the checkout, the Gradle home, the NDK and the build folder to fixed names, and `android/compile-relative.js` hands the compiler each source by a relative path, since ThinLTO (in Reanimated) hashes that path into symbol names. `scripts/build-paykit-android.sh` does the same for the Rust library, and a release carries `localhost` where React Native would write the build machine's network address. Two clean builds of one commit on Linux x86_64, from different folders, Gradle and Cargo homes and CPU counts, give the same APK byte for byte. A build on macOS still differs from one on Linux: Cargo's hashes cover the proc macros and build scripts it compiles for the host, and the macOS NDK's `crtbegin_so.o` names the compiler that built it. A native library added later is covered by the same files; two clean builds compared entry by entry show anything new.
+A release APK does not depend on the folder or home directory it was built in (#162). Native libraries carry no absolute paths: `android/reproducible-native.cmake`, which every CMake build includes, maps the checkout, the Gradle home, the NDK and the build folder to fixed names, and `android/compile-relative.js` hands the compiler each source by a relative path, since ThinLTO (in Reanimated) hashes that path into symbol names. `scripts/build-paykit-android.sh` does the same for the Rust library, and a release carries `localhost` where React Native would write the build machine's network address. Two clean builds of one commit on Linux x86_64, from different folders, Gradle and Cargo homes and CPU counts, give the same APK byte for byte. A build on macOS still differs from one on Linux: Cargo's hashes cover the proc macros and build scripts it compiles for the host, and the macOS NDK's `crtbegin_so.o` names the compiler that built it. So a release meant to be rebuilt is built in the Linux image (see [Rebuilding a release](#rebuilding-a-release)). A native library added later is covered by the same files; two clean builds compared entry by entry show anything new.
 
 ## Verification
 
