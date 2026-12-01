@@ -1,0 +1,23 @@
+diff --git a/node_modules/react-native-nitro-tor/android/CMakeLists.txt b/node_modules/react-native-nitro-tor/android/CMakeLists.txt
+index fa4a396..152c4c3 100644
+--- a/node_modules/react-native-nitro-tor/android/CMakeLists.txt
++++ b/node_modules/react-native-nitro-tor/android/CMakeLists.txt
+@@ -10,8 +10,17 @@ find_package(ReactAndroid REQUIRED CONFIG)
+ 
+ # Import the pre-built Craby library
+ add_library(react-native-nitro-tor-lib STATIC IMPORTED)
++# Chicory: Tor built from source by scripts/build-tor-android.sh, where there
++# is one for this ABI, in place of the prebuilt copy (#162).
++set(CHICORY_TOR_LIB "${CMAKE_SOURCE_DIR}/../../../native/tor/${ANDROID_ABI}/libreactnativenitrotor.a")
++if(EXISTS "${CHICORY_TOR_LIB}")
++  message(STATUS "react-native-nitro-tor: Tor built from source (${CHICORY_TOR_LIB})")
++else()
++  message(STATUS "react-native-nitro-tor: the package's prebuilt Tor; run scripts/build-tor-android.sh to build it from source")
++  set(CHICORY_TOR_LIB "${CMAKE_SOURCE_DIR}/src/main/jni/libs/${ANDROID_ABI}/libreactnativenitrotor-prebuilt.a")
++endif()
+ set_target_properties(react-native-nitro-tor-lib PROPERTIES
+-  IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/src/main/jni/libs/${ANDROID_ABI}/libreactnativenitrotor-prebuilt.a"
++  IMPORTED_LOCATION "${CHICORY_TOR_LIB}"
+ )
+ target_include_directories(react-native-nitro-tor-lib INTERFACE
+   "${CMAKE_SOURCE_DIR}/src/main/jni/include"
