@@ -3,4 +3,6 @@ plugins { id("com.facebook.react.settings") }
 extensions.configure(com.facebook.react.ReactSettingsExtension){ ex -> ex.autolinkLibrariesFromCommand() }
 rootProject.name = 'chicory'
 include ':app'
+// Built from source: see rustls-platform-verifier/README.md.
+include ':rustls-platform-verifier'
 includeBuild('../node_modules/@react-native/gradle-plugin')

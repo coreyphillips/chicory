@@ -206,22 +206,15 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 
-// The Kotlin half of rustls-platform-verifier, which native/paykit-lookup
-// verifies certificates through. Its version follows the
-// rustls-platform-verifier-android entry in native/paykit-lookup/Cargo.lock.
-repositories {
-    maven {
-        url = "https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/"
-        content { includeGroup("org.rustls") }
-    }
-}
-
 dependencies {
     // The QR reader live scans use too, through the react-native-camera-kit
     // patch: zxing-cpp, on the phone alone, in place of ML Kit (#162).
     implementation("io.github.zxing-cpp:android:2.3.0")
     implementation("computer.iroh:iroh-android:1.1.0")
-    implementation("org.rustls:rustls-platform-verifier:0.2.0")
+    // The Kotlin half of rustls-platform-verifier, which native/paykit-lookup
+    // verifies certificates through, built from source in
+    // android/rustls-platform-verifier at the version its Cargo.lock names.
+    implementation(project(":rustls-platform-verifier"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
