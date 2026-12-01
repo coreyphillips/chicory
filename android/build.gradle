@@ -18,4 +18,25 @@ buildscript {
     }
 }
 
+// Every CMake build, the app's and each library's, includes
+// reproducible-native.cmake, which keeps absolute paths out of the native
+// libraries so the APK rebuilds byte for byte elsewhere (#162). This comes
+// before the React Native root plugin, which evaluates :app straight away,
+// too early to change its native build after.
+def nativePathMaps = file("reproducible-native.cmake").canonicalPath
+def checkout = rootDir.parentFile
+def checkoutPaths = [checkout.absolutePath, checkout.canonicalPath].unique().join(";")
+subprojects { sub ->
+    ["com.android.application", "com.android.library"].each { plugin ->
+        sub.pluginManager.withPlugin(plugin) {
+            sub.extensions.getByName("androidComponents").finalizeDsl { android ->
+                android.defaultConfig.externalNativeBuild.cmake.arguments(
+                    "-DCMAKE_PROJECT_INCLUDE=${nativePathMaps}",
+                    "-DCHICORY_ROOTS=${checkoutPaths}",
+                    "-DCHICORY_GRADLE_HOME=${gradle.gradleUserHomeDir.canonicalPath}")
+            }
+        }
+    }
+}
+
 apply plugin: "com.facebook.react.rootproject"

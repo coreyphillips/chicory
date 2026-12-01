@@ -176,6 +176,11 @@ android {
                 : releaseSignedWithUploadKey ? signingConfigs.release : null)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            // React Native's plugin writes the build machine's network address
+            // into every build, for a debug build to find Metro. A release
+            // never reads it, and it would differ from machine to machine
+            // (#162), so a release carries a fixed one.
+            resValue "string", "react_native_dev_server_ip", "localhost"
         }
     }
 }
