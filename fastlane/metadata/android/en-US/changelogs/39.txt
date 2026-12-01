@@ -1,0 +1,3 @@
+Chicory 0.7.26
+* Tor is now built from its source code for each release, instead of taken prebuilt from its package. So is the part that checks certificates when Chicory looks up a pubky.
+* An onion Electrum server now connects the first time the wallet opens. Before, the first open usually failed with "Could not verify the Bitcoin network".

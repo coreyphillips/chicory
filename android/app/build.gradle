@@ -120,8 +120,8 @@ android {
         applicationId "com.chicory"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 38
-        versionName "0.7.25"
+        versionCode 39
+        versionName "0.7.26"
     }
     // The Android Gradle Plugin otherwise writes the app's dependency list
     // into the APK signing block, encrypted so that only Google can read it.
