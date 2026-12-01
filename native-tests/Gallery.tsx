@@ -1,7 +1,7 @@
 /**
  * Development-only entry: every visual state the app draws, one after
  * another, on the real UI thread. Build with
- * ENTRY_FILE=native-tests/Gallery.tsx; see the README.
+ * ENTRY_FILE=native-tests/Gallery.tsx; see docs/DEVELOPMENT.md.
  *
  * Under Jest, worklets run on the JS thread through Reanimated's mock, so a
  * worklet that reads a value the UI thread never received only fails on a

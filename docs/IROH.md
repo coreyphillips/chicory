@@ -90,7 +90,7 @@ The primary is not started on the host on purpose: on a home network the router 
 
 ## The mainnet default, checked on 2026-11-14
 
-From 0.7.21 a new mainnet wallet starts on the Beignet Umbrel node's relay-only Iroh link instead of its onion address (see the README's Wallet setup). Both name the same node key.
+From 0.7.21 a new mainnet wallet starts on the Beignet Umbrel node's relay-only Iroh link instead of its onion address (see Wallet setup in [Architecture](ARCHITECTURE.md#wallet-setup)). Both name the same node key.
 
 Dialled from a Mac with `@number0/iroh` 1.1.0, the way the phone dials it (discovery off, the link's relay hint, ALPN `beignet/bolt8/1`), the link connected 3 times out of 3 in about 125 ms, with a 70 ms round trip. Four seconds in, the only path was the relay.
 

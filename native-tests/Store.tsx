@@ -3,7 +3,7 @@
  * gallery draws them (native-tests/gallery) over its fake wallet, without the
  * gallery's index, and each held still long enough to be captured.
  *
- * Build it as the gallery is built (README, State gallery), with
+ * Build it as the gallery is built (docs/DEVELOPMENT.md, State gallery), with
  * ENTRY_FILE=native-tests/Store.tsx, and run scripts/store-screenshots.sh,
  * which writes fastlane/metadata/android/en-US/images/phoneScreenshots. Each
  * state logs `STORE <index> <name>` once it has settled, when it is

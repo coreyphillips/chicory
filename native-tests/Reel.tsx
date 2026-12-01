@@ -2,7 +2,7 @@
  * Development-only entry: the moments of Send and Receive that move, played
  * once each in real time with a blank slate between them, for a screen
  * recording of the phone. Build with ENTRY_FILE=native-tests/Reel.tsx, as
- * the gallery is built (README, State gallery), and record each shot
+ * the gallery is built (docs/DEVELOPMENT.md, State gallery), and record each shot
  * between its markers (scripts/reel-record.sh).
  *
  * It runs over the gallery's fake wallet, which here answers late where a
