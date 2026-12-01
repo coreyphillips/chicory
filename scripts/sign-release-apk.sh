@@ -3,7 +3,9 @@
 # release key, then checks it with scripts/check-release-apk.sh. The signature
 # is all it adds: apksigner would otherwise re-pad every entry as it signs, and
 # a rebuild of the same tag, compared unsigned (README, Rebuilding a release),
-# would no longer match.
+# would no longer match. Signed this way, the APK is byte for byte what
+# apksigner 34 writes by default; F-Droid's reproducible build docs warn
+# about apksigner 35 and later, which re-pad unless told not to.
 # Usage: scripts/sign-release-apk.sh <unsigned.apk> <signed.apk>
 # The keystore comes from CHICORY_UPLOAD_STORE_FILE, CHICORY_UPLOAD_KEY_ALIAS,
 # CHICORY_UPLOAD_STORE_PASSWORD and CHICORY_UPLOAD_KEY_PASSWORD; apksigner

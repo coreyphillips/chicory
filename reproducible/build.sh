@@ -9,6 +9,8 @@ set -eu
 cd "$(dirname "$0")/.."
 npm ci --no-audit --no-fund
 sh scripts/build-paykit-android.sh
+# Tor from source, in place of the prebuilt copy react-native-nitro-tor ships.
+sh scripts/build-tor-android.sh arm64-v8a
 
 # One Gradle task at a time, on CHICORY_GRADLE_CPUS processors (2 unless set),
 # with the Kotlin compiler in Gradle's own process: the build then fits Docker

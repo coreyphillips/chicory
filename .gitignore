@@ -96,3 +96,6 @@ android/keystore.properties
 # The Rust lookup library, rebuilt by scripts/build-paykit-ios.sh and scripts/build-paykit-android.sh
 ios/PaykitLookup.xcframework/
 android/app/src/main/jniLibs/*/libpaykit_lookup.so
+
+# Tor built from source by scripts/build-tor-android.sh (#162).
+/native/tor/

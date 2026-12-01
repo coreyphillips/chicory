@@ -12,11 +12,13 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 
 ENV DEBIAN_FRONTEND=noninteractive
 # The JDK runs the Gradle wrapper and sdkmanager. Gradle itself runs on the
-# JDK that android/gradle/gradle-daemon-jvm.properties names.
+# JDK that android/gradle/gradle-daemon-jvm.properties names. Autoconf,
+# Automake, Libtool and Perl build Tor, Libevent and OpenSSL from source
+# (scripts/build-tor-android.sh).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl git openjdk-17-jdk-headless \
-      python3 unzip xz-utils \
+      autoconf automake build-essential ca-certificates curl git libtool \
+      openjdk-17-jdk-headless perl pkg-config python3 unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
 ARG NODE_VERSION=24.22.1
