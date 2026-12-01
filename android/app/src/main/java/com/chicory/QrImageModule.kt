@@ -21,12 +21,9 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.uimanager.ViewManager
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
 import java.io.IOException
 import java.util.concurrent.Executors
+import zxingcpp.BarcodeReader
 
 private const val PICK_IMAGE = 0x43A7
 private const val MAX_SIDE = 4096
@@ -48,6 +45,14 @@ class QrImageModule(private val context: ReactApplicationContext) : ReactContext
     override fun getName() = "ChicoryQrImage"
 
     private val decoder = Executors.newSingleThreadExecutor()
+    // zxing-cpp reads on the phone alone, as the camera's scanner does (the
+    // react-native-camera-kit patch). Used on the decoder thread only. One
+    // picture is read once, so every try is on: the Android wrapper's fast
+    // defaults miss noisy or dim codes that a downscaled copy reads.
+    private val reader = BarcodeReader(BarcodeReader.Options(
+        formats = setOf(BarcodeReader.Format.QR_CODE),
+        tryHarder = true, tryRotate = true, tryInvert = true, tryDownscale = true,
+    ))
     // Accessed on the UI thread. The picker grants temporary access to one URI.
     private var pending: Promise? = null
     private val listener = object : BaseActivityEventListener() {
@@ -129,21 +134,18 @@ class QrImageModule(private val context: ReactApplicationContext) : ReactContext
 
     private fun decode(uri: Uri, promise: Promise) {
         try {
-            val bitmap = loadBitmap(uri)
-            val image = InputImage.fromBitmap(bitmap, 0)
-            val options = BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-            val scanner = BarcodeScanning.getClient(options)
-            scanner.process(image)
-                .addOnSuccessListener { codes ->
-                    val values = Arguments.createArray()
-                    for (code in codes) code.rawValue?.let(values::pushString)
-                    promise.resolve(values)
-                }
-                .addOnFailureListener { promise.reject("IMAGE_UNREADABLE", "Could not read the QR image.") }
-                .addOnCompleteListener {
-                    scanner.close()
-                    bitmap.recycle()
-                }
+            val loaded = loadBitmap(uri)
+            // zxing-cpp reads 8-bit pixels; a wide-gamut picture can decode
+            // to another configuration.
+            val bitmap = if (loaded.config == Bitmap.Config.ARGB_8888) loaded
+                else loaded.copy(Bitmap.Config.ARGB_8888, false).also { loaded.recycle() }
+            try {
+                val values = Arguments.createArray()
+                for (code in reader.read(bitmap)) code.text?.takeIf { it.isNotEmpty() }?.let(values::pushString)
+                promise.resolve(values)
+            } finally {
+                bitmap.recycle()
+            }
         } catch (error: Exception) {
             promise.reject("IMAGE_UNREADABLE", "Could not read the QR image.")
         }
