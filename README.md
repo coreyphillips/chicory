@@ -329,6 +329,8 @@ The reel (`native-tests/Reel.tsx`) is the gallery's recording cut: only the Send
 
 The gallery installs as Chicory itself, over whatever build is there, and its APK is written where the normal release APK goes. Prefer a simulator or emulator. On a phone that holds a wallet, the wallet's data is left as it was, since the gallery never reads it, but the phone runs the gallery until the normal build is installed again: rebuild without `ENTRY_FILE` and install that before opening the wallet or distributing any APK. Run it once more with Reduce Motion on, since several glyphs take other paths under it. `__tests__/Gallery.test.tsx` runs one full pass under Jest with fake timers, which proves every state draws and every step finds its control, but not what only the UI thread would show.
 
+The store listing (`fastlane/metadata/android/en-US`, which IzzyOnDroid and F-Droid read) takes its phone screenshots from the gallery too. `native-tests/Store.tsx` draws the states it names in `LISTING`, over the gallery's fake wallet and without the gallery's index, and holds each still. With that entry built (`ENTRY_FILE=native-tests/Store.tsx`, the same release build with `-PchicoryTestKey`) and installed on an emulator, `scripts/store-screenshots.sh` puts the status bar in demo mode and writes `images/phoneScreenshots/01.png` onwards. The listing's icon comes from `scripts/app-icon.mjs`. Each release adds `changelogs/<versionCode>.txt`, under 500 characters.
+
 ## License
 
 MIT. See [LICENSE](LICENSE). The Beignet engine it runs is MIT as well, Copyright (c) 2023 Synonym.
