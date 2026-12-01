@@ -28,14 +28,20 @@ esac
 # command line it was built with, paths included, in the library itself.
 work="/tmp/chicory-tor"
 src="$work/react-native-nitro-tor"
+# CHICORY_TOR_SOURCE names a checkout to copy from instead of cloning, for
+# a builder that fetches sources itself (F-Droid's srclibs, for one).
 if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
   rm -rf "$src"
   mkdir -p "$work"
-  git clone -q --depth 1 --branch "v$version" \
-    https://github.com/smolcars/react-native-nitro-tor "$src"
+  if [ -n "${CHICORY_TOR_SOURCE:-}" ]; then
+    cp -R "$CHICORY_TOR_SOURCE" "$src"
+  else
+    git clone -q --depth 1 --branch "v$version" \
+      https://github.com/smolcars/react-native-nitro-tor "$src"
+  fi
   got="$(git -C "$src" rev-parse HEAD)"
   if [ "$got" != "$commit" ]; then
-    echo "v$version is $got upstream, not the pinned $commit." >&2
+    echo "The Tor source is at $got, not the pinned $commit for v$version." >&2
     exit 1
   fi
 fi

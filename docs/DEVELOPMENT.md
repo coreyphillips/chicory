@@ -105,6 +105,18 @@ A release APK does not depend on the folder or home directory it was built in (#
 
 Two clean builds of one commit on Linux x86_64, from different folders, Gradle and Cargo homes and CPU counts, give the same APK byte for byte. A build on macOS still differs from one on Linux: Cargo's hashes cover the proc macros and build scripts it compiles for the host, and the macOS NDK's `crtbegin_so.o` names the compiler that built it. So a release meant to be rebuilt is built in the Linux image (`reproducible/Dockerfile`, see [Rebuilding a release](../README.md#rebuilding-a-release)). A native library added later is covered by the same files; two clean builds compared entry by entry show anything new.
 
+### Tor from source
+
+`react-native-nitro-tor` ships Tor as a prebuilt static library: Tor, Libevent, OpenSSL and zlib inside a Rust library. A release builds that library itself instead (#162):
+
+- `scripts/build-tor-android.sh [abi ...]` (default `arm64-v8a`) clones [react-native-nitro-tor](https://github.com/smolcars/react-native-nitro-tor) at the commit the script pins for the installed version's tag, builds it with `cargo-ndk`, locked, and writes `native/tor/<abi>/libreactnativenitrotor.a`. `CHICORY_TOR_SOURCE` names a checkout to copy from instead of cloning.
+- `patches/react-native-nitro-tor+0.6.1.patch` makes the package's CMake use that file when it exists for the ABI, and its own prebuilt copy otherwise; the CMake log says which. After building Tor in a checkout that has built before, delete `node_modules/react-native-nitro-tor/android/.cxx` so CMake looks again.
+- It needs Autoconf, Automake, Libtool, Perl and pkg-config besides Rust and cargo-ndk, and the first build takes a while: it compiles OpenSSL and Tor. Upstream's `rust-toolchain.toml` picks its Rust.
+- It builds in a fixed folder, `/tmp/chicory-tor`, because OpenSSL records the compiler command line it was built with, paths included, and it sets `SOURCE_DATE_EPOCH` to the commit's time for OpenSSL's build date.
+- A new version of `react-native-nitro-tor` needs its tag's commit added to the script, and the patch made again.
+
+`reproducible/build.sh` runs it before Gradle, so every release carries Tor built from source.
+
 ### Versions
 
 The version shown in Settings comes from `package.json`. `android/app/build.gradle` (`versionName`, and a `versionCode` one higher each release) and the Xcode project (`MARKETING_VERSION`, and `CURRENT_PROJECT_VERSION` equal to the `versionCode`) are kept in step with it.
