@@ -1,0 +1,26 @@
+// The Kotlin half of rustls-platform-verifier, built here from its source
+// (README.md beside this file) rather than taken prebuilt from the GitHub
+// branch upstream publishes it in, which F-Droid does not count as a trusted
+// repository (#162). native/paykit-lookup verifies certificates through it.
+apply plugin: "com.android.library"
+apply plugin: "org.jetbrains.kotlin.android"
+
+android {
+    namespace "org.rustls.platformverifier"
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        minSdkVersion rootProject.ext.minSdkVersion
+        // Upstream turns this on only for its own instrumented tests, which
+        // swap the system trust store for a mock one. Its published library
+        // has it off, and so does this build, whatever task runs.
+        buildConfigField "boolean", "TEST", "false"
+    }
+    buildFeatures {
+        buildConfig true
+    }
+}
+
+dependencies {
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:${rootProject.ext.kotlinVersion}"
+}
