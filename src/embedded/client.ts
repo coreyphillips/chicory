@@ -238,7 +238,7 @@ export async function openDeviceWallet(
   const [
     { createPortableRuntime, createRelaySocketFactory },
     { openEncryptedDeviceStorage },
-    { nativeSocketFactory },
+    { nativeSocketFactory, openOnionCircuit },
     { createNativeIrohEndpoint },
   ] = await Promise.all([
     import('@beignet/portable-engine'),
@@ -319,12 +319,25 @@ export async function openDeviceWallet(
     // fixed deadline. A cold Tor start does not fit inside it, so an onion
     // Electrum server waits for Tor here and fails with a Tor error rather
     // than an unexplained unverified network.
-    if (
-      settings.transport === 'native' &&
-      isOnionHost(settings.electrum.host)
-    ) {
+    const onionElectrum =
+      settings.transport === 'native' && isOnionHost(settings.electrum.host);
+    if (onionElectrum) {
       await ensureTorReady();
     }
+    // That deadline is 5 seconds, and once Tor is up its first circuit to an
+    // onion service still takes longer, 4 to 9 seconds on the emulator (#179).
+    // A start therefore opens one connection to the server first: the check
+    // then runs on the circuit Tor keeps, in about a second. Concurrent
+    // starts share that connection.
+    let electrumCircuit: Promise<void> | null = null;
+    const openElectrumCircuit = () => {
+      if (!electrumCircuit) {
+        electrumCircuit = openOnionCircuit(settings.electrum).finally(() => {
+          electrumCircuit = null;
+        });
+      }
+      return electrumCircuit;
+    };
     // The primary is usually an onion service. Start Tor as early as the
     // vault says it is needed, so the bootstrap overlaps the engine's load
     // and whatever else the app does before the start. An Iroh primary with
@@ -399,6 +412,13 @@ export async function openDeviceWallet(
             if (needsTorBeforeStart(requested)) {
               await ensureTorReady().catch(() => {});
               // A close during the wait has already stopped the engine.
+              if (closing)
+                throw new Error('The wallet closed before it started.');
+            }
+            // A server Tor cannot reach fails here with Tor's reason, which
+            // says more than the chain check's "could not verify".
+            if (onionElectrum) {
+              await openElectrumCircuit();
               if (closing)
                 throw new Error('The wallet closed before it started.');
             }

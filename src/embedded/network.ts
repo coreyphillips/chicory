@@ -367,3 +367,41 @@ export const nativeSocketFactory = (options: {
   port: number;
   tls: boolean;
 }) => new NativeWalletSocket(options);
+
+/**
+ * Open one connection to an onion endpoint through Tor, and close it once the
+ * service answers. Tor keeps the circuit it built to the service and reuses
+ * it, so a connection soon after opens in about a second instead of the
+ * several seconds a cold circuit takes. Rejects with Tor's reason when the
+ * service cannot be reached.
+ */
+export function openOnionCircuit(endpoint: {
+  host: string;
+  port: number;
+}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const socket = new NativeWalletSocket({ ...endpoint, tls: false });
+    let settled = false;
+    const settle = (error?: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+      socket.destroy();
+    };
+    socket.on('connect', () => settle());
+    socket.on('error', (error: Error) => settle(error));
+    socket.on('close', () =>
+      settle(
+        new Error(
+          `Tor closed the connection to ${endpoint.host}:${endpoint.port} before it opened.`,
+        ),
+      ),
+    );
+  });
+}
