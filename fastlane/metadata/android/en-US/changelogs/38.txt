@@ -1,0 +1,5 @@
+Chicory 0.7.25
+* Signed with Chicory's own release key, so it cannot install over 0.7.24 or earlier. Empty the old wallet to an address first, then uninstall it and install this one.
+* QR codes are read by an open-source reader instead of Google's ML Kit, so the app carries no Google Play services code.
+* The download is 37 MB instead of 96 MB.
+* The APK can be rebuilt from its source and compared byte for byte.
