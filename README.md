@@ -74,7 +74,7 @@ scripts/build-reproducible-apk.sh v0.7.25 rebuild
 apksigcopier compare chicory-0.7.25-arm64.apk --unsigned rebuild/chicory-v0.7.25-arm64-unsigned.apk
 ```
 
-It needs Docker. On Apple silicon the image runs under emulation, and a build takes about half an hour in Docker Desktop's default 8 GB. A build made directly on macOS does not match: its Rust library differs (see [Development](docs/DEVELOPMENT.md#develop-and-build)).
+It needs Docker. On Apple silicon the image runs under emulation, and a build takes about half an hour in Docker Desktop's default 8 GB. A build made directly on macOS does not match: its Rust library differs (see [The reproducible build](docs/DEVELOPMENT.md#the-reproducible-build)).
 
 ### Moving from a test build
 
