@@ -16,7 +16,19 @@ fi
 min_sdk="$(sed -n 's/.*minSdkVersion = \([0-9]*\).*/\1/p' "$root/android/build.gradle")"
 
 # Devices with 16 KB pages refuse a library aligned to 4 KB, which this NDK still defaults to.
-export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
+RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
+
+# Panic messages name source files. Write the dependencies' paths under
+# Cargo's home, and the standard library's under Rust's own /rustc/<commit>
+# even when rust-src is installed, so the library is the same bytes from any
+# machine (#162).
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+sysroot="$(cd "$crate" && rustc --print sysroot)"
+commit="$(cd "$crate" && rustc -vV | sed -n 's/^commit-hash: //p')"
+RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$cargo_home=/cargo"
+RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$sysroot/lib/rustlib/src/rust=/rustc/$commit"
+RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$crate=/paykit-lookup"
+export RUSTFLAGS
 
 # cargo-ndk reads the Cargo.toml of the directory it runs in.
 cd "$crate"
