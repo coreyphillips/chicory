@@ -3,7 +3,7 @@
 # (native-tests/Store.tsx) on a connected Android emulator or phone, into
 # fastlane/metadata/android/en-US/images/phoneScreenshots as 01.png, 02.png
 # and so on, in the entry's order. Build and install the entry first, as the
-# gallery is built (README, State gallery). It replaces com.chicory, so use an
+# gallery is built (docs/DEVELOPMENT.md, State gallery). It replaces com.chicory, so use an
 # emulator:
 #
 #   cd android && ENTRY_FILE=native-tests/Store.tsx ./gradlew :app:assembleRelease \
