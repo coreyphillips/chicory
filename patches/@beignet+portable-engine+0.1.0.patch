@@ -1,0 +1,214 @@
+diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
+index b40709a..d38fa82 100644
+--- a/node_modules/@beignet/portable-engine/portable/runtime.ts
++++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
+@@ -188,6 +188,15 @@ export async function createPortableRuntime(options: any) {
+ 	// Channelize backoff after a failed pass, and a hold while this wallet is
+ 	// itself paying a direct funding, so the two never contend for one coin.
+ 	let channelizeRetryAt = 0;
++	const coinPayments = new WeakMap<BeignetNode, any>();
++	const paymentsFor = (owner: BeignetNode) => {
++		let payments = coinPayments.get(owner);
++		if (!payments) {
++			payments = options.createOnchainPayments({ node: owner, channelFloorSats: rules.CHANNELIZE_FLOOR_SATS, bitcoin: require('bitcoinjs-lib') });
++			coinPayments.set(owner, payments);
++		}
++		return payments;
++	};
+ 	let directFundingInFlight = 0;
+ 	// Boot timings (phase engine-perf) for the client's diagnostic hook;
+ 	// nothing is timed or listened to without one.
+@@ -1437,6 +1446,24 @@ export async function createPortableRuntime(options: any) {
+ 			};
+ 		const b = body ?? {};
+ 		const q = url.searchParams;
++		if (options.createOnchainPayments && url.pathname.startsWith('/channel-less/')) {
++			const payments = paymentsFor(n);
++			if (route === 'GET /channel-less/payments') {
++				if (!healthy() || stopPromise || recoveryHold() || drain.blocksWallet()) return payments.list();
++				return payments.reconcile();
++			}
++			if (!healthy() || stopPromise) failure('WALLET_UNAVAILABLE', 'Wait for the wallet to finish syncing.', 409);
++			if (route === 'POST /channel-less/quote') return payments.quote(b);
++			if (route === 'POST /channel-less/send') {
++				if (busy || directFundingInFlight > 0) failure('WALLET_BUSY', 'A wallet transaction is already in progress. Try again shortly.', 409);
++				directFundingInFlight++;
++				try {
++					return await payments.execute(b);
++				} finally {
++					directFundingInFlight--;
++				}
++			}
++		}
+ 		const sendRoute = sendRoutes({ node: n, channelsWithFunding, failure })[route];
+ 		if (sendRoute) return sendRoute(b, q);
+ 		const primariesRoute = primariesRoutes({
+@@ -1869,6 +1896,7 @@ export async function createPortableRuntime(options: any) {
+ 					.every((name) => typeof (BeignetNode.prototype as any)?.[name] === 'function'),
+ 				// The runtime keeps the engine's ranked list, dials every primary
+ 				// and steers receives by it (coreyphillips/beignet#1924).
++				channelLessPayments: typeof options.createOnchainPayments === 'function',
+ 				primariesAvailable: true,
+ 				// A primary may be a Porch link, pubkey@wss://relay/v1/p/<route>
+ 				// (coreyphillips/beignet#1980), on a host that opens its own
+@@ -2070,6 +2098,11 @@ export async function createPortableRuntime(options: any) {
+ 		if (wallet) {
+ 			if (!record || wallet[1] !== record.id)
+ 				failure('NOT_FOUND', 'Wallet not found', 404);
++			if (method === 'POST' && options.createOnchainPayments &&
++				(wallet[2] === '/invoice/pay-safe' || wallet[2] === '/invoice/pay-all')) {
++				const payments = paymentsFor(requireNode());
++				return clone(await payments.payInvoice(body.bolt11, () => daemon(method, wallet[2], body)));
++			}
+ 			return clone(await daemon(method, wallet[2], body));
+ 		}
+ 		failure('NOT_FOUND', 'Unknown embedded wallet operation', 404);
+diff --git a/node_modules/@beignet/portable-engine/portable/types.d.ts b/node_modules/@beignet/portable-engine/portable/types.d.ts
+index 186ba13..4923bca 100644
+--- a/node_modules/@beignet/portable-engine/portable/types.d.ts
++++ b/node_modules/@beignet/portable-engine/portable/types.d.ts
+@@ -51,6 +51,14 @@ export type SocketFactory = ((target: TransportTarget) => SocketLike) & {
+ 	fixedUpstream?: boolean;
+ };
+ export interface PortableRuntimeOptions {
++	/** The device's wallet-scoped Bitcoin payment handler. */
++	createOnchainPayments?(context: { node: any; bitcoin: any; channelFloorSats: number }): {
++		quote(request: any): Promise<any>;
++		execute(request: { quoteId: string }): Promise<any>;
++		reconcile(): Promise<any[]>;
++		payInvoice<T>(bolt11: string, send: () => Promise<T>): Promise<T>;
++		list(): any[];
++	};
+ 	/** Optional local development diagnostics; never persisted or sent to the relay. */
+ 	onDiagnostic?(error: {
+ 		phase: string;
+diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
+index 066a47b..96ca94b 100644
+--- a/node_modules/@beignet/portable-engine/dist/portable.cjs
++++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
+@@ -211276,6 +211276,15 @@ async function createPortableRuntime(options) {
+   let unpairedFunding = null;
+   let lastOffer = null;
+   let channelizeRetryAt = 0;
++  const coinPayments = new WeakMap();
++  const paymentsFor = (owner) => {
++    let payments = coinPayments.get(owner);
++    if (!payments) {
++      payments = options.createOnchainPayments({ node: owner, channelFloorSats: rules.CHANNELIZE_FLOOR_SATS, bitcoin: require_src2() });
++      coinPayments.set(owner, payments);
++    }
++    return payments;
++  };
+   let directFundingInFlight = 0;
+   const enginePerf = (0, import_engine_diagnostics.engineDiagnostics)({ onDiagnostic: options.onDiagnostic });
+   const persist = () => save("/wallet/registry.json", { record: record2, mnemonic: storedMnemonic, recoveryImport });
+@@ -212286,6 +212295,24 @@ async function createPortableRuntime(options) {
+       };
+     const b2 = body ?? {};
+     const q = url.searchParams;
++    if (options.createOnchainPayments && url.pathname.startsWith("/channel-less/")) {
++      const payments = paymentsFor(n2);
++      if (route === "GET /channel-less/payments") {
++        if (!healthy() || stopPromise || recoveryHold() || drain.blocksWallet()) return payments.list();
++        return payments.reconcile();
++      }
++      if (!healthy() || stopPromise) failure("WALLET_UNAVAILABLE", "Wait for the wallet to finish syncing.", 409);
++      if (route === "POST /channel-less/quote") return payments.quote(b2);
++      if (route === "POST /channel-less/send") {
++        if (busy || directFundingInFlight > 0) failure("WALLET_BUSY", "A wallet transaction is already in progress. Try again shortly.", 409);
++        directFundingInFlight++;
++        try {
++          return await payments.execute(b2);
++        } finally {
++          directFundingInFlight--;
++        }
++      }
++    }
+     const sendRoute = (0, import_send_routes.sendRoutes)({ node: n2, channelsWithFunding, failure })[route];
+     if (sendRoute) return sendRoute(b2, q);
+     const primariesRoute = (0, import_primaries_routes.primariesRoutes)({
+@@ -212653,6 +212680,7 @@ async function createPortableRuntime(options) {
+         channelSendAvailable: ["quoteChannelSend", "executeChannelSend", "getChannelSend"].every((name) => typeof BeignetNode.prototype?.[name] === "function"),
+         // The runtime keeps the engine's ranked list, dials every primary
+         // and steers receives by it (coreyphillips/beignet#1924).
++        channelLessPayments: typeof options.createOnchainPayments === "function",
+         primariesAvailable: true,
+         // A primary may be a Porch link, pubkey@wss://relay/v1/p/<route>
+         // (coreyphillips/beignet#1980), on a host that opens its own
+@@ -212806,6 +212834,11 @@ async function createPortableRuntime(options) {
+     if (wallet) {
+       if (!record2 || wallet[1] !== record2.id)
+         failure("NOT_FOUND", "Wallet not found", 404);
++      if (method === "POST" && options.createOnchainPayments &&
++        (wallet[2] === "/invoice/pay-safe" || wallet[2] === "/invoice/pay-all")) {
++        const payments = paymentsFor(requireNode());
++        return clone2(await payments.payInvoice(body.bolt11, () => daemon(method, wallet[2], body)));
++      }
+       return clone2(await daemon(method, wallet[2], body));
+     }
+     failure("NOT_FOUND", "Unknown embedded wallet operation", 404);
+diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
+index 158a8bc..a11cb38 100644
+--- a/node_modules/@beignet/portable-engine/dist/portable.mjs
++++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
+@@ -211264,6 +211264,15 @@ async function createPortableRuntime(options) {
+   let unpairedFunding = null;
+   let lastOffer = null;
+   let channelizeRetryAt = 0;
++  const coinPayments = new WeakMap();
++  const paymentsFor = (owner) => {
++    let payments = coinPayments.get(owner);
++    if (!payments) {
++      payments = options.createOnchainPayments({ node: owner, channelFloorSats: rules.CHANNELIZE_FLOOR_SATS, bitcoin: require_src2() });
++      coinPayments.set(owner, payments);
++    }
++    return payments;
++  };
+   let directFundingInFlight = 0;
+   const enginePerf = (0, import_engine_diagnostics.engineDiagnostics)({ onDiagnostic: options.onDiagnostic });
+   const persist = () => save("/wallet/registry.json", { record: record2, mnemonic: storedMnemonic, recoveryImport });
+@@ -212274,6 +212283,24 @@ async function createPortableRuntime(options) {
+       };
+     const b2 = body ?? {};
+     const q = url.searchParams;
++    if (options.createOnchainPayments && url.pathname.startsWith("/channel-less/")) {
++      const payments = paymentsFor(n2);
++      if (route === "GET /channel-less/payments") {
++        if (!healthy() || stopPromise || recoveryHold() || drain.blocksWallet()) return payments.list();
++        return payments.reconcile();
++      }
++      if (!healthy() || stopPromise) failure("WALLET_UNAVAILABLE", "Wait for the wallet to finish syncing.", 409);
++      if (route === "POST /channel-less/quote") return payments.quote(b2);
++      if (route === "POST /channel-less/send") {
++        if (busy || directFundingInFlight > 0) failure("WALLET_BUSY", "A wallet transaction is already in progress. Try again shortly.", 409);
++        directFundingInFlight++;
++        try {
++          return await payments.execute(b2);
++        } finally {
++          directFundingInFlight--;
++        }
++      }
++    }
+     const sendRoute = (0, import_send_routes.sendRoutes)({ node: n2, channelsWithFunding, failure })[route];
+     if (sendRoute) return sendRoute(b2, q);
+     const primariesRoute = (0, import_primaries_routes.primariesRoutes)({
+@@ -212641,6 +212668,7 @@ async function createPortableRuntime(options) {
+         channelSendAvailable: ["quoteChannelSend", "executeChannelSend", "getChannelSend"].every((name) => typeof BeignetNode.prototype?.[name] === "function"),
+         // The runtime keeps the engine's ranked list, dials every primary
+         // and steers receives by it (coreyphillips/beignet#1924).
++        channelLessPayments: typeof options.createOnchainPayments === "function",
+         primariesAvailable: true,
+         // A primary may be a Porch link, pubkey@wss://relay/v1/p/<route>
+         // (coreyphillips/beignet#1980), on a host that opens its own
+@@ -212794,6 +212822,11 @@ async function createPortableRuntime(options) {
+     if (wallet) {
+       if (!record2 || wallet[1] !== record2.id)
+         failure("NOT_FOUND", "Wallet not found", 404);
++      if (method === "POST" && options.createOnchainPayments &&
++        (wallet[2] === "/invoice/pay-safe" || wallet[2] === "/invoice/pay-all")) {
++        const payments = paymentsFor(requireNode());
++        return clone2(await payments.payInvoice(body.bolt11, () => daemon(method, wallet[2], body)));
++      }
+       return clone2(await daemon(method, wallet[2], body));
+     }
+     failure("NOT_FOUND", "Unknown embedded wallet operation", 404);

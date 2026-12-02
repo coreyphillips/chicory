@@ -77,6 +77,14 @@ export const send = {
   about: (value: number) => `about ${sats(value)}`,
   totalAtMost: 'Total, at most',
   totalWithFee: 'Total including fee',
+  confirmations: (count: number) =>
+    `${count} ${count === 1 ? 'confirmation' : 'confirmations'}`,
+  onchainWait: (count: number, spendsUnconfirmed: boolean) => {
+    const wait = `${count} Bitcoin ${count === 1 ? 'confirmation' : 'confirmations'}`;
+    return spendsUnconfirmed
+      ? `Spends an unconfirmed deposit. The deposit must confirm with or before this payment. The payment needs ${wait}.`
+      : `The payment needs ${wait}.`;
+  },
   // The fee rate slider under a Bitcoin review's sum: nothing on it is
   // drawn, the fee line is its readout, and these are its words.
   feeRate: 'Network fee rate',

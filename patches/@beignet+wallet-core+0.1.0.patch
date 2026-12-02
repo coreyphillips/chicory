@@ -1,0 +1,602 @@
+diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
+index 0d9da2a..fa2220b 100644
+--- a/node_modules/@beignet/wallet-core/src/index.js
++++ b/node_modules/@beignet/wallet-core/src/index.js
+@@ -9,6 +9,7 @@ import {
+   retainedKeys,
+   arrivingFundsNote,
+   channelizeNote,
++  CHANNELIZE_FLOOR_SATS,
+   INBOUND_HEADROOM_SATS,
+   REVERT_NOTE_MS,
+ } from "./lfbw.js";
+@@ -112,6 +113,21 @@ const positiveSats = (value) => {
+     );
+   return n;
+ };
++const hasNoLiveChannels = (channels) => Array.isArray(channels) &&
++  channels.every((channel) => ["CLOSED", "FORCE_CLOSED"].includes(channel.state));
++const channelLessStatuses = new Set(["pending", "completed", "failed", "uncertain"]);
++const channelLessId = (value) => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
++function smallOnchainBalance(channels, utxos) {
++  if (!hasNoLiveChannels(channels) || !Array.isArray(utxos)) return 0;
++  let total = 0;
++  let spendable = 0;
++  for (const coin of utxos) {
++    const value = integerField(coin.valueSats, "on-chain coin");
++    total += value;
++    if (!coin.frozen && !coin.reserved) spendable += value;
++  }
++  return total < CHANNELIZE_FLOOR_SATS ? spendable : 0;
++}
+ const integerField = (value, name) => {
+   try {
+     return parseSats(value);
+@@ -871,7 +887,8 @@ function ledgerRow(raw) {
+     let drain;
+     try { if (raw.drain) drain = drainRecord(raw.drain); }
+     catch { /* Invalid optional progress cannot remove completed history. */ }
+-    if ((!drain && raw.status !== "completed") || !ACTIVITY_KINDS.has(raw.kind)) return null;
++    const directOnchain = raw.method === "onchain" && raw.kind === "sent" && channelLessStatuses.has(raw.status);
++    if ((!drain && !directOnchain && raw.status !== "completed") || !ACTIVITY_KINDS.has(raw.kind)) return null;
+     const id = boundedText(raw.id, 256);
+     const reference = boundedText(raw.reference, 256);
+     if (!id || !reference) return null;
+@@ -885,7 +902,8 @@ function ledgerRow(raw) {
+       feeSats: integerField(raw.feeSats ?? 0, "activity fee"),
+       feeKnown: raw.feeKnown === true,
+       feeEstimated: raw.feeEstimated === true,
+-      status: drain ? (raw.status === "uncertain" ? "uncertain" : drainStatus(drain.phase)) : "completed",
++      status: drain ? (raw.status === "uncertain" ? "uncertain" : drainStatus(drain.phase)) :
++        directOnchain ? raw.status : "completed",
+       timestamp: raw.timestamp,
+       reference,
+     };
+@@ -893,6 +911,7 @@ function ledgerRow(raw) {
+     if (boundedId(raw.paymentHash)) row.paymentHash = raw.paymentHash.toLowerCase();
+     if (boundedId(raw.address)) row.address = raw.address;
+     if (drain) row.drain = drain;
++    if (directOnchain) row.method = "onchain";
+     try {
+       const payAll = payAllRecord(raw.payAll);
+       if (payAll) row.payAll = payAll;
+@@ -926,7 +945,7 @@ function restoreActivity(known, read) {
+     const previous = known.get(row.id) ?? byReference.get(row.reference);
+     // Drain progress comes from the durable coordinator, including a shallow
+     // reorg or completed cancellation. Its current settlement state wins.
+-    if (previous && row.status !== "completed" && !row.drain) return { ...previous };
++    if (previous && row.status !== "completed" && !row.drain && row.method !== "onchain") return { ...previous };
+     return keepPayAll(keepDrain(row, previous), previous);
+   });
+   const kept = [...known.values()]
+@@ -1382,7 +1401,7 @@ export class WalletClient {
+     if (!ledger) return;
+     let changed = false;
+     for (const row of rows) {
+-      if (row.status !== "completed" && !row.drain) continue;
++      if (row.status !== "completed" && !row.drain && row.method !== "onchain") continue;
+       const { receiveStatusUnavailable, ...read } = row;
+       let final = keepPayAll(keepDrain(read, ledger.get(row.id)), ledger.get(row.id));
+       // Replace a locally submitted row with its engine identity. Otherwise
+@@ -1927,9 +1946,11 @@ export class WalletClient {
+     });
+     const policy = await this._primariesPolicy(rec, peers, offline);
+     const config = await this._hostConfig();
+-    const channelSends = config?.channelSendAvailable === true
+-      ? await this._get("/channel-send/list").catch(() => [])
+-      : [];
++    const [channelSends, coinPayments] = await Promise.all([
++      config?.channelSendAvailable === true ? this._get("/channel-send/list").catch(() => []) : [],
++      config?.channelLessPayments === true ? this._get("/channel-less/payments") : [],
++    ]);
++    requires(Array.isArray(coinPayments), "The wallet returned invalid payment tracking.", "INVALID_RESPONSE");
+     this._assertEpoch(epoch);
+     // Canonical Lightning already includes disconnected/restore-held NORMAL balances;
+     // splicingSats is a separate daemon bucket. Only add genuinely funded openings.
+@@ -2084,6 +2105,25 @@ export class WalletClient {
+       ...(row.address ? { address: text(row.address) } : {}),
+       ...(row.drain ? { drain: drainRecord(row.drain) } : {}),
+     }));
++    for (const entry of coinPayments) {
++      requires(channelLessId(entry.id) && channelLessStatuses.has(entry.status) &&
++        entry.kind === "onchain",
++        "The wallet returned an invalid on-chain payment.", "INVALID_RESPONSE");
++      const amountSats = integerField(entry.amountSats, "submitted payment amount");
++      const feeSats = integerField(entry.feeSats, "submitted payment fee");
++      journal.push({
++        id: `submission:${entry.id}`, kind: "sent", method: "onchain",
++        title: "Bitcoin payment",
++        description: text(entry.message), amountSats, feeSats, feeKnown: true,
++        feeEstimated: false, status: entry.status, timestamp: asTime(entry.createdAt),
++        reference: entry.paymentHash || entry.txid || entry.id,
++        ...(entry.paymentHash ? { paymentHash: entry.paymentHash } : {}),
++        ...(entry.address ? { address: entry.address } : {}),
++        ...(entry.txid ? { txid: entry.txid } : {}),
++      });
++      if (entry.status === "failed" && entry.paymentHash)
++        this._paymentLocks.delete(`${walletId}:${entry.paymentHash}`);
++    }
+     requires(
+       journal.every((row) => row.id && row.reference),
+       "The wallet returned incomplete payment tracking. Refresh before continuing.",
+@@ -2195,6 +2235,9 @@ export class WalletClient {
+       balance: {
+         totalSats: integerField(totalSats, "total balance"),
+         availableSats: integerField(status.canSend, "available balance"),
++        ...(config?.channelLessPayments === true && hasNoLiveChannels(channels) ? {
++          onchainSpendableSats: Math.min(balance.onchain, smallOnchainBalance(channels, utxos)),
++        } : {}),
+         pendingSats: integerField(pendingSats, "pending balance"),
+         pending,
+         receivableSats: integerField(status.canReceive, "receivable balance"),
+@@ -2368,6 +2411,63 @@ export class WalletClient {
+         status === "failed" ? problem?.message || "The wallet drain was cancelled." :
+         "The wallet drain is pending. Follow its progress in Activity before sending again." };
+   }
++  async _checkAddressPaymentHash(paymentHash) {
++    const walletId = this.connection.walletId;
++    const [entries, ledger] = await Promise.all([this._get("/channel-less/payments"), this._ledgerFor(walletId)]);
++    requires(Array.isArray(entries), "Refresh payment tracking before paying this request.", "INVALID_RESPONSE");
++    const attempted = row => row.paymentHash === paymentHash && row.status !== "failed";
++    const currentIds = new Set(entries.map(entry => `submission:${entry.id}`));
++    requires(!this._paymentLocks.has(`${walletId}:${paymentHash}`) &&
++      !entries.some(attempted) && ![...ledger.values()].some(row =>
++        row.kind === "sent" && !currentIds.has(row.id) && attempted(row)),
++      "This payment was already submitted. Check Activity before sending again.", "ALREADY_SUBMITTED");
++  }
++  async _checkLightningPaymentHash(paymentHash) {
++    const prior = await this._get(`/payment?paymentHash=${encodeURIComponent(paymentHash)}`).catch(error => {
++      if (error?.code !== "NOT_FOUND") throw error;
++      return null;
++    });
++    requires(!prior || activityStatus(prior.status) === "failed",
++      "This invoice was already submitted. Check Activity before paying its address.", "ALREADY_SUBMITTED");
++  }
++  async _prepareSmallOnchain({ epoch, address, amount, max, chosen, channels, fees,
++    description, warnings, expiresAt, paymentHash, holdReview }) {
++    if (!hasNoLiveChannels(channels) || (await this._hostConfig()).channelLessPayments !== true) return null;
++    const spendable = smallOnchainBalance(channels, await this._get("/utxos"));
++    if (!spendable) return null;
++    if (paymentHash) await this._checkLightningPaymentHash(paymentHash);
++    const feeRates = feeRatesOf(fees ?? await this._get("/fees/estimates"));
++    const feeRate = chosen ?? feeRates.normal;
++    this._assertEpoch(epoch);
++    const quote = await this._post("/channel-less/quote", {
++      kind: "onchain", address, expiresAt, ...(paymentHash ? { paymentHash } : {}),
++      ...(max ? { max: true } : { amountSats: amount }), satsPerVbyte: feeRate,
++    }, true);
++    this._assertEpoch(epoch);
++    const quoted = integerField(quote?.amountSats, "quoted recipient amount");
++    const feeSats = integerField(quote.feeSats, "quoted transaction fee");
++    const totalSats = integerField(quote.totalSats, "quoted debit");
++    requires(channelLessId(quote.quoteId) && quote.kind === "onchain" && quote.address === address &&
++      quote.satsPerVbyte === feeRate && quoted > 0 && (max || amount === quoted) &&
++      feeSats > 0 && totalSats === quoted + feeSats && totalSats <= spendable &&
++      Number.isSafeInteger(quote.confirmations) && quote.confirmations >= 1 &&
++      typeof quote.spendsUnconfirmed === "boolean" &&
++      Number.isSafeInteger(quote.expiresAt) && quote.expiresAt > this._now() &&
++      (!paymentHash || paymentHash === quote.paymentHash),
++      "The wallet returned different payment terms. Request a fresh quote.", "INVALID_RESPONSE");
++    const review = {
++      id: quote.quoteId, destination: address, description, amountSats: quoted, feeSats,
++      feeLabel: "Bitcoin network fee", totalSats, route: "bitcoin", method: "onchain",
++      confirmations: quote.confirmations, spendsUnconfirmed: quote.spendsUnconfirmed,
++      feeRate, feeRates, ...(max ? { max: true, keptSats: 0, keptReason: "none" } : {}),
++      expiresAt: Math.min(quote.expiresAt, expiresAt), warnings,
++    };
++    if (holdReview) this._sendReviews.set(review.id, {
++      walletId: this.connection.walletId, review: clone(review), path: "/channel-less/send",
++      body: { quoteId: quote.quoteId }, paymentHash,
++    });
++    return review;
++  }
+   async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
+     const epoch = this._epoch;
+     const rec = await this._record();
+@@ -2433,6 +2533,7 @@ export class WalletClient {
+     let body;
+     let route;
+     let paymentHash;
++    let checkCoinHistory = false;
+     let maxDetails;
+     let rated;
+     let channelSend;
+@@ -2475,6 +2576,9 @@ export class WalletClient {
+         "This payment was already submitted. Check Activity before sending again.",
+         "ALREADY_SUBMITTED",
+       );
++      const coinPaymentsEnabled = (await this._hostConfig()).channelLessPayments === true;
++      checkCoinHistory = coinPaymentsEnabled;
++      if (coinPaymentsEnabled) await this._checkAddressPaymentHash(paymentHash);
+       // What the channel can send, read before asking for a route: with no
+       // room the router finds none, and the estimate's refusal used to hide
+       // the reason. A channel whose primary is away sends nothing, and that is
+@@ -2484,6 +2588,13 @@ export class WalletClient {
+         this._get("/peers"),
+       ]);
+       const sendable = integerField(liquidity.maxSendableSats ?? liquidity.sendableSats, "available balance");
++      if (coinPaymentsEnabled && parsed.kind === "onchain" && sendable === 0) {
++        const onchain = await this._prepareSmallOnchain({
++          epoch, address: parsed.address, amount, max, chosen, channels: await this._get("/channels"),
++          description: text(decoded.description) || description, warnings, expiresAt, paymentHash, holdReview,
++        });
++        if (onchain) return onchain;
++      }
+       const refuseShortfall = async (needed) => {
+         const keys = primaryKeys(rec.lfbw);
+         requires(
+@@ -2579,6 +2690,12 @@ export class WalletClient {
+         this._get("/fees/estimates"),
+       ]);
+       if (fundingCoin) {
++        if (parsed.lightning?.kind === "bolt11" && (await this._hostConfig()).channelLessPayments === true) {
++          const decoded = await this._post("/invoice/decode", { bolt11: parsed.lightning.invoice }, true);
++          paymentHash = text(decoded.paymentHash).toLowerCase();
++          requires(/^[a-f0-9]{64}$/.test(paymentHash), "The wallet could not verify this invoice.", "INVALID_RESPONSE");
++          await this._checkAddressPaymentHash(paymentHash);
++        }
+         feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
+         expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
+         path = "/direct-funding/send";
+@@ -2611,6 +2728,7 @@ export class WalletClient {
+           path,
+           body,
+           envelope: parsed.funding.envelope,
++          paymentHash,
+         });
+         return review;
+       }
+@@ -2625,6 +2743,13 @@ export class WalletClient {
+       const home =
+         homeChannel(channels, keys) ??
+         (Array.isArray(rec.lfbw.primaries) ? homeChannel(channels, retainedKeys(rec.lfbw)) : null);
++      if (!home) {
++        const onchain = await this._prepareSmallOnchain({
++          epoch, address: destination, amount, max, chosen, channels, fees,
++          description, warnings, expiresAt, holdReview,
++        });
++        if (onchain) return onchain;
++      }
+       requires(
+         home,
+         "Your wallet is still getting ready to send to a Bitcoin address. Wait for its funds to become available.",
+@@ -2729,6 +2854,7 @@ export class WalletClient {
+       path,
+       body,
+       paymentHash,
++      checkCoinHistory,
+       // Only a rate the payer chose is held: a max sent at the default is
+       // priced again at the engine's normal of the moment, as before.
+       ...(rated && chosen != null ? { feeRate: chosen } : {}),
+@@ -2806,18 +2932,15 @@ export class WalletClient {
+       "This fee quote expired. Review the payment again.",
+       "QUOTE_EXPIRED",
+     );
+-    if (held.paymentHash)
+-      requires(
+-        !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
+-        "This payment was already submitted. Check Activity before sending again.",
+-        "ALREADY_SUBMITTED",
+-      );
+-    if (held.envelope)
+-      requires(
+-        !this._paymentLocks.has(`${held.walletId}:df:${held.envelope}`),
+-        "This payment was already submitted. Check Activity before sending again.",
+-        "ALREADY_SUBMITTED",
+-      );
++    // A different client may have approved the other rail since this review.
++    if (held.paymentHash && held.path === "/channel-less/send") {
++      await Promise.all([
++        this._checkAddressPaymentHash(held.paymentHash),
++        this._checkLightningPaymentHash(held.paymentHash),
++      ]);
++    } else if (held.paymentHash && (held.checkCoinHistory || held.envelope)) {
++      await this._checkAddressPaymentHash(held.paymentHash);
++    }
+     if (held.review.max && held.path === "/channel/splice-out") {
+       // Priced again as it goes: at the rate the payer chose, which is then
+       // the rate paid, or at the engine's current normal when the review
+@@ -2836,7 +2959,13 @@ export class WalletClient {
+       // A lower fee does not increase the reviewed recipient amount.
+       held.body = { ...held.body, feeratePerkw };
+     }
+-    // A concurrent send may have consumed the review during the quote read.
++    // Recheck the local locks after every await and acquire them in this turn.
++    this._assertEpoch(epoch);
++    if (held.paymentHash || held.envelope) {
++      const heldInvoice = held.paymentHash && this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`);
++      const heldEnvelope = held.envelope && this._paymentLocks.has(`${held.walletId}:df:${held.envelope}`);
++      requires(!heldInvoice && !heldEnvelope, "This payment was already submitted. Check Activity before sending again.", "ALREADY_SUBMITTED");
++    }
+     requires(this._sendReviews.get(review.id) === held,
+       "Review this payment again before sending.", "INVALID_REVIEW");
+     requires(held.review.expiresAt > this._now(),
+@@ -2852,6 +2981,45 @@ export class WalletClient {
+       this._paymentLocks.add(`${held.walletId}:${held.paymentHash}`);
+     if (held.envelope)
+       this._paymentLocks.add(`${held.walletId}:df:${held.envelope}`);
++    if (held.path === "/channel-less/send") {
++      let reply;
++      try {
++        reply = await this._post(held.path, held.body);
++        requires(reply?.id === review.id && channelLessStatuses.has(reply.status),
++          "The wallet did not confirm the reviewed transaction.", "INVALID_RESPONSE");
++      } catch (error) {
++        const entries = await this._request(`/wallets/${encodeURIComponent(held.walletId)}/api/channel-less/payments`)
++          .catch(() => null);
++        reply = Array.isArray(entries) && entries.find(row => row.id === review.id && channelLessStatuses.has(row.status));
++        if (!reply && error?.code === "PAYMENT_ALREADY_EXISTS") {
++          if (held.paymentHash) this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
++          throw new WalletError("This request was already submitted. Check Activity before paying again.", "ALREADY_SUBMITTED");
++        }
++        // The runtime journals a payment before its first broadcast. A coded refusal
++        // with no matching journal entry means this review never submitted a payment.
++        const declinedBeforeSubmit = Array.isArray(entries) &&
++          ["ONCHAIN_PAYMENT_UNAVAILABLE", "NO_CHANNEL", "WALLET_BUSY", "WALLET_UNAVAILABLE", "DRAIN_IN_PROGRESS"].includes(error?.code);
++        if (!reply && (declinedBeforeSubmit || ["QUOTE_EXPIRED", "REVIEW_CHANGED"].includes(error?.code))) {
++          if (held.paymentHash) this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
++          throw new WalletError(error.message || "The payment terms changed. Review the transaction again.", "QUOTE_EXPIRED");
++        }
++        if (!reply) reply = knownRefusal(error)
++          ? { status: "failed", message: error.message }
++          : { status: "uncertain", message: "The wallet could not confirm the result. Check Activity before trying again." };
++      }
++      const result = {
++        id: review.id, status: reply.status, amountSats: review.amountSats,
++        feeSats: review.feeSats, feeKnown: true, feeEstimated: false,
++        ...(reply.txid ? { txid: reply.txid } : {}),
++        ...(held.paymentHash ? { paymentHash: held.paymentHash } : {}),
++        message: text(reply.message) || (reply.status === "completed" ? "Bitcoin payment confirmed."
++          : reply.status === "pending" ? "Bitcoin payment submitted. Follow its confirmation in Activity."
++          : "Check the Bitcoin payment in Activity."),
++      };
++      await this._recordSubmission(review, held, result);
++      this._assertEpoch(epoch);
++      return result;
++    }
+     if (held.path === "/direct-funding/send") {
+       const result = await this._sendDirectFunding(review, held);
+       await this._recordSubmission(review, held, result);
+@@ -2924,6 +3092,10 @@ export class WalletClient {
+             : "The payment result is unknown. Check Activity before sending again.",
+       };
+     } catch (error) {
++      if (held.checkCoinHistory && error?.code === "PAYMENT_ALREADY_EXISTS") {
++        this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
++        throw new WalletError("This request was already submitted. Check Activity before paying again.", "ALREADY_SUBMITTED");
++      }
+       if (held.review.max && error?.code === "PAY_ALL_REVIEW_EXPIRED") {
+         this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
+         throw new WalletError("The available balance changed. Review this max payment again.", "QUOTE_EXPIRED");
+@@ -3031,6 +3203,7 @@ export class WalletClient {
+           ? "Direct funding sent"
+           : "Payment sent",
+       description: review.description || result.message,
++      ...(review.method === "onchain" ? { method: "onchain", address: review.destination } : {}),
+       amountSats: result.amountSats,
+       feeSats: result.feeSats,
+       feeKnown: result.feeKnown,
+@@ -3045,7 +3218,7 @@ export class WalletClient {
+       ...(result.txid ? { txid: result.txid } : {}),
+     };
+     this._localActivity.unshift(row);
+-    if (row.status === "completed" || row.drain) {
++    if (row.status === "completed" || row.drain || row.method === "onchain") {
+       await this._ledgerFor(held.walletId);
+       const { walletId, ...saved } = row;
+       await this._commitLedger(held.walletId, [saved]);
+diff --git a/node_modules/@beignet/wallet-core/src/index.d.ts b/node_modules/@beignet/wallet-core/src/index.d.ts
+index 556e38e..bd7c919 100644
+--- a/node_modules/@beignet/wallet-core/src/index.d.ts
++++ b/node_modules/@beignet/wallet-core/src/index.d.ts
+@@ -83,6 +83,8 @@ export interface WalletRecord {
+ export interface Activity {
+   id: string;
+   kind: "sent" | "received" | "request" | "transfer";
++  /** A Bitcoin address payment spent directly from wallet inputs. */
++  method?: "onchain";
+   title: string;
+   description: string;
+   amountSats: number;
+@@ -166,6 +168,8 @@ export interface WalletSnapshot {
+   balance: {
+     totalSats: number;
+     availableSats: number;
++    /** Unlocked on-chain inputs before fees, when a small balance can pay an address directly. */
++    onchainSpendableSats?: number;
+     pendingSats: number;
+     /**
+      * What `pendingSats` is made of. The six parts always sum to it. Every
+@@ -301,12 +305,16 @@ export interface SendReview {
+   debitMsat?: string;
+   maxFeeMsat?: string;
+   route: "lightning" | "bitcoin";
+-  /** Present when a Bitcoin route pays a direct-funding request instead of the address. */
+-  method?: "direct-funding" | "drain";
++  /** The source of a Bitcoin payment when the wallet uses a distinct payment flow. */
++  method?: "direct-funding" | "drain" | "onchain";
++  /** Number of Bitcoin confirmations expected before this payment completes. */
++  confirmations?: number;
++  /** True when the transaction spends an output whose parent still needs confirmation. */
++  spendsUnconfirmed?: boolean;
+   drain?: DrainProgress;
+-  /** A Bitcoin splice only: the rate the quote was priced at, the one given or the engine's normal. */
++  /** The Bitcoin transaction fee rate used for this quote, in sats per virtual byte. */
+   feeRate?: number;
+-  /** A Bitcoin splice only: the engine's estimates at quote time, for choosing another rate. */
++  /** The engine's estimates at quote time, for choosing another rate. */
+   feeRates?: FeeRates;
+   /**
+    * A Bitcoin payment out of several channels in one transaction (the
+@@ -447,6 +455,7 @@ export interface HostConfig {
+   concurrentOfflineReceiveAvailable?: boolean;
+   jitQuoteAvailable?: boolean;
+   drainAvailable?: boolean;
++  channelLessPayments?: boolean;
+   recoveryAvailable?: boolean;
+   recoveryAutoApplyAvailable?: boolean;
+   /** The engine ranks several primaries and steers receives through them. */
+diff --git a/node_modules/@beignet/wallet-core/test/wallet.test.js b/node_modules/@beignet/wallet-core/test/wallet.test.js
+index 4325631..dc39c93 100644
+--- a/node_modules/@beignet/wallet-core/test/wallet.test.js
++++ b/node_modules/@beignet/wallet-core/test/wallet.test.js
+@@ -222,6 +222,159 @@ function embeddedFixture(overrides = {}, options = {}) {
+   return { client, calls: backing.calls, setNow: backing.setNow };
+ }
+ 
++const looseCoin = { txid: "ef".repeat(32), vout: 0, height: 0, valueSats: 15000 };
++const looseCoinTx = "ca".repeat(32);
++function coinWallet(extra = {}) {
++  const journal = [];
++  let proposal;
++  const selected = embeddedFixture({
++    "/api/config": { channelLessPayments: true },
++    "/channels": [], "/peers": [], "/liquidity": { sendableSats: 0 },
++    "/utxos": [looseCoin], "/balance": { lightning: 0, onchain: looseCoin.valueSats },
++    "/channel-less/payments": () => journal,
++    "/channel-less/quote": body => {
++      const amountSats = body.max ? 14750 : body.amountSats;
++      proposal = { ...body, quoteId: "quote-0001", amountSats, feeSats: 250, totalSats: amountSats + 250,
++        confirmations: 1, spendsUnconfirmed: true, expiresAt: NOW + 30000 };
++      return proposal;
++    },
++    "/channel-less/send": body => {
++      assert.deepEqual(body, { quoteId: proposal.quoteId });
++      const entry = { ...proposal, id: proposal.quoteId, status: "pending", txid: looseCoinTx, createdAt: NOW };
++      journal.push(entry);
++      return entry;
++    },
++    ...extra,
++  });
++  return { ...selected, journal };
++}
++
++test("a small wallet reviews and pays an address from unconfirmed coins, with no connected primary", async () => {
++  const { client, calls, journal } = coinWallet();
++  assert.equal((await client.snapshot()).balance.onchainSpendableSats, 15000);
++  const review = await client.prepareSend({ request: ADDRESS, amountSats: 12000, feeRate: 3 });
++  assert.deepEqual([review.route, review.method, review.feeRate, review.amountSats, review.feeSats, review.totalSats,
++    review.confirmations, review.spendsUnconfirmed], ["bitcoin", "onchain", 3, 12000, 250, 12250, 1, true]);
++  assert.equal(calls.some(call => call.path === "/channel-less/send"), false);
++  await assert.rejects(client.send({ ...review, totalSats: 1 }), { code: "REVIEW_CHANGED" });
++  const [first, repeated] = await Promise.allSettled([client.send(review), client.send(review)]);
++  assert.equal(first.value.status, "pending");
++  assert.equal(repeated.reason.code, "INVALID_REVIEW");
++  assert.equal(journal.length, 1);
++  const restarted = coinWallet({
++    "/channel-less/payments": () => journal,
++    "/transactions": [{ txid: looseCoinTx, type: "sent", valueSats: -12250, confirmed: true }],
++  });
++  const [pending] = (await restarted.client.snapshot()).activity;
++  assert.equal(pending.status, "pending");
++  journal[0].status = "completed";
++  const rows = (await restarted.client.snapshot()).activity;
++  assert.equal(rows.length, 1);
++  assert.deepEqual([rows[0].amountSats, rows[0].feeSats, rows[0].status], [12000, 250, "completed"]);
++  journal[0].status = "pending";
++  assert.equal((await restarted.client.snapshot()).activity[0].status, "pending");
++});
++
++test("address max uses the engine quote, and a spend at or above the floor or with a live channel keeps its previous path", async () => {
++  const review = await coinWallet().client.prepareSend({ request: ADDRESS, max: true });
++  assert.deepEqual([review.max, review.amountSats, review.totalSats], [true, 14750, 15000]);
++  for (const extra of [
++    { "/utxos": [{ ...looseCoin, valueSats: 25000 }] },
++    { "/utxos": [{ ...looseCoin, frozen: true }] },
++    { "/utxos": [looseCoin, { ...looseCoin, valueSats: 10000, frozen: true }] },
++    { "/channels": [{ ...channel, state: "OPENING", htlcUsable: false }] },
++    { "/api/config": {} },
++  ]) {
++    const { client, calls } = coinWallet(extra);
++    await assert.rejects(client.prepareSend({ request: ADDRESS, amountSats: 5000 }), { code: "NO_CHANNEL" });
++    assert.equal(calls.some(call => call.path === "/channel-less/quote"), false);
++  }
++  const existing = coinWallet({ "/channels": [channel] });
++  assert.equal((await existing.client.prepareSend({ request: ADDRESS, amountSats: 5000 })).method, undefined);
++  assert.equal(existing.calls.some(call => call.path === "/channel-less/quote"), false);
++});
++
++test("a Bitcoin request with an invoice can pay only its supplied address; an invoice alone never spends a coin", async () => {
++  const { client, calls, journal } = coinWallet();
++  const request = `bitcoin:${ADDRESS}?lightning=${INVOICE}`;
++  const review = await client.prepareSend({ request });
++  assert.deepEqual([review.destination, review.route, review.amountSats], [ADDRESS, "bitcoin", 10000]);
++  assert.equal(calls.find(call => call.path === "/channel-less/quote").body.paymentHash, HASH);
++  await client.send(review);
++  const { client: reopened } = coinWallet({ "/channel-less/payments": () => journal });
++  await assert.rejects(reopened.prepareSend({ request }), { code: "ALREADY_SUBMITTED" });
++  await assert.rejects(reopened.prepareSend({ request: INVOICE }), { code: "ALREADY_SUBMITTED" });
++  const onlyInvoice = coinWallet();
++  await assert.rejects(onlyInvoice.client.prepareSend({ request: INVOICE }), { code: "PRIMARY_DOWN" });
++  assert.equal(onlyInvoice.calls.some(call => call.path === "/channel-less/quote"), false);
++  const alreadyPaid = coinWallet({ "/payment": { paymentHash: HASH, status: "COMPLETED" } });
++  await assert.rejects(alreadyPaid.client.prepareSend({ request }), { code: "ALREADY_SUBMITTED" });
++});
++
++test("a changed destination or fee cannot be held, and a lost broadcast response recovers the same submission", async () => {
++  for (const changed of [{ address: "other-address" }, { totalSats: 1 }, { feeSats: 9000, totalSats: 21000 }]) {
++    const bad = coinWallet({ "/channel-less/quote": body => ({
++      ...body, quoteId: "q", feeSats: 250, totalSats: 12250, confirmations: 1,
++      expiresAt: NOW + 30000, spendsUnconfirmed: true, ...changed,
++    }) });
++    await assert.rejects(bad.client.prepareSend({ request: ADDRESS, amountSats: 12000 }), { code: "INVALID_RESPONSE" });
++    assert.equal(bad.calls.some(call => call.path === "/channel-less/send"), false);
++  }
++  const { client, calls } = coinWallet({
++    "/channel-less/send": () => { throw new Error("connection interrupted"); },
++    "/channel-less/payments": () => [{ id: "quote-0001", status: "pending", txid: looseCoinTx }],
++  });
++  const sent = await client.send(await client.prepareSend({ request: ADDRESS, amountSats: 12000 }));
++  assert.deepEqual([sent.status, sent.txid, calls.filter(call => call.path === "/channel-less/send").length],
++    ["pending", looseCoinTx, 1]);
++  const changedCoins = coinWallet({
++    "/channel-less/send": { response: result({
++      ok: false, error: { code: "ONCHAIN_PAYMENT_UNAVAILABLE", message: "Reviewed inputs changed." },
++    }, 409) },
++  });
++  const obsolete = await changedCoins.client.prepareSend({ request: ADDRESS, amountSats: 12000 });
++  await assert.rejects(changedCoins.client.send(obsolete), { code: "QUOTE_EXPIRED" });
++  assert.deepEqual((await changedCoins.client.snapshot()).activity, []);
++});
++
++test("a Bitcoin review and a Lightning review of one invoice can only be approved once", async () => {
++  const request = `bitcoin:${ADDRESS}?lightning=${INVOICE}`;
++  for (const lightningFirst of [true, false]) {
++    let channelOpen = false;
++    const { client, calls } = coinWallet({
++      "/channels": () => channelOpen ? [channel] : [],
++      "/liquidity": () => ({ sendableSats: channelOpen ? 30000 : 0 }),
++      "/peers": [{ pubkey: PK, state: "connected" }],
++    });
++    const address = await client.prepareSend({ request });
++    channelOpen = true;
++    const invoice = await client.prepareSend({ request: INVOICE });
++    const reviews = lightningFirst ? [invoice, address] : [address, invoice];
++    const attempts = await Promise.allSettled(reviews.map(review => client.send(review)));
++    assert.equal(attempts.filter(entry => entry.status === "fulfilled").length, 1);
++    assert.equal(attempts.find(entry => entry.status === "rejected").reason.code, "ALREADY_SUBMITTED");
++    assert.equal(calls.filter(call => ["/invoice/pay-safe", "/channel-less/send"].includes(call.path)).length, 1);
++  }
++});
++
++test("an approval rechecks both payment histories even when a second client made the payment", async () => {
++  const request = `bitcoin:${ADDRESS}?lightning=${INVOICE}`;
++  let prior = [];
++  const addressClient = coinWallet({ "/payment": () => prior[0] ?? null });
++  const address = await addressClient.client.prepareSend({ request });
++  prior = [{ paymentHash: HASH, status: "IN_FLIGHT" }];
++  await assert.rejects(addressClient.client.send(address), { code: "ALREADY_SUBMITTED" });
++  assert.equal(addressClient.calls.some(call => call.path === "/channel-less/send"), false);
++
++  const onchain = [];
++  const lightningClient = coinWallet({ "/channels": [channel], "/peers": [{ pubkey: PK, state: "connected" }],
++    "/liquidity": { sendableSats: 50000 }, "/channel-less/payments": () => onchain });
++  const invoice = await lightningClient.client.prepareSend({ request: INVOICE });
++  onchain.push({ id: "other-review", paymentHash: HASH, status: "uncertain" });
++  await assert.rejects(lightningClient.client.send(invoice), { code: "ALREADY_SUBMITTED" });
++  assert.equal(lightningClient.calls.some(call => call.path === "/invoice/pay-safe"), false);
++});
++
+ test("whole-satoshi parsing never rounds or accepts exponent notation", () => {
+   assert.equal(parseSats("2100000000000000"), 2100000000000000);
+   for (const value of [

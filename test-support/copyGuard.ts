@@ -38,6 +38,7 @@ const SHAPES = [
   /^₿•+$/,
   /^(sats?|BTC|₿)$/,
   /^\d{1,3} sat\/vB$/,
+  /^\d+ confirmations?$/,
   /^100%$/,
   /^•+$/,
   /^\d{1,2}:\d{2}$/,

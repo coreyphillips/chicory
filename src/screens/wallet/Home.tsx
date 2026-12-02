@@ -627,7 +627,11 @@ export function HomeScreen({
                     glyph="send"
                     size={HOME.circle}
                     label={copy.home.send}
-                    hint={copy.home.sendHint}
+                    hint={
+                      balance.onchainSpendableSats
+                        ? copy.home.sendBitcoinHint
+                        : copy.home.sendHint
+                    }
                     stale={gated}
                     onAct={whileLive(onSend)}
                     onRefresh={refresh}

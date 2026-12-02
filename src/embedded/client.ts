@@ -240,11 +240,13 @@ export async function openDeviceWallet(
     { openEncryptedDeviceStorage },
     { nativeSocketFactory, openOnionCircuit },
     { createNativeIrohEndpoint },
+    { createOnchainPayments },
   ] = await Promise.all([
     import('@beignet/portable-engine'),
     import('./storage'),
     import('./network'),
     import('./iroh'),
+    import('./payments/onchain'),
   ]);
   // Steps of the boot report (services/perf): the engine's code evaluated,
   // which on Hermes is a cost of its own, then the vault open, then the
@@ -363,6 +365,7 @@ export async function openDeviceWallet(
     const { openPaymentNotes, ...runtimeStorage } = storage;
     engine = await createPortableRuntime({
       ...runtimeStorage,
+      createOnchainPayments,
       socketFactory,
       ...(settings.transport === 'native'
         ? {

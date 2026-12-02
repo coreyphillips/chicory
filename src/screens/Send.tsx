@@ -308,7 +308,7 @@ export function SendScreen({
    * is prepared as it lands; nothing is paid before it.
    */
   opening?: boolean;
-  /** A max is available only while the primary is connected. */
+  /** Channel-funded max sends need a connected primary. */
   primaryConnected?: boolean;
   /**
    * Set while a primary that is away is expected back shortly: as the wallet
@@ -532,11 +532,27 @@ export function SendScreen({
       }
     : null;
   const held = known?.status === 'completed' ? known : seen ?? known;
+  const walletCoins = balance?.onchainSpendableSats ?? 0;
+  const railHint = useMemo(
+    () => requestRail(request, network, walletCoins > 0),
+    [request, network, walletCoins],
+  );
+  const payingFromBitcoin = railHint === 'chain' && walletCoins > 0;
+  // The same coins are pending for Lightning and spendable for a Bitcoin
+  // address. Judge the entered amount against the rail it will use.
+  const entryBalance =
+    payingFromBitcoin && balance
+      ? {
+          ...balance,
+          availableSats: walletCoins,
+          pendingSats: Math.max(0, balance.pendingSats - walletCoins),
+        }
+      : balance;
   const canChooseMax =
     collapsed &&
     fixedSats === null &&
     !disabled &&
-    primaryConnected &&
+    (primaryConnected || payingFromBitcoin) &&
     !review &&
     !result &&
     !held &&
@@ -547,10 +563,6 @@ export function SendScreen({
     failure?.target !== 'request';
   // Building channel commitments for an address max is expensive. Only
   // price it when the payer asks for a review.
-  const railHint = useMemo(
-    () => requestRail(request, network),
-    [request, network],
-  );
   const addressMax = railHint === 'chain' || railHint === 'fund';
   const canQuoteMax = canChooseMax && railHint === 'bolt';
   useEffect(() => {
@@ -1305,7 +1317,7 @@ export function SendScreen({
       sendFailure(error, {
         message: errorMessage(error),
         amountSats,
-        balance,
+        balance: entryBalance,
         addressMax: forAddressMax,
       }),
       landing,
@@ -2292,7 +2304,7 @@ export function SendScreen({
       ? amountFailure.tone === 'honey'
         ? 'over-spendable'
         : 'over-total'
-      : amountTone(Number(shownAmount) || 0, balance);
+      : amountTone(Number(shownAmount) || 0, entryBalance);
     // What the review waits for, if anything: a request, one that can be
     // paid, and an amount. Until then it is drawn and told as disabled.
     const waiting = looking
@@ -2306,7 +2318,7 @@ export function SendScreen({
         );
     const hint = [
       fixedSats === null ? null : copy.amount.fixed,
-      amountWords(tone, Number(shownAmount) || 0, balance),
+      amountWords(tone, Number(shownAmount) || 0, entryBalance),
       amountFailure?.message,
     ]
       .filter(Boolean)

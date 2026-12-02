@@ -421,6 +421,28 @@ describe('never paid on its own, whatever the share', () => {
     expect(wallet.send).not.toHaveBeenCalled();
     await act(async () => tree.unmount());
   });
+
+  test('a scanned Bitcoin link with a Lightning invoice needs a hold for a wallet-funded Bitcoin payment', async () => {
+    const wallet = client({
+      prepareSend: jest.fn().mockResolvedValue(quote({
+        method: 'onchain', route: 'bitcoin', confirmations: 1,
+        feeLabel: 'Bitcoin network fee',
+      })),
+    });
+    const tree = await draw(wallet, {
+      initialRequest: `${BITCOIN}&lightning=${INVOICE}`,
+      source: 'camera',
+      balance: {
+        availableSats: 0, totalSats: 24900, pendingSats: 24900,
+        receivableSats: 0, onchainSpendableSats: 24900,
+      },
+    });
+    expect(wallet.prepareSend).toHaveBeenCalledTimes(1);
+    expect(wallet.send).not.toHaveBeenCalled();
+    expect(holds(tree, HOLD)).toHaveLength(1);
+    expect(meaning(tree)).toContain(copy.send.onchainWait(1, false));
+    await act(async () => tree.unmount());
+  });
 });
 
 describe('tap-to-pay', () => {

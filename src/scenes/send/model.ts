@@ -51,17 +51,19 @@ export function fixedAmount(request: string, network?: string): number | null {
 
 /**
  * The rail a request will most likely go over, as its glyph: Lightning
- * first, as prepareSend tries it, direct funding for a request that carries
+ * first when available, direct funding for a request that carries
  * an envelope and nothing else, and on chain otherwise. A request that does
  * not read as one has no rail yet; the engine has the last word either way.
  */
 export function requestRail(
   request: string,
   network?: string,
+  canPayFromBitcoin = false,
 ): GlyphName | null {
   const payment = parsed(request, network);
   if (payment?.kind === 'bolt11' || payment?.kind === 'bolt12') return 'bolt';
   if (payment?.kind !== 'onchain') return null;
+  if (canPayFromBitcoin && payment.address && !payment.funding) return 'chain';
   if (payment.lightning) return 'bolt';
   return payment.funding ? 'fund' : 'chain';
 }
@@ -112,17 +114,15 @@ export function isPayAllReview(review: SendReview): review is SendReview & {
 }
 
 /**
- * A review whose rate can move: a payment to a Bitcoin address by splice,
- * which the engine prices at a rate it reports (`feeRate`, whole sats per
- * virtual byte) with the estimates it had (`feeRates`). Lightning, direct
- * funding and a drain price themselves and carry neither.
+ * A payment to a Bitcoin address from wallet coins or by splice can use
+ * the fee slider when the engine includes its rate and estimates.
  */
 export type RatedReview = SendReview & { feeRate: number; feeRates: FeeRates };
 
 export function isRatedReview(review: SendReview): review is RatedReview {
   return (
     review.route === 'bitcoin' &&
-    review.method === undefined &&
+    (review.method === undefined || review.method === 'onchain') &&
     typeof review.feeRate === 'number' &&
     review.feeRate > 0 &&
     review.feeRates != null
@@ -130,12 +130,8 @@ export function isRatedReview(review: SendReview): review is RatedReview {
 }
 
 /**
- * The fee at `rate` from a review priced at `review.feeRate`. The engine's
- * fee is ceil(weight * rate * 250 / 1000) for a weight the rate does not
- * change, so scaling the reviewed fee by the ratio of the rates is exact to
- * within the engine's rounding; the quote on release settles the sat. At 1
- * sat per virtual byte the engine floors the rate at 253 sat/kw, so the
- * preview there runs about one percent low.
+ * Preview a slider change at the last transaction size. On release the
+ * engine quotes again with coin selection and fee rounding at the new rate.
  */
 export function previewFee(review: RatedReview, rate: number): number {
   return Math.max(1, Math.ceil((review.feeSats * rate) / review.feeRate));
@@ -220,7 +216,7 @@ export function reviewFigures(review: SendReview): ReviewFigure[] {
   const figures: ReviewFigure[] = [
     {
       key: 'fee',
-      signs: '+ ≤',
+      signs: review.method === 'onchain' ? '+' : '+ ≤',
       sats: review.feeSats,
       ...(isRatedReview(review) ? { rate: review.feeRate } : {}),
       label: review.feeLabel || copy.send.fee,
@@ -271,9 +267,18 @@ export function reviewWords(review: SendReview): string {
   const rest = figures.filter(figure => figure.key !== 'total');
   return [...total, ...rest]
     .map(figure => `${figure.label} ${figure.value}`)
+    .concat(review.method === 'onchain' ? [onchainWait(review)] : [])
     .concat(review.warnings)
     .map(sentence)
     .join(' ');
+}
+
+/** The wait follows the transaction the payer is about to approve. */
+export function onchainWait(review: SendReview): string {
+  return copy.send.onchainWait(
+    review.confirmations ?? 1,
+    review.spendsUnconfirmed === true,
+  );
 }
 
 /**

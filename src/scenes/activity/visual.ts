@@ -120,6 +120,7 @@ const DIRECT_FUNDING = 'Direct funding sent';
  * submitted is Lightning when it has a payment hash.
  */
 export function railOf(item: Activity): Rail {
+  if (item.method === 'onchain') return 'chain';
   const method = item.receiveStatus?.method;
   if (method === 'bitcoin') return 'chain';
   if (method === 'direct-funding' || item.id.startsWith('funding:'))
