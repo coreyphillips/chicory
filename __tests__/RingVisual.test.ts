@@ -334,6 +334,11 @@ describe('the rail a payment took', () => {
       { id: 'funding:56', kind: 'received' },
       'fund',
     ],
+    [
+      'a Bitcoin address paid from wallet coins for a link with an invoice',
+      { id: 'submission:small-send', method: 'onchain', paymentHash: 'ab'.repeat(32) },
+      'chain',
+    ],
   ])('%s', (_name, over, rail) => {
     expect(railOf(item(over))).toBe(rail);
   });

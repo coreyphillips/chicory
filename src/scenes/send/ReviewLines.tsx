@@ -19,6 +19,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { MAX_FEE_RATE } from '@beignet/wallet-core';
 import type { SendReview } from '@beignet/wallet-core';
+import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import { palette } from '../../design/palette';
 import { Odometer } from '../../glyphs/Odometer';
@@ -26,7 +27,7 @@ import { Whisper } from '../../glyphs/Whisper';
 import { curves, durations } from '../../motion/tokens';
 import { space, type as typography } from '../../theme';
 import type { Unit } from '../../theme';
-import { rateText, reviewFigures, reviewRail } from './model';
+import { onchainWait, rateText, reviewFigures, reviewRail } from './model';
 import { useBloom } from './tone';
 import type { ReviewFigure } from './model';
 
@@ -297,6 +298,7 @@ export function ReviewLines({
 }) {
   const rail = reviewRail(review);
   const figures = reviewFigures(review);
+  const wait = review.method === 'onchain' ? onchainWait(review) : null;
   const rated = figures.some(figure => figure.rate !== undefined);
   // The sum's room, its own width and its ghost rate's, as laid out. The
   // lines' width is read with the way they were laid out, so the sum's
@@ -357,6 +359,19 @@ export function ReviewLines({
           />
         ))}
         {children}
+        {wait ? (
+          <Whisper label={wait}>
+            <View accessible accessibilityLabel={wait} style={styles.wait}>
+              {review.spendsUnconfirmed ? (
+                <Glyph name="receive" size={16} color={palette.honey} />
+              ) : null}
+              <Glyph name="clock" size={16} color={palette.steam} />
+              <Text style={styles.rateText} maxFontSizeMultiplier={LINE_SCALE}>
+                {copy.send.confirmations(review.confirmations ?? 1)}
+              </Text>
+            </View>
+          </Whisper>
+        ) : null}
         {review.warnings.length ? (
           <View style={styles.pips}>
             {review.warnings.map(warning => (
@@ -374,6 +389,12 @@ const styles = StyleSheet.create({
   room: { alignSelf: 'stretch' },
   // As wide as its widest line, which every other line stretches to.
   lines: { alignSelf: 'center', alignItems: 'stretch', gap: space.xs },
+  wait: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.xs,
+  },
   // The operators and the rate stand on the figures' baseline; the rail and
   // the amount sit centred on the line.
   line: { flexDirection: 'row', alignItems: 'baseline', gap: space.sm },

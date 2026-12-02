@@ -17,7 +17,7 @@ There is one balance, with Send, Receive and Activity. Scan a code, see the amou
 - **Pay a pubky**, by looking up its owner's public payment list.
 - **Tap to pay.** Take a payment terminal's tap, and on Android present your own request over NFC for another phone to read. See [Tap to pay](docs/TAP-TO-PAY.md).
 - **Auto-pay**, if you turn it on, for invoices scanned with the camera, up to a limit you set. Everything else waits for your review and hold.
-- **One balance.** A confirmed on-chain deposit of 25,000 sats or more moves into the Lightning channel, and a payment to a Bitcoin address is sent out of it.
+- **One balance.** With no open channel and less than 25,000 sats on chain, you can pay a Bitcoin address directly, even while a deposit is confirming. Send shows the network fee and total before you approve. Confirmed funds of 25,000 sats or more move into the Lightning channel automatically.
 - **Receive offline.** A fixed-amount request can be paid while the app is closed, through a channel you already have. See [Offline receiving](docs/OFFLINE-RECEIVE.md).
 - **Your choice of node.** Use any primary node by its address, an onion address, an [Iroh link](docs/IROH.md) or a [Porch link](docs/PORCH.md), and rank several.
 - **Built-in Tor** for onion servers and nodes, started only when one is used.

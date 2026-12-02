@@ -48,6 +48,19 @@ describe('a request', () => {
     expect(requestRail('lnbc-typed')).toBeNull();
   });
 
+  test('coins that can pay an address take a request with an invoice and a funding offer on chain', () => {
+    // A direct-funding envelope with no amount, valid until 2100.
+    const offer =
+      'AwswVXqfxOkOM1h9osfsETZv4owKtvGzcsGmokauY_dPkx6DZeFaCJxo1hkAAAAAAAKrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqwO7LMPYAAAHPHGm2xBFeq_kGU6DuO0iV4zB9itglcr_NGme0wg9cgIgPVp3lLHO6wglQl98mbbT8A0qR2SBnrvY9RIvTGmGowABEiM0RVZneImaq7zN3u8AESIzRFVmd4iZqrvM3e7_ECEyQ1RldoeYqbrL3O3-DyAxQlNkdYaXqLnK2-z9Dh8wQQ';
+    const both = `bitcoin:${ADDRESS}?lightning=${INVOICE}&bgnq=${offer}`;
+    expect(requestRail(both)).toBe('bolt');
+    expect(requestRail(both, undefined, true)).toBe('chain');
+    expect(
+      requestRail(`bitcoin:${ADDRESS}?bgnq=${offer}`, undefined, true),
+    ).toBe('fund');
+    expect(requestRail(INVOICE, undefined, true)).toBe('bolt');
+  });
+
   test('a wrong-network Lightning fallback neither locks the amount nor selects Lightning', () => {
     const address = 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080';
     const request = `bitcoin:${address}?lightning=${INVOICE}`;

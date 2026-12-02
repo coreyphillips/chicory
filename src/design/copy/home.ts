@@ -41,6 +41,7 @@ export const home = {
     'Part of the balance cannot be sent right now. A channel keeps some in reserve, and a channel with another node needs that node online.',
   send: 'Send',
   sendHint: 'Paste or scan a payment request.',
+  sendBitcoinHint: 'Paste or scan a Bitcoin address to spend your on-chain balance.',
   receive: 'Receive',
   receiveHint: 'Creates a request others can pay.',
   scan: 'Scan a payment request',

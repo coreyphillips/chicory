@@ -23,6 +23,7 @@ import {
   alerts,
   find,
   holds,
+  meaning,
   press,
   visibleText,
 } from '../../../../test-support/query';
@@ -110,6 +111,59 @@ async function draw(over: Partial<WalletAdapter> = {}, props: Props = {}) {
   };
 }
 beforeEach(() => clearHeldRequests());
+
+// An open request from a wallet that also offers direct funding, valid until 2100.
+const OFFERED = `bitcoin:${ADDRESS}?lightning=${INVOICE}&bgnq=AwswVXqfxOkOM1h9osfsETZv4owKtvGzcsGmokauY_dPkx6DZeFaCJxo1hkAAAAAAAKrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqwO7LMPYAAAHPHGm2xBFeq_kGU6DuO0iV4zB9itglcr_NGme0wg9cgIgPVp3lLHO6wglQl98mbbT8A0qR2SBnrvY9RIvTGmGowABEiM0RVZneImaq7zN3u8AESIzRFVmd4iZqrvM3e7_ECEyQ1RldoeYqbrL3O3-DyAxQlNkdYaXqLnK2-z9Dh8wQQ`;
+
+test.each([ADDRESS, OFFERED])('a small Bitcoin balance can pay an address or review its maximum with the primary offline (%#)', async request => {
+  const quoted: SendReview = {
+    id: 'onchain-small',
+    destination: ADDRESS,
+    description: '',
+    route: 'bitcoin',
+    method: 'onchain',
+    amountSats: 9800,
+    feeSats: 200,
+    feeLabel: 'Bitcoin network fee',
+    totalSats: 10000,
+    max: true,
+    confirmations: 1,
+    spendsUnconfirmed: true,
+    warnings: [],
+    expiresAt: Date.now() + 60000,
+  };
+  const { tree, client } = await draw(
+    {
+      prepareSend: jest.fn().mockResolvedValue(quoted),
+      send: jest.fn().mockResolvedValue({
+        id: quoted.id, status: 'pending', amountSats: 9800, feeSats: 200,
+        txid: 'a'.repeat(64), message: 'Broadcast',
+      }),
+    },
+    {
+      initialRequest: request,
+      primaryConnected: false,
+      balance: {
+        availableSats: 0, pendingSats: 10000, totalSats: 10000,
+        receivableSats: 0, onchainSpendableSats: 10000,
+      },
+    },
+  );
+  await enterAmount(tree, '4200');
+  expect(tree.root.findByType(AmountReadout).props.tone).toBe('plain');
+  await press(tree, copy.send.reviewMax);
+  expect(client.prepareSend).toHaveBeenCalledWith({ request, max: true });
+  expect(client.send).not.toHaveBeenCalled();
+  expect(visibleText(tree)).toContain('1 confirmation');
+  expect(meaning(tree)).toContain(copy.send.onchainWait(1, true));
+  expect(meaning(tree)).toContain('200 sats');
+  expect(meaning(tree)).toContain('10,000 sats');
+  expect(copyViolations(tree, { data: [shortRequest(request)] })).toEqual([]);
+  expect(holds(tree, copy.send.sendMax)).toHaveLength(1);
+  await activate(tree, copy.send.sendMax);
+  expect(client.send).toHaveBeenCalledWith(quoted);
+  expect(meaning(tree)).toContain(copy.send.confirming);
+});
 afterEach(async () => {
   for (const tree of trees.splice(0)) await act(async () => tree.unmount());
   jest.restoreAllMocks();
