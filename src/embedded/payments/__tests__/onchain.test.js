@@ -246,7 +246,7 @@ test('a confirmed competing spend resolves an ambiguous broadcast as failed', as
   const p = api();
   const q = await p.quote({ address, amountSats: 5000 });
   env.replies.push('lost');
-  await p.execute(q);
+  const sent = await p.execute(q);
   clock.mockReturnValue(Date.now() + 61_000);
   transactions.other = {
     txid: '07'.repeat(32),
@@ -255,6 +255,7 @@ test('a confirmed competing spend resolves an ambiguous broadcast as failed', as
   };
   expect((await api().reconcile())[0]).toMatchObject({
     status: 'failed',
+    txid: sent.txid,
     message: expect.stringMatching(/confirmed/),
   });
   expect(env.broadcasts).toHaveLength(1);
@@ -436,4 +437,51 @@ test('confirmation of the original parent, unrelated replacement or missing ance
   delete transactions[parent];
   clock.mockReturnValue(Date.now() + 60_000);
   expect((await api().reconcile())[0].status).toBe('uncertain');
+});
+
+test('a confirmed replacement that pays this wallet nothing still fails a mixed-input child', async () => {
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+  const { env, api, wallet, transactions, frozen } = harness();
+  const parent = env.coins[0].txid;
+  const previous = { txid: 'aa'.repeat(32), vout: 2 };
+  transactions[parent] = { txid: parent, height: 0, vin: [previous] };
+  const p = api();
+  const q = await p.quote({ address, max: true });
+  env.replies.push('lost', 'lost');
+  await p.execute(q);
+  delete transactions[parent];
+  // What the server knows and the wallet's history does not: the sender's coin and its script's history.
+  const script = bitcoin.address
+    .toOutputScript(addressFor(9), network)
+    .toString('hex');
+  const reused = 'dd'.repeat(32);
+  const replacement = 'de'.repeat(32);
+  const chain = {
+    [previous.txid]: { vout: [{}, {}, { scriptPubKey: { hex: script } }] },
+    [reused]: { vin: [{ ...previous, vout: 3 }] },
+    [replacement]: { vin: [previous] },
+  };
+  const history = [
+    { txid: previous.txid, height: 40 },
+    { txid: reused, height: 45 },
+    { txid: parent, height: 0 },
+  ];
+  wallet.electrum = {
+    getTransactions: async ({ txHashes }) =>
+      OK({
+        data: txHashes.map(data => ({ data, result: chain[data.tx_hash] })),
+      }),
+    getScriptPubKeyHistory: async hex => (hex === script ? history : []),
+  };
+  clock.mockReturnValue(Date.now() + 60_000);
+  expect((await api().reconcile())[0].status).toBe('uncertain');
+  expect(frozen.size).toBe(2);
+  history.splice(2, 1, { txid: replacement, height: 47 });
+  clock.mockReturnValue(Date.now() + 60_000);
+  expect((await api().reconcile())[0]).toMatchObject({
+    status: 'failed',
+    message: expect.stringMatching(/replaced a deposit/),
+  });
+  expect(frozen.size).toBe(0);
+  expect(env.broadcasts).toHaveLength(2);
 });

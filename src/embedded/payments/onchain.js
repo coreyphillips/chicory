@@ -5,6 +5,8 @@ const { Buffer } = require('buffer');
 const JOURNAL = 'chicory:onchain-payments:v1';
 const QUOTE_TTL_MS = 60_000;
 const RETRY_MS = 60_000;
+// A busy sender address has a long history. Its newest confirmed entries hold a fresh replacement.
+const SPENDER_CANDIDATES = 10;
 const TERMINAL_CHANNELS = new Set(['CLOSED', 'FORCE_CLOSED']);
 const pointKey = coin => `${coin.txid}:${coin.vout}`;
 const validSats = sats => Number.isSafeInteger(sats) && sats > 0;
@@ -215,7 +217,10 @@ function createOnchainPayments({ node, bitcoin, channelFloorSats }) {
       totalSats: row.totalSats,
       createdAt: row.createdAt,
       status,
-      ...(row.phase === 'submitted' ? { txid: row.txid } : {}),
+      // A failure after broadcast keeps its txid so Activity matches the wallet's own row.
+      ...(row.phase === 'submitted' || row.lastAttempt
+        ? { txid: row.txid }
+        : {}),
       ...(status === 'failed' || status === 'uncertain'
         ? { message: row.message }
         : {}),
@@ -456,6 +461,46 @@ function createOnchainPayments({ node, bitcoin, channelFloorSats }) {
     });
   }
 
+  // A replacement that pays this wallet nothing never enters its history, so
+  // the server is asked what spent the deposit's inputs. No answer is not proof.
+  async function replacedOffWallet(parent) {
+    try {
+      const electrum = wallet().electrum;
+      const fetch = async txids =>
+        unwrap(
+          await electrum.getTransactions({
+            txHashes: txids.map(tx_hash => ({ tx_hash })),
+          }),
+        ).data;
+      const funding = new Map(
+        (await fetch([...new Set(parent.inputs.map(input => input.txid))])).map(
+          entry => [entry.data?.tx_hash, entry.result],
+        ),
+      );
+      const spent = new Set(parent.inputs.map(pointKey));
+      for (const input of parent.inputs) {
+        const script = funding.get(input.txid)?.vout?.[input.vout]?.scriptPubKey
+          ?.hex;
+        if (!script) continue;
+        const history = await electrum.getScriptPubKeyHistory(script);
+        const candidates = history
+          .filter(
+            entry =>
+              entry.height > 0 &&
+              entry.txid !== parent.txid &&
+              entry.txid !== input.txid,
+          )
+          .slice(-SPENDER_CANDIDATES)
+          .map(entry => entry.txid);
+        for (const { result } of await fetch(candidates))
+          if (result?.vin?.some(vin => spent.has(pointKey(vin)))) return true;
+      }
+    } catch {
+      // An unreachable server leaves the payment as it was.
+    }
+    return false;
+  }
+
   function reconcile() {
     if (!rows().some(row => row.phase !== 'failed'))
       return Promise.resolve(rows().map(view));
@@ -488,13 +533,19 @@ function createOnchainPayments({ node, bitcoin, channelFloorSats }) {
           const directConflict = confirmed.some(tx =>
             tx.vin.some(input => points.has(pointKey(input))),
           );
-          const parentConflict = parents.some(parent =>
+          let parentConflict = parents.some(parent =>
             confirmed.some(
               tx =>
                 tx.txid !== parent.txid &&
                 tx.vin.some(input => parent.inputs.has(pointKey(input))),
             ),
           );
+          const unseen = !seen || seen.exists === false;
+          // Asked only ahead of a rebroadcast, which RETRY_MS already paces.
+          if (unseen && !directConflict)
+            for (const parent of row.parents || [])
+              parentConflict =
+                parentConflict || (await replacedOffWallet(parent));
           if (directConflict || parentConflict) {
             await release(
               row,
@@ -505,7 +556,7 @@ function createOnchainPayments({ node, bitcoin, channelFloorSats }) {
             continue;
           }
           // A missing parent or mempool disappearance alone cannot prove that payment failed.
-          if (!seen || seen.exists === false) await broadcast(row);
+          if (unseen) await broadcast(row);
         }
       }
       return rows().map(view);
