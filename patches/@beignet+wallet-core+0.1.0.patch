@@ -1,0 +1,67 @@
+diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
+index 0d9da2a..2014f64 100644
+--- a/node_modules/@beignet/wallet-core/src/index.js
++++ b/node_modules/@beignet/wallet-core/src/index.js
+@@ -2368,6 +2368,19 @@ export class WalletClient {
+         status === "failed" ? problem?.message || "The wallet drain was cancelled." :
+         "The wallet drain is pending. Follow its progress in Activity before sending again." };
+   }
++  /**
++   * Refuses while the engine's outgoing Lightning payment for this hash is
++   * settled or can still settle. No record, or a failed one, passes. A read
++   * that fails for any other reason refuses too: the answer is not known.
++   */
++  async _checkLightningPaymentHash(paymentHash) {
++    const prior = await this._get(`/payment?paymentHash=${encodeURIComponent(paymentHash)}`).catch((error) => {
++      if (error?.code !== "NOT_FOUND") throw error;
++      return null;
++    });
++    requires(!prior || activityStatus(prior.status) === "failed",
++      "This payment was already submitted. Check Activity before sending again.", "ALREADY_SUBMITTED");
++  }
+   async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
+     const epoch = this._epoch;
+     const rec = await this._record();
+@@ -2579,6 +2592,21 @@ export class WalletClient {
+         this._get("/fees/estimates"),
+       ]);
+       if (fundingCoin) {
++        // The engine refuses a second Lightning payment of an invoice, but it
++        // does not weigh a direct funding against one. A unified request's
++        // invoice may be on its way from this client or an earlier one, and
++        // then both would settle.
++        if (parsed.lightning?.kind === "bolt11") {
++          const decoded = await this._post("/invoice/decode", { bolt11: parsed.lightning.invoice }, true);
++          paymentHash = text(decoded.paymentHash);
++          requires(paymentHash, "The wallet could not verify this invoice.", "INVALID_RESPONSE");
++          requires(
++            !this._paymentLocks.has(`${this.connection.walletId}:${paymentHash}`),
++            "This payment was already submitted. Check Activity before sending again.",
++            "ALREADY_SUBMITTED",
++          );
++          await this._checkLightningPaymentHash(paymentHash);
++        }
+         feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
+         expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
+         path = "/direct-funding/send";
+@@ -2611,6 +2639,7 @@ export class WalletClient {
+           path,
+           body,
+           envelope: parsed.funding.envelope,
++          paymentHash,
+         });
+         return review;
+       }
+@@ -2806,6 +2835,12 @@ export class WalletClient {
+       "This fee quote expired. Review the payment again.",
+       "QUOTE_EXPIRED",
+     );
++    // Another client may have paid the invoice since the review. Read before
++    // the locks, so nothing is awaited between checking them and taking them.
++    if (held.path === "/direct-funding/send" && held.paymentHash) {
++      await this._checkLightningPaymentHash(held.paymentHash);
++      this._assertEpoch(epoch);
++    }
+     if (held.paymentHash)
+       requires(
+         !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
