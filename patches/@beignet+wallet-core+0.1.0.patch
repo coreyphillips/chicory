@@ -1,0 +1,120 @@
+diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
+index 0d9da2a..2af7b5c 100644
+--- a/node_modules/@beignet/wallet-core/src/index.js
++++ b/node_modules/@beignet/wallet-core/src/index.js
+@@ -2368,6 +2368,21 @@ export class WalletClient {
+         status === "failed" ? problem?.message || "The wallet drain was cancelled." :
+         "The wallet drain is pending. Follow its progress in Activity before sending again." };
+   }
++  /**
++   * Refuses while the engine's outgoing Lightning payment for this hash is
++   * settled or pending. No record, or a failed one, passes here, and the
++   * engine has the last word when the funding is submitted: only it knows
++   * whether a failed payment still has an HTLC out. A read that fails for
++   * any other reason refuses too: the answer is not known.
++   */
++  async _checkLightningPaymentHash(paymentHash, code = "ALREADY_SUBMITTED") {
++    const prior = await this._get(`/payment?paymentHash=${encodeURIComponent(paymentHash)}`).catch((error) => {
++      if (error?.code !== "NOT_FOUND") throw error;
++      return null;
++    });
++    requires(!prior || activityStatus(prior.status) === "failed",
++      "This payment was already submitted. Check Activity before sending again.", code);
++  }
+   async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
+     const epoch = this._epoch;
+     const rec = await this._record();
+@@ -2579,6 +2594,21 @@ export class WalletClient {
+         this._get("/fees/estimates"),
+       ]);
+       if (fundingCoin) {
++        // A unified request's invoice may be on its way over Lightning, from
++        // this client or an earlier one, and then both would settle. The
++        // engine refuses the funding when it is submitted. This refuses
++        // sooner, before the review is shown.
++        if (parsed.lightning?.kind === "bolt11") {
++          const decoded = await this._post("/invoice/decode", { bolt11: parsed.lightning.invoice }, true);
++          paymentHash = text(decoded.paymentHash);
++          requires(paymentHash, "The wallet could not verify this invoice.", "INVALID_RESPONSE");
++          requires(
++            !this._paymentLocks.has(`${this.connection.walletId}:${paymentHash}`),
++            "This payment was already submitted. Check Activity before sending again.",
++            "ALREADY_SUBMITTED",
++          );
++          await this._checkLightningPaymentHash(paymentHash);
++        }
+         feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
+         expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
+         path = "/direct-funding/send";
+@@ -2587,6 +2617,9 @@ export class WalletClient {
+           amountSats: amount,
+           feeHeadroomSats: feeSats,
+           address: destination,
++          // The engine checks the invoice again as it admits the spend, so
++          // nothing can start between that check and the funding.
++          ...(paymentHash ? { paymentHash } : {}),
+         };
+         warnings.push(
+           "Paid as direct funding. Your coin becomes the recipient's channel funding in one transaction.",
+@@ -2611,6 +2644,7 @@ export class WalletClient {
+           path,
+           body,
+           envelope: parsed.funding.envelope,
++          paymentHash,
+         });
+         return review;
+       }
+@@ -2806,6 +2840,14 @@ export class WalletClient {
+       "This fee quote expired. Review the payment again.",
+       "QUOTE_EXPIRED",
+     );
++    // Another client may have paid the invoice since the review. Read before
++    // the locks, so nothing is awaited between checking them and taking them.
++    // Refused as DUPLICATE_PAYMENT, since ALREADY_SUBMITTED tells the caller
++    // a submission of its own may be out, and this funding never went out.
++    if (held.path === "/direct-funding/send" && held.paymentHash) {
++      await this._checkLightningPaymentHash(held.paymentHash, "DUPLICATE_PAYMENT");
++      this._assertEpoch(epoch);
++    }
+     if (held.paymentHash)
+       requires(
+         !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
+@@ -2848,7 +2890,10 @@ export class WalletClient {
+       this._assertEpoch(epoch);
+       return result;
+     }
+-    if (held.paymentHash)
++    // A snapshot releases the invoice's lock when its Lightning payment
++    // fails, which says nothing about a funding, so a funding takes only its
++    // envelope's lock.
++    if (held.paymentHash && held.path !== "/direct-funding/send")
+       this._paymentLocks.add(`${held.walletId}:${held.paymentHash}`);
+     if (held.envelope)
+       this._paymentLocks.add(`${held.walletId}:df:${held.envelope}`);
+@@ -2962,6 +3007,15 @@ export class WalletClient {
+         description: boundedDescription(review.description),
+       });
+     } catch (error) {
++      // The invoice is paid or still on its way over Lightning. Nothing was
++      // spent, but the address must not be offered in its place.
++      if (error?.code === "DUPLICATE_PAYMENT") {
++        this._paymentLocks.delete(`${held.walletId}:df:${held.envelope}`);
++        throw new WalletError(
++          "This invoice is paid or still on its way over Lightning. Nothing was sent.",
++          "DUPLICATE_PAYMENT",
++        );
++      }
+       // In-process, every throw is pre-witness by the engine's contract. Over
+       // a host connection only a coded refusal is certain; a lost connection
+       // is not, and stays uncertain like any other lost payment response.
+@@ -3013,7 +3067,9 @@ export class WalletClient {
+     };
+   }
+   async _recordSubmission(review, held, result) {
+-    if (result.status === "failed" && held.paymentHash)
++    // A funding never took the invoice's lock, so the one it finds belongs
++    // to a Lightning payment sent while the funding was out.
++    if (result.status === "failed" && held.paymentHash && held.path !== "/direct-funding/send")
+       this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
+     const reference = review.method === "drain" ? review.id
+       : result.channelSend?.id || result.paymentHash || result.txid || review.id;

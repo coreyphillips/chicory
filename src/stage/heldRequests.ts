@@ -1,3 +1,4 @@
+import { parsePayment } from '@beignet/wallet-core';
 import type { Activity, PaymentStatus } from '@beignet/wallet-core';
 
 /**
@@ -179,16 +180,28 @@ function hexOf(words: number[]): string {
   return out;
 }
 
-/** The Lightning invoice `text`, a normalized request, is or carries. */
-const invoiceIn = (text: string) =>
-  text.startsWith('ln') ? text : /[?&]lightning=([^&]+)/.exec(text)?.[1];
+/**
+ * The Lightning invoice `request` is or carries. The wallet core's own
+ * reading comes first, so a request is held under the invoice the core pays
+ * in every spelling it accepts. A spelling the core pays and this missed
+ * would be held with no payment hash, and no row of the history could let
+ * it go. Text the core reads no invoice in, an offer or a damaged invoice,
+ * is taken as written.
+ */
+function invoiceIn(request: string): string | undefined {
+  const parsed = parsePayment(request);
+  const carried = parsed.kind === 'onchain' ? parsed.lightning : parsed;
+  if (carried?.kind === 'bolt11') return carried.invoice;
+  const text = normalizeRequest(request);
+  return text.startsWith('ln') ? text : /[?&]lightning=([^&]+)/.exec(text)?.[1];
+}
 
 /**
  * The payment hash of the Lightning invoice `request` is or carries, or null
  * when it carries none that reads cleanly.
  */
 export function paymentHashOf(request: string): string | null {
-  const invoice = invoiceIn(normalizeRequest(request));
+  const invoice = invoiceIn(request);
   const words = invoice ? invoiceWords(invoice) : null;
   if (!words) return null;
   const end = words.length - SIGNATURE_WORDS;
@@ -242,10 +255,9 @@ export function invoiceExpiry(invoice: string): number | null {
  * 0.00100 are one amount. `request` may be spelled any way it is copied.
  */
 export function requestKey(request: string): string {
-  const text = normalizeRequest(request);
-  const invoice = invoiceIn(text);
+  const invoice = invoiceIn(request);
   if (invoice) return invoice;
-  const [address, query = ''] = text.split('?', 2);
+  const [address, query = ''] = normalizeRequest(request).split('?', 2);
   const amount = /(?:^|&)amount=([^&]*)/.exec(query)?.[1];
   const sats = amount ? Math.round(Number(amount) * 1e8) : 0;
   return sats > 0 ? `${address}?amount=${sats}` : address;
@@ -261,8 +273,7 @@ const BOLT11 = /^ln(bc|tb|sb)/;
  * may rightly be paid again, and so may an offer.
  */
 export function paidOnce(request: string): boolean {
-  const text = normalizeRequest(request);
-  if (BOLT11.test(invoiceIn(text) ?? '')) return true;
+  if (BOLT11.test(invoiceIn(request) ?? '')) return true;
   const amount = /^bitcoin:[^?]*\?(?:.*&)?amount=([^&]*)/.exec(
     request.trim().toLowerCase(),
   )?.[1];
