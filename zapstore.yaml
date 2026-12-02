@@ -7,3 +7,4 @@ release_filter: '^v[0-9]+\.[0-9]+\.[0-9]+$'
 match: '^chicory-[0-9.]+-arm64\.apk$'
 license: MIT
 tags: [bitcoin, lightning, wallet]
+metadata_sources: [fastlane, github]
