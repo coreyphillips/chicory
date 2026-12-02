@@ -179,9 +179,40 @@ function hexOf(words: number[]): string {
   return out;
 }
 
-/** The Lightning invoice `text`, a normalized request, is or carries. */
-const invoiceIn = (text: string) =>
-  text.startsWith('ln') ? text : /[?&]lightning=([^&]+)/.exec(text)?.[1];
+/** Part of a link's query with its percent escapes read. */
+function unescaped(part: string): string {
+  try {
+    return decodeURIComponent(part).toLowerCase();
+  } catch {
+    // A half-written escape: the wallet core refuses the whole request.
+    return part;
+  }
+}
+
+/**
+ * The Lightning invoice `text`, a normalized request, is or carries. A
+ * link's `lightning` field is read as the wallet core reads it: the first
+ * of that name before any fragment, percent escapes in its name and its
+ * value, a scheme of its own, and whitespace dropped. A spelling the core
+ * pays and this missed would be held with no payment hash, and no row of
+ * the history could let it go.
+ */
+function invoiceIn(text: string): string | undefined {
+  if (text.startsWith('ln')) return text;
+  const [link] = text.split('#');
+  const mark = link.indexOf('?');
+  const fields = mark === -1 ? [] : link.slice(mark + 1).split('&');
+  for (const field of fields) {
+    const [name, ...value] = field.split('=');
+    if (unescaped(name) === 'lightning') {
+      const invoice = unescaped(value.join('='))
+        .replace(/^lightning:/, '')
+        .replace(/\s+/g, '');
+      return invoice || undefined;
+    }
+  }
+  return undefined;
+}
 
 /**
  * The payment hash of the Lightning invoice `request` is or carries, or null

@@ -73,6 +73,35 @@ test('reads the payment hash of an invoice, bare or inside a Bitcoin link', () =
   expect(paymentHashOf('')).toBeNull();
 });
 
+test('an invoice a link carries is the same request in the spellings the wallet core also reads', () => {
+  const hash = hex(4);
+  const bare = invoice(hash, 4);
+  const plain = `bitcoin:bcrt1qaddress?amount=0.00001&lightning=${bare}`;
+  for (const spelled of [
+    `lightning=lightning:${bare}`,
+    `LIGHTNING=LIGHTNING:${bare.toUpperCase()}`,
+    `lightning=%6C${bare.slice(1)}`,
+    `%6Cightning=${bare}`,
+    `lightning=${bare.slice(0, 40)}%20${bare.slice(40)}`,
+    `lightning=${bare}#fragment`,
+  ]) {
+    const request = `bitcoin:bcrt1qaddress?amount=0.00001&${spelled}`;
+    expect(paymentHashOf(request)).toBe(hash);
+    expect(paidOnce(request)).toBe(true);
+    // A review refused: the engine has a payment of the invoice out.
+    holdRequest(request, { status: 'uncertain' });
+    expect(heldRequest(plain)).toEqual({ status: 'uncertain' });
+    // That payment failing lets the request go, which takes its hash.
+    const failed = activityOf('sent', 'failed', {
+      paymentHash: hash,
+      timestamp: Date.now(),
+    });
+    expect(heldRequest(request, [failed])).toBeNull();
+  }
+  // A half-written escape reads as no invoice, and does not throw.
+  expect(paymentHashOf(`bitcoin:bcrt1qaddress?lightning=%6${bare}`)).toBeNull();
+});
+
 test('reads the payment hash of a real invoice, as the BOLT 11 examples give it', () => {
   // The specification's example invoices, whose payment hash is the bytes
   // 00 to 09 over and over, ending 01 02.
