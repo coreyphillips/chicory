@@ -31,14 +31,15 @@ const coded = (code: string, message: string) =>
  * its record of the invoice's outgoing Lightning payment: a status, null for
  * no record, or an error the read throws. `htlcOut` is an HTLC that can still
  * settle behind a FAILED record, which only the funding route knows about.
- * `afterRead` runs once a record has been read. Tests change these between
- * calls.
+ * `afterRead` runs once a record has been read. `funding`, when set, is what
+ * the funding route answers with. Tests change these between calls.
  */
 function engine(start: {
   payment: string | Error | null;
   sendableSats: number;
   htlcOut?: boolean;
   afterRead?: () => void;
+  funding?: Promise<unknown>;
 }) {
   const state = { ...start };
   let admitted = 0;
@@ -85,6 +86,7 @@ function engine(start: {
         if (route === '/direct-funding/send') {
           // The engine judges the invoice itself as it admits the spend.
           expect((body as { paymentHash?: string }).paymentHash).toBe(HASH);
+          if (state.funding) return state.funding;
           if (
             state.htlcOut ||
             (state.payment !== null && state.payment !== 'FAILED')
@@ -203,4 +205,27 @@ test('the client that sent the invoice over Lightning does not fund it directly 
     refused,
   );
   expect(funded()).toBe(0);
+});
+
+test('a funding that fails leaves the lock of a Lightning payment sent while it was out', async () => {
+  const { client, state } = engine({ payment: null, sendableSats: 50000 });
+  const lightning = await client.prepareSend({ request: UNIFIED });
+  state.sendableSats = 0;
+  const funding = await client.prepareSend({ request: UNIFIED });
+  expect(funding.method).toBe('direct-funding');
+  let answer = (_: unknown) => {};
+  state.funding = new Promise(resolve => {
+    answer = resolve;
+  });
+  const funded = client.send(funding);
+  // The funding is with the engine, unanswered, as the Lightning review goes.
+  await new Promise(setImmediate);
+  expect(await client.send(lightning)).toMatchObject({ status: 'pending' });
+  answer({ offerId: 'dd'.repeat(16), status: 'ABORTED' });
+  expect(await funded).toMatchObject({ status: 'failed' });
+  // The invoice is still on its way, whatever the wallet can now send.
+  state.sendableSats = 50000;
+  await expect(client.prepareSend({ request: UNIFIED })).rejects.toMatchObject(
+    refused,
+  );
 });

@@ -73,47 +73,54 @@ test('reads the payment hash of an invoice, bare or inside a Bitcoin link', () =
   expect(paymentHashOf('')).toBeNull();
 });
 
-test('an invoice a link carries is the same request in the spellings the wallet core also reads', () => {
-  const hash = hex(4);
-  const bare = invoice(hash, 4);
-  const plain = `bitcoin:bcrt1qaddress?amount=0.00001&lightning=${bare}`;
-  for (const spelled of [
-    `lightning=lightning:${bare}`,
-    `LIGHTNING=LIGHTNING:${bare.toUpperCase()}`,
-    `lightning=%6C${bare.slice(1)}`,
-    `%6Cightning=${bare}`,
-    `lightning=${bare.slice(0, 40)}%20${bare.slice(40)}`,
-    `lightning=${bare}#fragment`,
+// One of the BOLT 11 specification's example invoices, whose payment hash is
+// the bytes 00 to 09 over and over, ending 01 02. Its checksum is real, so
+// the wallet core reads it.
+const SPEC_HASH =
+  '0001020304050607080900010203040506070809000102030405060708090102';
+const COFFEE =
+  'lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh';
+
+test('an invoice a link carries is the same request in every spelling the wallet core reads', () => {
+  const link = (query: string) =>
+    `bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4?amount=0.0025&${query}`;
+  const plain = link(`lightning=${COFFEE}`);
+  for (const request of [
+    link(`lightning=lightning:${COFFEE}`),
+    link(`LIGHTNING=LIGHTNING:${COFFEE.toUpperCase()}`),
+    link(`lightning=%6C${COFFEE.slice(1)}`),
+    link(`%6Cightning=${COFFEE}`),
+    link(`lightning=${COFFEE.slice(0, 40)}%20${COFFEE.slice(40)}`),
+    link(`lightning=${COFFEE}#fragment`),
+    // A zero-width space, as copied text carries one, inside the invoice.
+    link(`lightning=${COFFEE.slice(0, 40)}\u200b${COFFEE.slice(40)}`),
+    // Wrapped as a message wraps a link, with the invoice its last field.
+    `<${plain}>`,
   ]) {
-    const request = `bitcoin:bcrt1qaddress?amount=0.00001&${spelled}`;
-    expect(paymentHashOf(request)).toBe(hash);
+    expect(paymentHashOf(request)).toBe(SPEC_HASH);
     expect(paidOnce(request)).toBe(true);
     // A review refused: the engine has a payment of the invoice out.
     holdRequest(request, { status: 'uncertain' });
     expect(heldRequest(plain)).toEqual({ status: 'uncertain' });
     // That payment failing lets the request go, which takes its hash.
     const failed = activityOf('sent', 'failed', {
-      paymentHash: hash,
+      paymentHash: SPEC_HASH,
       timestamp: Date.now(),
     });
     expect(heldRequest(request, [failed])).toBeNull();
   }
   // A half-written escape reads as no invoice, and does not throw.
-  expect(paymentHashOf(`bitcoin:bcrt1qaddress?lightning=%6${bare}`)).toBeNull();
+  expect(paymentHashOf(link(`lightning=%6${COFFEE}`))).toBeNull();
 });
 
 test('reads the payment hash of a real invoice, as the BOLT 11 examples give it', () => {
-  // The specification's example invoices, whose payment hash is the bytes
-  // 00 to 09 over and over, ending 01 02.
-  const hash =
-    '0001020304050607080900010203040506070809000102030405060708090102';
   const donation =
     'lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql';
-  const coffee =
-    'lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh';
-  expect(paymentHashOf(donation)).toBe(hash);
-  expect(paymentHashOf(coffee)).toBe(hash);
-  expect(paymentHashOf(`bitcoin:bc1qaddress?lightning=${coffee}`)).toBe(hash);
+  expect(paymentHashOf(donation)).toBe(SPEC_HASH);
+  expect(paymentHashOf(COFFEE)).toBe(SPEC_HASH);
+  expect(paymentHashOf(`bitcoin:bc1qaddress?lightning=${COFFEE}`)).toBe(
+    SPEC_HASH,
+  );
 });
 
 test('a payment of unknown outcome holds its request, in every spelling', () => {
