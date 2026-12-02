@@ -1,5 +1,5 @@
 diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
-index 0d9da2a..659e0ad 100644
+index 0d9da2a..beb8e86 100644
 --- a/node_modules/@beignet/wallet-core/src/index.js
 +++ b/node_modules/@beignet/wallet-core/src/index.js
 @@ -2368,6 +2368,21 @@ export class WalletClient {
@@ -13,13 +13,13 @@ index 0d9da2a..659e0ad 100644
 +   * whether a failed payment still has an HTLC out. A read that fails for
 +   * any other reason refuses too: the answer is not known.
 +   */
-+  async _checkLightningPaymentHash(paymentHash) {
++  async _checkLightningPaymentHash(paymentHash, code = "ALREADY_SUBMITTED") {
 +    const prior = await this._get(`/payment?paymentHash=${encodeURIComponent(paymentHash)}`).catch((error) => {
 +      if (error?.code !== "NOT_FOUND") throw error;
 +      return null;
 +    });
 +    requires(!prior || activityStatus(prior.status) === "failed",
-+      "This payment was already submitted. Check Activity before sending again.", "ALREADY_SUBMITTED");
++      "This payment was already submitted. Check Activity before sending again.", code);
 +  }
    async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
      const epoch = this._epoch;
@@ -64,20 +64,34 @@ index 0d9da2a..659e0ad 100644
          });
          return review;
        }
-@@ -2806,6 +2840,12 @@ export class WalletClient {
+@@ -2806,6 +2840,14 @@ export class WalletClient {
        "This fee quote expired. Review the payment again.",
        "QUOTE_EXPIRED",
      );
 +    // Another client may have paid the invoice since the review. Read before
 +    // the locks, so nothing is awaited between checking them and taking them.
++    // Refused as DUPLICATE_PAYMENT, since ALREADY_SUBMITTED tells the caller
++    // a submission of its own may be out, and this funding never went out.
 +    if (held.path === "/direct-funding/send" && held.paymentHash) {
-+      await this._checkLightningPaymentHash(held.paymentHash);
++      await this._checkLightningPaymentHash(held.paymentHash, "DUPLICATE_PAYMENT");
 +      this._assertEpoch(epoch);
 +    }
      if (held.paymentHash)
        requires(
          !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
-@@ -2962,6 +3002,16 @@ export class WalletClient {
+@@ -2848,7 +2890,10 @@ export class WalletClient {
+       this._assertEpoch(epoch);
+       return result;
+     }
+-    if (held.paymentHash)
++    // A snapshot releases the invoice's lock when its Lightning payment
++    // fails, which says nothing about a funding, so a funding takes only its
++    // envelope's lock.
++    if (held.paymentHash && held.path !== "/direct-funding/send")
+       this._paymentLocks.add(`${held.walletId}:${held.paymentHash}`);
+     if (held.envelope)
+       this._paymentLocks.add(`${held.walletId}:df:${held.envelope}`);
+@@ -2962,6 +3007,15 @@ export class WalletClient {
          description: boundedDescription(review.description),
        });
      } catch (error) {
@@ -85,10 +99,9 @@ index 0d9da2a..659e0ad 100644
 +      // spent, but the address must not be offered in its place.
 +      if (error?.code === "DUPLICATE_PAYMENT") {
 +        this._paymentLocks.delete(`${held.walletId}:df:${held.envelope}`);
-+        this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
 +        throw new WalletError(
-+          "This payment was already submitted. Check Activity before sending again.",
-+          "ALREADY_SUBMITTED",
++          "This invoice is paid or still on its way over Lightning. Nothing was sent.",
++          "DUPLICATE_PAYMENT",
 +        );
 +      }
        // In-process, every throw is pre-witness by the engine's contract. Over

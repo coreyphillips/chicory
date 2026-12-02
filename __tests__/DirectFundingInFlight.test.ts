@@ -2,6 +2,7 @@ import {
   DEFAULT_PRIMARY_URI,
   EmbeddedWalletClient,
 } from '@beignet/wallet-core';
+import { isUncertain } from '../src/scenes/send/model';
 
 /**
  * A unified request is paid over Lightning when the wallet can send that
@@ -105,6 +106,10 @@ function engine(start: {
 }
 
 const refused = { code: 'ALREADY_SUBMITTED' };
+// A funding refused at the send never went out, and says so with its own
+// code: Send holds a request on ALREADY_SUBMITTED until a row of that
+// submission settles, and this one has no row.
+const unsent = { code: 'DUPLICATE_PAYMENT' };
 
 test.each(['PENDING', 'COMPLETED', 'UNKNOWN'])(
   'a fresh client refuses direct funding for an invoice the engine holds as %s over Lightning',
@@ -135,7 +140,7 @@ test('a Lightning payment that another client started after the review stops the
   const { client, state, funded } = engine({ payment: null, sendableSats: 0 });
   const review = await client.prepareSend({ request: UNIFIED });
   state.payment = 'PENDING';
-  await expect(client.send(review)).rejects.toMatchObject(refused);
+  await expect(client.send(review)).rejects.toMatchObject(unsent);
   expect(funded()).toBe(0);
   // Once that payment has failed, the same review can still be sent.
   state.payment = 'FAILED';
@@ -150,7 +155,9 @@ test('a failed Lightning payment whose HTLC is still out stops the send', async 
     htlcOut: true,
   });
   const review = await client.prepareSend({ request: UNIFIED });
-  await expect(client.send(review)).rejects.toMatchObject(refused);
+  const refusal = await client.send(review).catch(error => error);
+  expect(refusal).toMatchObject(unsent);
+  expect(isUncertain(refusal)).toBe(false);
   expect(funded()).toBe(0);
   // The refusal does not turn the next review into a payment of the address.
   const again = await client.prepareSend({ request: UNIFIED });
@@ -166,7 +173,7 @@ test('a Lightning payment that starts after the last read is stopped by the engi
   state.afterRead = () => {
     state.payment = 'PENDING';
   };
-  await expect(client.send(review)).rejects.toMatchObject(refused);
+  await expect(client.send(review)).rejects.toMatchObject(unsent);
   expect(funded()).toBe(0);
 });
 
