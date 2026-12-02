@@ -956,6 +956,71 @@ describe('a paid request', () => {
     await act(async () => tree.unmount());
   });
 
+  describe('a Bitcoin request that names its amount, opened again after a restart', () => {
+    // Nothing is held by this process: only the history knows the payment,
+    // by the address and amount the engine keeps on its submission's row.
+    const sent = (status: Activity['status']) =>
+      activityOf('sent', status, {
+        rail: 'chain',
+        id: 'submission:review-before-restart',
+        address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq',
+        amountSats: 4_200,
+      });
+
+    test('paid, rests on its mark with the way to that payment', async () => {
+      const paid = sent('completed');
+      const prepareSend = jest.fn().mockResolvedValue(quote());
+      const onDetail = jest.fn();
+      const tree = await draw(
+        { prepareSend },
+        { initialRequest: priced('restart'), activity: [paid], onDetail },
+      );
+      restsOnPaid(tree);
+      await press(tree, copy.send.viewActivity);
+      expect(onDetail).toHaveBeenCalledWith(paid);
+      expect(prepareSend).not.toHaveBeenCalled();
+      await act(async () => tree.unmount());
+    });
+
+    test('still on its way, lands on the held ring and is never reviewed', async () => {
+      const prepareSend = jest.fn().mockResolvedValue(quote());
+      const tree = await draw(
+        { prepareSend },
+        { initialRequest: priced('restart'), activity: [sent('pending')] },
+      );
+      expect(meaning(tree)).toContain(copy.send.onItsWay);
+      expect(pressableLabels(tree)).not.toContain(copy.send.review);
+      expect(prepareSend).not.toHaveBeenCalled();
+      await act(async () => tree.unmount());
+    });
+
+    test('failed, is offered again', async () => {
+      const tree = await draw(
+        { prepareSend: jest.fn().mockResolvedValue(quote()) },
+        { initialRequest: priced('restart'), activity: [sent('failed')] },
+      );
+      expect(meaning(tree)).not.toContain(copy.send.paidAlready);
+      await press(tree, copy.send.review);
+      expect(holds(tree, HOLD)).toHaveLength(1);
+      await act(async () => tree.unmount());
+    });
+
+    test('its bare address is offered again though a payment to it completed', async () => {
+      const tree = await draw(
+        { prepareSend: jest.fn().mockResolvedValue(quote()) },
+        {
+          initialRequest: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq',
+          activity: [sent('completed')],
+        },
+      );
+      expect(meaning(tree)).not.toContain(copy.send.paidAlready);
+      await enterAmount(tree, '4200');
+      await press(tree, copy.send.review);
+      expect(holds(tree, HOLD)).toHaveLength(1);
+      await act(async () => tree.unmount());
+    });
+  });
+
   test('rests on its paid mark however it arrives: pasted, scanned, linked or typed', async () => {
     const request = priced('paid-arrives');
     holdRequest(request, { status: 'completed' });

@@ -23,7 +23,11 @@ import type { Activity, PaymentStatus } from '@beignet/wallet-core';
  * by the payment hash of the invoice the request carries, by the
  * transaction this app saw it paid with, or by the row the engine keeps for
  * this app's submission of it (`submissionId`), which names the transaction
- * of a payment to an address only once it is broadcast. Either knowing a
+ * of a payment to an address only once it is broadcast. A Bitcoin request
+ * that names its amount and carries no invoice has no payment hash, and the
+ * transaction and submission are known only to the process that paid it, so
+ * the history also speaks for it through a sent payment of that amount to
+ * that address: what holds it after a restart. Either knowing a
  * request paid is enough, so there is no gap between a payment's call
  * answering and the history showing it. The history lets a request go once the payment it
  * shows has failed, or has completed and the request may be paid again, but
@@ -250,16 +254,25 @@ export function invoiceExpiry(invoice: string): number | null {
 }
 
 /**
+ * The address of a request that carries no invoice, and the amount it names
+ * in sats, so that 0.001 and 0.00100 are one amount. Zero when it names none.
+ */
+function addressAndSats(request: string): { address: string; sats: number } {
+  const [address, query = ''] = normalizeRequest(request).split('?', 2);
+  const amount = /(?:^|&)amount=([^&]*)/.exec(query)?.[1];
+  const sats = amount ? Math.round(Number(amount) * 1e8) : 0;
+  return { address, sats: sats > 0 ? sats : 0 };
+}
+
+/**
  * The key a request is held under: the Lightning invoice it is or carries,
- * or else its address and the amount it names, in sats so that 0.001 and
- * 0.00100 are one amount. `request` may be spelled any way it is copied.
+ * or else its address and the amount it names. `request` may be spelled any
+ * way it is copied.
  */
 export function requestKey(request: string): string {
   const invoice = invoiceIn(request);
   if (invoice) return invoice;
-  const [address, query = ''] = normalizeRequest(request).split('?', 2);
-  const amount = /(?:^|&)amount=([^&]*)/.exec(query)?.[1];
-  const sats = amount ? Math.round(Number(amount) * 1e8) : 0;
+  const { address, sats } = addressAndSats(request);
   return sats > 0 ? `${address}?amount=${sats}` : address;
 }
 
@@ -278,6 +291,20 @@ export function paidOnce(request: string): boolean {
     request.trim().toLowerCase(),
   )?.[1];
   return !!amount && Number(amount) > 0;
+}
+
+/**
+ * The address and amount the history can know `request` by: those of a
+ * Bitcoin request that is paid once and carries no invoice. Null for an
+ * invoice, which its payment hash finds, and for a request that may be paid
+ * again, which an earlier payment to its address says nothing about.
+ */
+function pricedAddress(
+  request: string,
+): { address: string; sats: number } | null {
+  if (!paidOnce(request) || invoiceIn(request)) return null;
+  const priced = addressAndSats(request);
+  return priced.address && priced.sats > 0 ? priced : null;
 }
 
 /**
@@ -331,6 +358,10 @@ const unsettled = (payment: Activity) =>
  * own call to pay it has not answered yet, or the row is older than this
  * app's attempt: an earlier attempt that failed says nothing about the one
  * that may still land.
+ *
+ * A Bitcoin request that names its amount is also held by any sent payment
+ * of that amount to its address the history shows, whichever process or
+ * request paid it.
  */
 export function heldRequest(
   request: string,
@@ -342,16 +373,24 @@ export function heldRequest(
   const hash = entry?.paymentHash ?? paymentHashOf(request);
   const txid = entry?.txid;
   const submitted = entry?.id ? submissionId(entry.id) : null;
+  const priced = pricedAddress(request);
   // This attempt's own rows: its transaction, or its submission.
   const own = (payment: Activity) =>
     !!(
       (txid && payment.txid === txid) ||
       (submitted && payment.id === submitted)
     );
+  // The key lowercases the address, so the row's is read the same way.
+  const toAddress = (payment: Activity) =>
+    !!priced &&
+    payment.amountSats === priced.sats &&
+    payment.address?.toLowerCase() === priced.address;
   const payments = activity.filter(
     payment =>
       payment.kind === 'sent' &&
-      ((hash && payment.paymentHash === hash) || own(payment)),
+      ((hash && payment.paymentHash === hash) ||
+        own(payment) ||
+        toAddress(payment)),
   );
   const paid = payments.find(payment => payment.status === 'completed');
   const once = paidOnce(request);
@@ -372,8 +411,8 @@ export function heldRequest(
   const open = payments.find(unsettled);
   if (open) return { status: open.status as HeldStatus, item: open };
   // The transaction this app paid with, and the row of its submission, are
-  // this attempt's own; a payment hash is shared by every attempt at the
-  // invoice.
+  // this attempt's own; a payment hash, or an address and amount, is shared
+  // by every attempt at the request.
   const since = entry?.since;
   const current = since
     ? payments.filter(payment => own(payment) || payment.timestamp >= since)
