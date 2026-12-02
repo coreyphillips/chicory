@@ -1,15 +1,17 @@
 diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
-index 0d9da2a..2014f64 100644
+index 0d9da2a..659e0ad 100644
 --- a/node_modules/@beignet/wallet-core/src/index.js
 +++ b/node_modules/@beignet/wallet-core/src/index.js
-@@ -2368,6 +2368,19 @@ export class WalletClient {
+@@ -2368,6 +2368,21 @@ export class WalletClient {
          status === "failed" ? problem?.message || "The wallet drain was cancelled." :
          "The wallet drain is pending. Follow its progress in Activity before sending again." };
    }
 +  /**
 +   * Refuses while the engine's outgoing Lightning payment for this hash is
-+   * settled or can still settle. No record, or a failed one, passes. A read
-+   * that fails for any other reason refuses too: the answer is not known.
++   * settled or pending. No record, or a failed one, passes here, and the
++   * engine has the last word when the funding is submitted: only it knows
++   * whether a failed payment still has an HTLC out. A read that fails for
++   * any other reason refuses too: the answer is not known.
 +   */
 +  async _checkLightningPaymentHash(paymentHash) {
 +    const prior = await this._get(`/payment?paymentHash=${encodeURIComponent(paymentHash)}`).catch((error) => {
@@ -22,14 +24,14 @@ index 0d9da2a..2014f64 100644
    async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
      const epoch = this._epoch;
      const rec = await this._record();
-@@ -2579,6 +2592,21 @@ export class WalletClient {
+@@ -2579,6 +2594,21 @@ export class WalletClient {
          this._get("/fees/estimates"),
        ]);
        if (fundingCoin) {
-+        // The engine refuses a second Lightning payment of an invoice, but it
-+        // does not weigh a direct funding against one. A unified request's
-+        // invoice may be on its way from this client or an earlier one, and
-+        // then both would settle.
++        // A unified request's invoice may be on its way over Lightning, from
++        // this client or an earlier one, and then both would settle. The
++        // engine refuses the funding when it is submitted. This refuses
++        // sooner, before the review is shown.
 +        if (parsed.lightning?.kind === "bolt11") {
 +          const decoded = await this._post("/invoice/decode", { bolt11: parsed.lightning.invoice }, true);
 +          paymentHash = text(decoded.paymentHash);
@@ -44,7 +46,17 @@ index 0d9da2a..2014f64 100644
          feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
          expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
          path = "/direct-funding/send";
-@@ -2611,6 +2639,7 @@ export class WalletClient {
+@@ -2587,6 +2617,9 @@ export class WalletClient {
+           amountSats: amount,
+           feeHeadroomSats: feeSats,
+           address: destination,
++          // The engine checks the invoice again as it admits the spend, so
++          // nothing can start between that check and the funding.
++          ...(paymentHash ? { paymentHash } : {}),
+         };
+         warnings.push(
+           "Paid as direct funding. Your coin becomes the recipient's channel funding in one transaction.",
+@@ -2611,6 +2644,7 @@ export class WalletClient {
            path,
            body,
            envelope: parsed.funding.envelope,
@@ -52,7 +64,7 @@ index 0d9da2a..2014f64 100644
          });
          return review;
        }
-@@ -2806,6 +2835,12 @@ export class WalletClient {
+@@ -2806,6 +2840,12 @@ export class WalletClient {
        "This fee quote expired. Review the payment again.",
        "QUOTE_EXPIRED",
      );
@@ -65,3 +77,20 @@ index 0d9da2a..2014f64 100644
      if (held.paymentHash)
        requires(
          !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
+@@ -2962,6 +3002,16 @@ export class WalletClient {
+         description: boundedDescription(review.description),
+       });
+     } catch (error) {
++      // The invoice is paid or still on its way over Lightning. Nothing was
++      // spent, but the address must not be offered in its place.
++      if (error?.code === "DUPLICATE_PAYMENT") {
++        this._paymentLocks.delete(`${held.walletId}:df:${held.envelope}`);
++        this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
++        throw new WalletError(
++          "This payment was already submitted. Check Activity before sending again.",
++          "ALREADY_SUBMITTED",
++        );
++      }
+       // In-process, every throw is pre-witness by the engine's contract. Over
+       // a host connection only a coded refusal is certain; a lost connection
+       // is not, and stays uncertain like any other lost payment response.

@@ -1,0 +1,54 @@
+diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
+index b40709a..65052b6 100644
+--- a/node_modules/@beignet/portable-engine/portable/runtime.ts
++++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
+@@ -1758,6 +1758,15 @@ export async function createPortableRuntime(options: any) {
+ 						fundingTxid: existing.txid
+ 					};
+ 				}
++				// A unified request's invoice may be on its way over Lightning,
++				// and then both would settle. Judged as the engine judges a
++				// duplicate, so a FAILED record whose HTLC is still out refuses.
++				if (b.paymentHash && n.paymentOutcome(b.paymentHash) !== 'gone')
++					failure(
++						'DUPLICATE_PAYMENT',
++						'This invoice is paid or still on its way over Lightning',
++						409
++					);
+ 				const headroom = Number.isSafeInteger(b.feeHeadroomSats)
+ 					? b.feeHeadroomSats
+ 					: 1000;
+diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
+index 066a47b..18a4b62 100644
+--- a/node_modules/@beignet/portable-engine/dist/portable.cjs
++++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
+@@ -212557,6 +212557,12 @@ async function createPortableRuntime(options) {
+             fundingTxid: existing.txid
+           };
+         }
++        if (b2.paymentHash && n2.paymentOutcome(b2.paymentHash) !== "gone")
++          failure(
++            "DUPLICATE_PAYMENT",
++            "This invoice is paid or still on its way over Lightning",
++            409
++          );
+         const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
+         const row = {
+           id: "submission:" + b2.requestId,
+diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
+index 158a8bc..f242013 100644
+--- a/node_modules/@beignet/portable-engine/dist/portable.mjs
++++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
+@@ -212545,6 +212545,12 @@ async function createPortableRuntime(options) {
+             fundingTxid: existing.txid
+           };
+         }
++        if (b2.paymentHash && n2.paymentOutcome(b2.paymentHash) !== "gone")
++          failure(
++            "DUPLICATE_PAYMENT",
++            "This invoice is paid or still on its way over Lightning",
++            409
++          );
+         const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
+         const row = {
+           id: "submission:" + b2.requestId,

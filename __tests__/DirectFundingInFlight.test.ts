@@ -6,9 +6,10 @@ import {
 /**
  * A unified request is paid over Lightning when the wallet can send that
  * much, and by direct funding from a confirmed coin when it cannot. The
- * engine refuses to pay one invoice twice over Lightning, but nothing in it
- * weighs a direct funding against an invoice already on its way, so the
- * installed wallet core has to: both settling pays the recipient twice.
+ * engine refuses to pay one invoice twice over Lightning, but as pinned it
+ * does not weigh a direct funding against an invoice already on its way.
+ * Both settling pays the recipient twice, so the installed wallet core reads
+ * the payment first and hands the engine the hash to judge at admission.
  */
 const PRIMARY = DEFAULT_PRIMARY_URI.split('@')[0];
 const ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
@@ -27,20 +28,24 @@ const coded = (code: string, message: string) =>
 /**
  * An engine holding a confirmed coin that covers the request. `payment` is
  * its record of the invoice's outgoing Lightning payment: a status, null for
- * no record, or an error the read throws. Tests change it between calls.
+ * no record, or an error the read throws. `htlcOut` is an HTLC that can still
+ * settle behind a FAILED record, which only the funding route knows about.
+ * `afterRead` runs once a record has been read. Tests change these between
+ * calls.
  */
 function engine(start: {
   payment: string | Error | null;
   sendableSats: number;
+  htlcOut?: boolean;
+  afterRead?: () => void;
 }) {
   const state = { ...start };
-  const posts: string[] = [];
+  let admitted = 0;
   const client = new EmbeddedWalletClient({
     walletId: 'wallet',
     runtime: {
-      request: async ({ method, path }) => {
+      request: async ({ method, path, body }) => {
         const route = path.replace('/wallets/wallet/api', '');
-        if (method === 'POST') posts.push(route);
         if (path === '/api/wallets/wallet') {
           return {
             id: 'wallet',
@@ -63,10 +68,11 @@ function engine(start: {
           };
         }
         if (route === `/payment?paymentHash=${HASH}`) {
-          if (state.payment instanceof Error) throw state.payment;
-          if (state.payment === null)
-            throw coded('NOT_FOUND', 'Payment not found');
-          return { paymentHash: HASH, status: state.payment };
+          const { payment } = state;
+          state.afterRead?.();
+          if (payment instanceof Error) throw payment;
+          if (payment === null) throw coded('NOT_FOUND', 'Payment not found');
+          return { paymentHash: HASH, status: payment };
         }
         if (route === '/payment/estimate') return { estimatedFeeSats: 1 };
         if (route === '/invoice/pay-safe') {
@@ -76,6 +82,14 @@ function engine(start: {
           return { status: 'PENDING', paymentHash: HASH };
         }
         if (route === '/direct-funding/send') {
+          // The engine judges the invoice itself as it admits the spend.
+          expect((body as { paymentHash?: string }).paymentHash).toBe(HASH);
+          if (
+            state.htlcOut ||
+            (state.payment !== null && state.payment !== 'FAILED')
+          )
+            throw coded('DUPLICATE_PAYMENT', 'This invoice is paid');
+          admitted += 1;
           return {
             offerId: 'dd'.repeat(16),
             status: 'SIGNED_PENDING',
@@ -86,7 +100,7 @@ function engine(start: {
       },
     },
   });
-  const funded = () => posts.filter(p => p === '/direct-funding/send').length;
+  const funded = () => admitted;
   return { client, state, funded };
 }
 
@@ -127,6 +141,33 @@ test('a Lightning payment that another client started after the review stops the
   state.payment = 'FAILED';
   expect(await client.send(review)).toMatchObject({ status: 'pending' });
   expect(funded()).toBe(1);
+});
+
+test('a failed Lightning payment whose HTLC is still out stops the send', async () => {
+  const { client, state, funded } = engine({
+    payment: 'FAILED',
+    sendableSats: 0,
+    htlcOut: true,
+  });
+  const review = await client.prepareSend({ request: UNIFIED });
+  await expect(client.send(review)).rejects.toMatchObject(refused);
+  expect(funded()).toBe(0);
+  // The refusal does not turn the next review into a payment of the address.
+  const again = await client.prepareSend({ request: UNIFIED });
+  expect(again.method).toBe('direct-funding');
+  state.htlcOut = false;
+  expect(await client.send(again)).toMatchObject({ status: 'pending' });
+  expect(funded()).toBe(1);
+});
+
+test('a Lightning payment that starts after the last read is stopped by the engine', async () => {
+  const { client, state, funded } = engine({ payment: null, sendableSats: 0 });
+  const review = await client.prepareSend({ request: UNIFIED });
+  state.afterRead = () => {
+    state.payment = 'PENDING';
+  };
+  await expect(client.send(review)).rejects.toMatchObject(refused);
+  expect(funded()).toBe(0);
 });
 
 test('a payment record that cannot be read is not taken for no payment', async () => {
