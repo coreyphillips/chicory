@@ -5,7 +5,7 @@ const { Buffer } = require('buffer');
 const JOURNAL = 'chicory:onchain-payments:v1';
 const QUOTE_TTL_MS = 60_000;
 const RETRY_MS = 60_000;
-// A busy sender address has a long history. Its newest confirmed entries hold a fresh replacement.
+// A busy sender address has a long history, so each retry reads two pages of it.
 const SPENDER_CANDIDATES = 10;
 const TERMINAL_CHANNELS = new Set(['CLOSED', 'FORCE_CLOSED']);
 const pointKey = coin => `${coin.txid}:${coin.vout}`;
@@ -483,17 +483,40 @@ function createOnchainPayments({ node, bitcoin, channelFloorSats }) {
           ?.hex;
         if (!script) continue;
         const history = await electrum.getScriptPubKeyHistory(script);
-        const candidates = history
+        const confirmed = history
           .filter(
             entry =>
               entry.height > 0 &&
               entry.txid !== parent.txid &&
               entry.txid !== input.txid,
           )
-          .slice(-SPENDER_CANDIDATES)
           .map(entry => entry.txid);
-        for (const { result } of await fetch(candidates))
-          if (result?.vin?.some(vin => spent.has(pointKey(vin)))) return true;
+        if (!confirmed.length) continue;
+        // The newest entries hold a fresh replacement. The page saved with the
+        // row moves back on every retry and starts over from the newest, so one
+        // that confirmed while the wallet was closed is reached too.
+        const end =
+          input.walked > 0 && input.walked <= confirmed.length
+            ? input.walked
+            : confirmed.length;
+        const start = Math.max(0, end - SPENDER_CANDIDATES);
+        const candidates = new Set(
+          confirmed
+            .slice(-SPENDER_CANDIDATES)
+            .concat(confirmed.slice(start, end)),
+        );
+        const answers = await fetch([...candidates]);
+        if (
+          answers.some(({ result }) =>
+            result?.vin?.some(vin => spent.has(pointKey(vin))),
+          )
+        )
+          return true;
+        // The server drops a batch it cannot answer. That page is read again.
+        if (
+          answers.filter(({ result }) => result?.vin).length === candidates.size
+        )
+          input.walked = start;
       }
     } catch {
       // An unreachable server leaves the payment as it was.
@@ -501,13 +524,35 @@ function createOnchainPayments({ node, bitcoin, channelFloorSats }) {
     return false;
   }
 
+  function mined(txid) {
+    const seen = wallet().transactions[txid];
+    return seen?.height > 0 && seen.exists !== false;
+  }
+
+  // Equal bytes can be reviewed twice, so a failed row does not speak for a
+  // transaction that another row still stands behind.
+  const standing = txid =>
+    rows().some(row => row.txid === txid && row.phase !== 'failed');
+
   function reconcile() {
-    if (!rows().some(row => row.phase !== 'failed'))
+    if (
+      !rows().some(
+        row => row.phase !== 'failed' || (row.lastAttempt && mined(row.txid)),
+      )
+    )
       return Promise.resolve(rows().map(view));
     return node._runOnchainSend(async () => {
       const transactions = wallet().transactions;
       for (const row of rows()) {
-        if (row.phase === 'reserving') {
+        if (row.phase === 'failed') {
+          // A reorg can drop the conflict that failed a broadcast payment and confirm the payment instead.
+          if (row.lastAttempt && mined(row.txid) && !standing(row.txid)) {
+            row.phase = 'submitted';
+            row.accepted = true;
+            delete row.message;
+            save(row);
+          }
+        } else if (row.phase === 'reserving') {
           await release(
             row,
             'The wallet closed before this payment was submitted.',
@@ -540,18 +585,27 @@ function createOnchainPayments({ node, bitcoin, channelFloorSats }) {
                 tx.vin.some(input => parent.inputs.has(pointKey(input))),
             ),
           );
+          // Change from a failed payment never exists, so nothing that spends it can confirm.
+          const orphaned = row.inputs.some(
+            input =>
+              rows().some(other => other.txid === input.txid) &&
+              !standing(input.txid) &&
+              !mined(input.txid),
+          );
           const unseen = !seen || seen.exists === false;
           // Asked only ahead of a rebroadcast, which RETRY_MS already paces.
-          if (unseen && !directConflict)
+          if (unseen && !directConflict && !orphaned)
             for (const parent of row.parents || [])
               parentConflict =
                 parentConflict || (await replacedOffWallet(parent));
-          if (directConflict || parentConflict) {
+          if (directConflict || parentConflict || orphaned) {
             await release(
               row,
               directConflict
                 ? 'Another confirmed Bitcoin transaction spent a reviewed input.'
-                : 'A confirmed Bitcoin transaction replaced a deposit used by this payment.',
+                : parentConflict
+                ? 'A confirmed Bitcoin transaction replaced a deposit used by this payment.'
+                : 'This payment spent change from a Bitcoin payment that failed.',
             );
             continue;
           }

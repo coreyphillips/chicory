@@ -485,3 +485,131 @@ test('a confirmed replacement that pays this wallet nothing still fails a mixed-
   expect(frozen.size).toBe(0);
   expect(env.broadcasts).toHaveLength(2);
 });
+
+test('a replacement behind a long sender history is reached on a later retry, across restarts', async () => {
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+  const { env, api, wallet, transactions, frozen } = harness();
+  const parent = env.coins[0].txid;
+  const previous = { txid: 'aa'.repeat(32), vout: 2 };
+  transactions[parent] = { txid: parent, height: 0, vin: [previous] };
+  const p = api();
+  const q = await p.quote({ address, max: true });
+  env.replies.push('lost', 'lost');
+  await p.execute(q);
+  delete transactions[parent];
+  const script = bitcoin.address
+    .toOutputScript(addressFor(9), network)
+    .toString('hex');
+  const replacement = 'de'.repeat(32);
+  const chain = {
+    [previous.txid]: { vout: [{}, {}, { scriptPubKey: { hex: script } }] },
+    [replacement]: { vin: [previous] },
+  };
+  const history = [
+    { txid: previous.txid, height: 40 },
+    { txid: replacement, height: 47 },
+  ];
+  for (let n = 0; n < 10; n++) {
+    const txid = Buffer.alloc(32, 0x50 + n).toString('hex');
+    chain[txid] = { vin: [{ ...previous, vout: 3 }] };
+    history.push({ txid, height: 48 + n });
+  }
+  const asked = [];
+  wallet.electrum = {
+    getTransactions: async ({ txHashes }) => {
+      asked.push(txHashes.length);
+      return OK({
+        data: txHashes.map(data => ({ data, result: chain[data.tx_hash] })),
+      });
+    },
+    getScriptPubKeyHistory: async hex => (hex === script ? history : []),
+  };
+  clock.mockReturnValue(Date.now() + 60_000);
+  expect((await api().reconcile())[0].status).toBe('uncertain');
+  expect(frozen.size).toBe(2);
+  clock.mockReturnValue(Date.now() + 60_000);
+  expect((await api().reconcile())[0]).toMatchObject({
+    status: 'failed',
+    message: expect.stringMatching(/replaced a deposit/),
+  });
+  expect(frozen.size).toBe(0);
+  // Each retry reads the sender's coin, then at most two pages of its history.
+  expect(asked).toEqual([1, 10, 1, 11]);
+});
+
+test('a payment that spent change from an invalidated payment releases its confirmed input', async () => {
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+  const deposit = point(3, 8000, 0);
+  const { env, api, transactions, frozen } = harness([deposit]);
+  const previous = { txid: 'aa'.repeat(32), vout: 2 };
+  transactions[deposit.txid] = {
+    txid: deposit.txid,
+    height: 0,
+    vin: [previous],
+  };
+  const p = api();
+  const first = await p.execute(await p.quote({ address, amountSats: 2000 }));
+  env.coins.push(
+    { txid: first.txid, vout: 1, valueSats: 5858, height: 0 },
+    point(4, 6000, 12),
+  );
+  const second = await p.execute(await p.quote({ address, max: true }));
+  expect([first.status, second.status]).toEqual(['pending', 'pending']);
+  expect(frozen.size).toBe(3);
+  transactions.replacement = {
+    txid: 'de'.repeat(32),
+    height: 47,
+    vin: [previous],
+  };
+  clock.mockReturnValue(Date.now() + 60_000);
+  const settled = await api().reconcile();
+  expect(settled.map(row => row.status)).toEqual(['failed', 'failed']);
+  expect(settled.find(row => row.id === second.id).message).toMatch(
+    /spent change/,
+  );
+  expect(frozen.size).toBe(0);
+  expect(env.broadcasts).toHaveLength(2);
+});
+
+test('a reorg that confirms a payment failed by a conflict completes it and keeps its invoice paid', async () => {
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+  const { env, api, transactions } = harness();
+  const p = api();
+  const paymentHash = 'ab'.repeat(32);
+  const sent = await p.execute(
+    await p.quote({ address, amountSats: 10_000, paymentHash }),
+  );
+  transactions.other = {
+    txid: '07'.repeat(32),
+    height: 10,
+    vin: [env.coins[0]],
+  };
+  clock.mockReturnValue(Date.now() + 60_000);
+  expect((await api().reconcile())[0].status).toBe('failed');
+  delete transactions.other;
+  transactions[sent.txid] = { txid: sent.txid, height: 10, exists: true };
+  expect((await api().reconcile())[0]).toMatchObject({
+    id: sent.id,
+    status: 'completed',
+    txid: sent.txid,
+  });
+  const dispatch = jest.fn();
+  await expect(api().payInvoice(paymentHash, dispatch)).rejects.toThrow(
+    /already has a Bitcoin payment/,
+  );
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+test('an attempt refused before broadcast stays failed when an equal transaction confirms', async () => {
+  const { env, api, transactions } = harness();
+  const p = api();
+  env.cap = 2000;
+  const refused = await p.execute(await p.quote({ address, amountSats: 2000 }));
+  env.cap = Infinity;
+  const sent = await p.execute(await p.quote({ address, amountSats: 2000 }));
+  expect(sent.txid).toBe(api().list()[1].txid);
+  transactions[sent.txid] = { txid: sent.txid, height: 5, exists: true };
+  const rows = await api().reconcile();
+  expect(rows.find(row => row.id === refused.id).status).toBe('failed');
+  expect(rows.find(row => row.id === sent.id).status).toBe('completed');
+});

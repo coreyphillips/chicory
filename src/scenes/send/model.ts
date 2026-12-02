@@ -63,7 +63,14 @@ export function requestRail(
   const payment = parsed(request, network);
   if (payment?.kind === 'bolt11' || payment?.kind === 'bolt12') return 'bolt';
   if (payment?.kind !== 'onchain') return null;
-  if (canPayFromBitcoin && payment.address && !payment.funding) return 'chain';
+  // Only a request with nothing but a funding offer beside its address keeps
+  // that hint. An invoice cannot be the rail for a wallet that pays from coins.
+  if (
+    canPayFromBitcoin &&
+    payment.address &&
+    (!payment.funding || payment.lightning)
+  )
+    return 'chain';
   if (payment.lightning) return 'bolt';
   return payment.funding ? 'fund' : 'chain';
 }

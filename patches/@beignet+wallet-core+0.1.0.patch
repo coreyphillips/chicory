@@ -1,5 +1,5 @@
 diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
-index 0d9da2a..01c2218 100644
+index 0d9da2a..a4d17de 100644
 --- a/node_modules/@beignet/wallet-core/src/index.js
 +++ b/node_modules/@beignet/wallet-core/src/index.js
 @@ -9,6 +9,7 @@ import {
@@ -131,18 +131,20 @@ index 0d9da2a..01c2218 100644
          pendingSats: integerField(pendingSats, "pending balance"),
          pending,
          receivableSats: integerField(status.canReceive, "receivable balance"),
-@@ -2368,6 +2413,66 @@ export class WalletClient {
+@@ -2368,6 +2413,68 @@ export class WalletClient {
          status === "failed" ? problem?.message || "The wallet drain was cancelled." :
          "The wallet drain is pending. Follow its progress in Activity before sending again." };
    }
-+  async _checkAddressPaymentHash(paymentHash) {
++  async _checkAddressPaymentHash(paymentHash, envelope) {
 +    const walletId = this.connection.walletId;
 +    // The engine's submissions hold the hash of an invoice paid by direct funding.
 +    const [entries, ledger, submissions] = await Promise.all([this._get("/channel-less/payments"),
 +      this._ledgerFor(walletId), this._request(this._managerWalletPath("/activity"))]);
 +    requires(Array.isArray(entries) && Array.isArray(submissions),
 +      "Refresh payment tracking before paying this request.", "INVALID_RESPONSE");
-+    const attempted = row => row.paymentHash === paymentHash && row.status !== "failed";
++    // A direct funding saved by an engine that did not keep the hash names only its envelope.
++    const attempted = row => row.status !== "failed" &&
++      (row.paymentHash === paymentHash || (!!envelope && row.envelope === envelope));
 +    const currentIds = new Set(entries.map(entry => `submission:${entry.id}`));
 +    requires(!this._paymentLocks.has(`${walletId}:${paymentHash}`) &&
 +      !entries.some(attempted) && !submissions.some(attempted) && ![...ledger.values()].some(row =>
@@ -198,7 +200,7 @@ index 0d9da2a..01c2218 100644
    async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
      const epoch = this._epoch;
      const rec = await this._record();
-@@ -2433,6 +2538,7 @@ export class WalletClient {
+@@ -2433,6 +2540,7 @@ export class WalletClient {
      let body;
      let route;
      let paymentHash;
@@ -206,17 +208,17 @@ index 0d9da2a..01c2218 100644
      let maxDetails;
      let rated;
      let channelSend;
-@@ -2475,6 +2581,9 @@ export class WalletClient {
+@@ -2475,6 +2583,9 @@ export class WalletClient {
          "This payment was already submitted. Check Activity before sending again.",
          "ALREADY_SUBMITTED",
        );
 +      const coinPaymentsEnabled = (await this._hostConfig()).channelLessPayments === true;
 +      checkCoinHistory = coinPaymentsEnabled;
-+      if (coinPaymentsEnabled) await this._checkAddressPaymentHash(paymentHash);
++      if (coinPaymentsEnabled) await this._checkAddressPaymentHash(paymentHash, parsed.funding?.envelope);
        // What the channel can send, read before asking for a route: with no
        // room the router finds none, and the estimate's refusal used to hide
        // the reason. A channel whose primary is away sends nothing, and that is
-@@ -2484,6 +2593,13 @@ export class WalletClient {
+@@ -2484,6 +2595,13 @@ export class WalletClient {
          this._get("/peers"),
        ]);
        const sendable = integerField(liquidity.maxSendableSats ?? liquidity.sendableSats, "available balance");
@@ -230,7 +232,7 @@ index 0d9da2a..01c2218 100644
        const refuseShortfall = async (needed) => {
          const keys = primaryKeys(rec.lfbw);
          requires(
-@@ -2579,6 +2695,12 @@ export class WalletClient {
+@@ -2579,6 +2697,12 @@ export class WalletClient {
          this._get("/fees/estimates"),
        ]);
        if (fundingCoin) {
@@ -238,12 +240,12 @@ index 0d9da2a..01c2218 100644
 +          const decoded = await this._post("/invoice/decode", { bolt11: parsed.lightning.invoice }, true);
 +          paymentHash = text(decoded.paymentHash).toLowerCase();
 +          requires(/^[a-f0-9]{64}$/.test(paymentHash), "The wallet could not verify this invoice.", "INVALID_RESPONSE");
-+          await this._checkAddressPaymentHash(paymentHash);
++          await this._checkAddressPaymentHash(paymentHash, parsed.funding.envelope);
 +        }
          feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
          expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
          path = "/direct-funding/send";
-@@ -2587,6 +2709,7 @@ export class WalletClient {
+@@ -2587,6 +2711,7 @@ export class WalletClient {
            amountSats: amount,
            feeHeadroomSats: feeSats,
            address: destination,
@@ -251,7 +253,7 @@ index 0d9da2a..01c2218 100644
          };
          warnings.push(
            "Paid as direct funding. Your coin becomes the recipient's channel funding in one transaction.",
-@@ -2611,6 +2734,7 @@ export class WalletClient {
+@@ -2611,6 +2736,7 @@ export class WalletClient {
            path,
            body,
            envelope: parsed.funding.envelope,
@@ -259,7 +261,7 @@ index 0d9da2a..01c2218 100644
          });
          return review;
        }
-@@ -2625,6 +2749,13 @@ export class WalletClient {
+@@ -2625,6 +2751,13 @@ export class WalletClient {
        const home =
          homeChannel(channels, keys) ??
          (Array.isArray(rec.lfbw.primaries) ? homeChannel(channels, retainedKeys(rec.lfbw)) : null);
@@ -273,7 +275,7 @@ index 0d9da2a..01c2218 100644
        requires(
          home,
          "Your wallet is still getting ready to send to a Bitcoin address. Wait for its funds to become available.",
-@@ -2729,6 +2860,7 @@ export class WalletClient {
+@@ -2729,6 +2862,7 @@ export class WalletClient {
        path,
        body,
        paymentHash,
@@ -281,7 +283,7 @@ index 0d9da2a..01c2218 100644
        // Only a rate the payer chose is held: a max sent at the default is
        // priced again at the engine's normal of the moment, as before.
        ...(rated && chosen != null ? { feeRate: chosen } : {}),
-@@ -2806,18 +2938,15 @@ export class WalletClient {
+@@ -2806,18 +2940,15 @@ export class WalletClient {
        "This fee quote expired. Review the payment again.",
        "QUOTE_EXPIRED",
      );
@@ -309,7 +311,7 @@ index 0d9da2a..01c2218 100644
      if (held.review.max && held.path === "/channel/splice-out") {
        // Priced again as it goes: at the rate the payer chose, which is then
        // the rate paid, or at the engine's current normal when the review
-@@ -2836,7 +2965,13 @@ export class WalletClient {
+@@ -2836,7 +2967,13 @@ export class WalletClient {
        // A lower fee does not increase the reviewed recipient amount.
        held.body = { ...held.body, feeratePerkw };
      }
@@ -324,7 +326,7 @@ index 0d9da2a..01c2218 100644
      requires(this._sendReviews.get(review.id) === held,
        "Review this payment again before sending.", "INVALID_REVIEW");
      requires(held.review.expiresAt > this._now(),
-@@ -2852,6 +2987,45 @@ export class WalletClient {
+@@ -2852,6 +2989,46 @@ export class WalletClient {
        this._paymentLocks.add(`${held.walletId}:${held.paymentHash}`);
      if (held.envelope)
        this._paymentLocks.add(`${held.walletId}:df:${held.envelope}`);
@@ -344,8 +346,9 @@ index 0d9da2a..01c2218 100644
 +        }
 +        // The runtime journals a payment before its first broadcast. A coded refusal
 +        // with no matching journal entry means this review never submitted a payment.
-+        const declinedBeforeSubmit = Array.isArray(entries) &&
-+          ["ONCHAIN_PAYMENT_UNAVAILABLE", "NO_CHANNEL", "WALLET_BUSY", "WALLET_UNAVAILABLE", "DRAIN_IN_PROGRESS", "NODE_RESTORE_PENDING"].includes(error?.code);
++        // A recovery hold refuses the send before the journal, and the journal read with it.
++        const declinedBeforeSubmit = error?.code === "NODE_RESTORE_PENDING" || (Array.isArray(entries) &&
++          ["ONCHAIN_PAYMENT_UNAVAILABLE", "NO_CHANNEL", "WALLET_BUSY", "WALLET_UNAVAILABLE", "DRAIN_IN_PROGRESS"].includes(error?.code));
 +        if (!reply && (declinedBeforeSubmit || ["QUOTE_EXPIRED", "REVIEW_CHANGED"].includes(error?.code))) {
 +          if (held.paymentHash) this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
 +          throw new WalletError(error.message || "The payment terms changed. Review the transaction again.", "QUOTE_EXPIRED");
@@ -370,7 +373,7 @@ index 0d9da2a..01c2218 100644
      if (held.path === "/direct-funding/send") {
        const result = await this._sendDirectFunding(review, held);
        await this._recordSubmission(review, held, result);
-@@ -2924,6 +3098,10 @@ export class WalletClient {
+@@ -2924,6 +3101,10 @@ export class WalletClient {
              : "The payment result is unknown. Check Activity before sending again.",
        };
      } catch (error) {
@@ -381,7 +384,7 @@ index 0d9da2a..01c2218 100644
        if (held.review.max && error?.code === "PAY_ALL_REVIEW_EXPIRED") {
          this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
          throw new WalletError("The available balance changed. Review this max payment again.", "QUOTE_EXPIRED");
-@@ -3016,7 +3194,7 @@ export class WalletClient {
+@@ -3016,7 +3197,7 @@ export class WalletClient {
      if (result.status === "failed" && held.paymentHash)
        this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
      const reference = review.method === "drain" ? review.id
@@ -390,7 +393,7 @@ index 0d9da2a..01c2218 100644
      const row = {
        walletId: held.walletId,
        id: review.method === "drain" ? `drain:${review.id}` : `submission:${review.id}`,
-@@ -3031,6 +3209,7 @@ export class WalletClient {
+@@ -3031,6 +3212,7 @@ export class WalletClient {
            ? "Direct funding sent"
            : "Payment sent",
        description: review.description || result.message,
@@ -398,7 +401,7 @@ index 0d9da2a..01c2218 100644
        amountSats: result.amountSats,
        feeSats: result.feeSats,
        feeKnown: result.feeKnown,
-@@ -3045,7 +3224,7 @@ export class WalletClient {
+@@ -3045,7 +3227,7 @@ export class WalletClient {
        ...(result.txid ? { txid: result.txid } : {}),
      };
      this._localActivity.unshift(row);
@@ -459,10 +462,10 @@ index 556e38e..bd7c919 100644
    recoveryAutoApplyAvailable?: boolean;
    /** The engine ranks several primaries and steers receives through them. */
 diff --git a/node_modules/@beignet/wallet-core/test/wallet.test.js b/node_modules/@beignet/wallet-core/test/wallet.test.js
-index 4325631..e5701b8 100644
+index 4325631..bca9f4e 100644
 --- a/node_modules/@beignet/wallet-core/test/wallet.test.js
 +++ b/node_modules/@beignet/wallet-core/test/wallet.test.js
-@@ -222,6 +222,209 @@ function embeddedFixture(overrides = {}, options = {}) {
+@@ -222,6 +222,228 @@ function embeddedFixture(overrides = {}, options = {}) {
    return { client, calls: backing.calls, setNow: backing.setNow };
  }
  
@@ -640,6 +643,18 @@ index 4325631..e5701b8 100644
 +  await assert.rejects(reopened.client.prepareSend({ request }), { code: "ALREADY_SUBMITTED" });
 +  await assert.rejects(reopened.client.prepareSend({ request: INVOICE }), { code: "ALREADY_SUBMITTED" });
 +  assert.equal(reopened.calls.some(call => call.path === "/channel-less/quote"), false);
++  // An engine from before this kept only the envelope. The same request is still refused on both rails.
++  for (const utxo of [{ ...looseCoin, valueSats: 12000 }, { ...looseCoin, height: 800000 }]) {
++    for (const status of ["pending", "failed"]) {
++      const upgraded = coinWallet({
++        "/utxos": [utxo],
++        "/api/wallets/wallet-1/activity": [{ id: `submission:${review.id}`, method: "direct-funding", status, envelope: sent.request }],
++      });
++      if (status === "failed") assert.equal((await upgraded.client.prepareSend({ request })).route, "bitcoin");
++      else await assert.rejects(upgraded.client.prepareSend({ request }), { code: "ALREADY_SUBMITTED" });
++      assert.equal(upgraded.calls.some(call => call.path === "/channel-less/quote"), status === "failed" && utxo.height === 0);
++    }
++  }
 +});
 +
 +test("a failed Bitcoin attempt shows no fee and does not replace a Lightning retry of its invoice in Activity", async () => {
@@ -659,14 +674,21 @@ index 4325631..e5701b8 100644
 +
 +test("a recovery that refuses the send before submission leaves the invoice payable", async () => {
 +  const request = `bitcoin:${ADDRESS}?lightning=${INVOICE}`;
-+  const { client } = coinWallet({
-+    "/channel-less/send": { response: result({
-+      ok: false, error: { code: "NODE_RESTORE_PENDING", message: "Wallet recovery is in progress." },
-+    }, 503) },
-+  });
-+  await assert.rejects(client.send(await client.prepareSend({ request })), { code: "QUOTE_EXPIRED" });
-+  assert.deepEqual((await client.snapshot()).activity, []);
-+  assert.equal((await client.prepareSend({ request })).method, "onchain");
++  const held = { response: result({
++    ok: false, error: { code: "NODE_RESTORE_PENDING", message: "Wallet recovery is in progress." },
++  }, 503) };
++  // The hold refuses the journal read too, for as long as it lasts.
++  for (const journal of [[], held]) {
++    let recovering = false;
++    const { client } = coinWallet({
++      "/channel-less/send": () => { recovering = true; return held; },
++      "/channel-less/payments": () => recovering ? journal : [],
++    });
++    await assert.rejects(client.send(await client.prepareSend({ request })), { code: "QUOTE_EXPIRED" });
++    recovering = false;
++    assert.deepEqual((await client.snapshot()).activity, []);
++    assert.equal((await client.prepareSend({ request })).method, "onchain");
++  }
 +});
 +
  test("whole-satoshi parsing never rounds or accepts exponent notation", () => {
