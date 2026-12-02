@@ -1,0 +1,9 @@
+# Chicory's Zapstore listing (https://zapstore.dev), read by zsp.
+# The name, summary, description, icon and screenshots come from
+# fastlane/metadata/android/en-US, and each release's notes from its GitHub
+# release. Zapstore takes the one arm64 APK each release carries.
+repository: https://github.com/coreyphillips/chicory
+release_filter: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+match: '^chicory-[0-9.]+-arm64\.apk$'
+license: MIT
+tags: [bitcoin, lightning, wallet]
