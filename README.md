@@ -53,6 +53,8 @@ Each [GitHub release](https://github.com/coreyphillips/chicory/releases) carries
 
 To be offered each new release, add Chicory to [Obtainium](https://github.com/ImranR98/Obtainium) with [this link](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/coreyphillips/chicory), and check the certificate below with AppVerifier once it is installed.
 
+Chicory is also on [Zapstore](https://zapstore.dev/apps/com.chicory). It lists the same APK, signed with the same key, so an install from GitHub, Obtainium or Zapstore takes updates from any of them.
+
 ### Verifying a download
 
 From the first release after 0.7.24, every APK is signed with Chicory's release key. The SHA-256 of its certificate is:
