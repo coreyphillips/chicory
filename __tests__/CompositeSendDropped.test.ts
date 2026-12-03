@@ -13,6 +13,7 @@ import { mergeSnapshot } from '../src/services/activityMerge';
  */
 const PRIMARY = DEFAULT_PRIMARY_URI.split('@')[0];
 const ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
+const QUOTE = 'aa'.repeat(32);
 const COMPOSITE = 'cc'.repeat(32);
 const TXID = 'ef'.repeat(32);
 const AMOUNT = 450000;
@@ -22,7 +23,7 @@ const channel = (channelId: string, fundingTxid: string) => ({
   peerPubkey: PRIMARY,
   htlcUsable: true,
   state: 'NORMAL',
-  localBalanceSats: 200000,
+  localBalanceSats: 250000,
   remoteBalanceSats: 50000,
   fundingTxid,
 });
@@ -71,9 +72,9 @@ function engine() {
         case '/info':
           return { pendingCloseBalanceSats: 0, erroredBalanceSats: 0 };
         case '/balance':
-          return { onchain: 0, lightning: 400000, splicingSats: 0 };
+          return { onchain: 0, lightning: 500000, splicingSats: 0 };
         case '/liquidity':
-          return { sendableSats: 390000 };
+          return { sendableSats: 490000 };
         case '/channels':
           // The send's transaction also funds both channels.
           return [channel('channel-1', TXID), channel('channel-2', TXID)];
@@ -89,6 +90,40 @@ function engine() {
           return { requests: [] };
         case '/channel-send/list':
           return state.sends;
+        case '/wallet/refresh':
+          return { refreshed: true };
+        case '/receive/onchain':
+          return {
+            address: ADDRESS,
+            receivedSats: 0,
+            confirmedSats: 0,
+            transactions: [],
+          };
+        case '/fees/estimates':
+          return { normal: 2 };
+        case '/channel/splice-quote':
+          return { feeSats: 225, maxAmountSats: 230000 };
+        case '/channel-send/quote':
+          return {
+            quoteId: QUOTE,
+            kind: 'composite',
+            address: ADDRESS,
+            amountSats: AMOUNT,
+            feeSats: 900,
+            totalSats: AMOUNT + 900,
+            feeratePerkw: 500,
+            channels: [{ channelId: 'channel-1' }, { channelId: 'channel-2' }],
+            skipped: [],
+            expiresAt: Date.now() + 120000,
+          };
+        case '/channel-send/execute':
+          // Its channels have started to negotiate; nothing is broadcast.
+          return {
+            ...locked,
+            id: QUOTE,
+            stage: 'NEGOTIATING',
+            txid: undefined,
+          };
       }
       throw new Error(`Unexpected wallet request: ${path}`);
     },
@@ -134,3 +169,66 @@ test.each([
     expect(shown(known)).toEqual([]);
   },
 );
+
+/** Every row Activity shows, with or without a transaction. */
+const rows = (snapshot: WalletSnapshot) =>
+  snapshot.activity.map(row => [row.id, row.status, row.dropped === true]);
+
+/**
+ * Sends the address on a client of its own. The engine answers before the
+ * transaction exists, so the client records the send as a pending
+ * submission under the composite's record, which hides it only while the
+ * engine lists that record (issue 205).
+ */
+async function sendComposite() {
+  const { state, client } = engine();
+  state.sends = [];
+  state.transactions = [];
+  const sender = client();
+  const review = await sender.prepareSend({
+    request: ADDRESS,
+    amountSats: AMOUNT,
+  });
+  const result = await sender.send(review);
+  expect(result).toMatchObject({
+    status: 'pending',
+    channelSend: { id: COMPOSITE },
+  });
+  expect(result.txid).toBeUndefined();
+  const known = mergeSnapshot(null, await sender.snapshot());
+  expect(rows(known)).toEqual([[`submission:${review.id}`, 'pending', false]]);
+  return { state, sender, known };
+}
+
+test('the client that sent a composite does not show it pending after its dropped record is pruned', async () => {
+  let { state, sender, known } = await sendComposite();
+  state.sends = [locked];
+  state.transactions = [unconfirmed];
+  known = mergeSnapshot(known, await sender.snapshot());
+  expect(rows(known)).toEqual([
+    [`channel-send:${COMPOSITE}`, 'completed', false],
+  ]);
+  state.transactions = [{ ...unconfirmed, dropped: true }];
+  known = mergeSnapshot(known, await sender.snapshot());
+  expect(rows(known)).toEqual([[`channel-send:${COMPOSITE}`, 'failed', true]]);
+  // The record is pruned before the transaction, then the transaction goes
+  // too. The submission stays out through both.
+  state.sends = [];
+  known = mergeSnapshot(known, await sender.snapshot());
+  expect(rows(known)).toEqual([[`transaction:${TXID}`, 'failed', true]]);
+  state.transactions = [];
+  known = mergeSnapshot(known, await sender.snapshot());
+  expect(rows(known)).toEqual([]);
+});
+
+test('the client that sent a composite does not show it pending after its aborted record is pruned', async () => {
+  let { state, sender, known } = await sendComposite();
+  state.sends = [
+    { ...locked, stage: 'ABORTED', txid: undefined, reason: 'a peer left' },
+  ];
+  known = mergeSnapshot(known, await sender.snapshot());
+  expect(rows(known)).toEqual([[`channel-send:${COMPOSITE}`, 'failed', false]]);
+  state.sends = [];
+  known = mergeSnapshot(known, await sender.snapshot());
+  expect(rows(known)).toEqual([]);
+});
