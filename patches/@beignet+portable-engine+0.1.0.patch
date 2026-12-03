@@ -1,5 +1,5 @@
 diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
-index b40709a..445c6d3 100644
+index b40709a..38ff899 100644
 --- a/node_modules/@beignet/portable-engine/portable/runtime.ts
 +++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
 @@ -1,6 +1,7 @@
@@ -10,33 +10,37 @@ index b40709a..445c6d3 100644
  import { generateMnemonic, validateMnemonic } from 'bip39';
  import { Buffer } from 'buffer';
  import { configure, release } from './state';
-@@ -1324,6 +1325,18 @@ export async function createPortableRuntime(options: any) {
+@@ -1324,6 +1325,20 @@ export async function createPortableRuntime(options: any) {
  					  status === 'OFFERED'
  					? 'failed'
  					: null;
-+	// The offer id arrives only with the engine's answer, so a row whose answer
-+	// did not save has none. The engine keys its record by the id inside the
-+	// request envelope, which the row has carried since its first write.
-+	const fundingRecordOf = (fundings: any[], envelope: unknown) => {
++	// The engine keys its record by the id inside the request envelope, which
++	// the row has carried since its first write. The offer id is no key: it
++	// comes from the coin and amount, so a coin an aborted request freed gives
++	// the next request of that amount the same one. A row whose answer did not
++	// save has no offer id at all.
++	const fundingRecordOf = (fundings: any[], row: any) => {
 +		let requestId: string;
 +		try {
-+			requestId = decodeRequestEnvelope(String(envelope)).requestId.toString('hex');
++			requestId = decodeRequestEnvelope(String(row.envelope)).requestId.toString('hex');
 +		} catch {
-+			return undefined;
++			return row.offerId ? fundings.find((f) => f.offerId === row.offerId) : undefined;
 +		}
 +		return fundings.find((f) => f.requestId === requestId);
 +	};
  	const reconcileActivity = async () => {
  		if (!node || reconciling || durabilityFailed || recoveryHold()) return;
  		reconciling = true;
-@@ -1338,8 +1351,14 @@ export async function createPortableRuntime(options: any) {
+@@ -1337,9 +1352,16 @@ export async function createPortableRuntime(options: any) {
+ 					// A direct funding pays into the recipient's channel, so there
  					// is no output at an address to look for. The engine keeps its
  					// own durable record of the attempt; its state is the truth.
++					// A send still waiting on its answer has a record at CREATED
++					// or OFFERED, which reads as a decline. Its answer settles it.
++					if (!row.offerId && directFundingInFlight > 0) continue;
  					fundings ??= node.listDirectFundingPayments();
 -					const rec = fundings.find((f) => f.offerId === row.offerId);
-+					const rec = row.offerId
-+						? fundings.find((f) => f.offerId === row.offerId)
-+						: fundingRecordOf(fundings, row.envelope);
++					const rec = fundingRecordOf(fundings, row);
  					if (!rec) continue;
 +					if (!row.offerId && rec.offerId) {
 +						row.offerId = rec.offerId;
@@ -45,7 +49,7 @@ index b40709a..445c6d3 100644
  					const next = directFundingStatus(rec.status);
  					if (rec.fundingTxid && !row.txid) {
  						row.txid = rec.fundingTxid;
-@@ -1758,6 +1777,15 @@ export async function createPortableRuntime(options: any) {
+@@ -1758,6 +1780,15 @@ export async function createPortableRuntime(options: any) {
  						fundingTxid: existing.txid
  					};
  				}
@@ -61,7 +65,7 @@ index b40709a..445c6d3 100644
  				const headroom = Number.isSafeInteger(b.feeHeadroomSats)
  					? b.feeHeadroomSats
  					: 1000;
-@@ -1788,15 +1816,19 @@ export async function createPortableRuntime(options: any) {
+@@ -1788,15 +1819,19 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  				} catch (error) {
  					activity.pop();
@@ -82,7 +86,7 @@ index b40709a..445c6d3 100644
  					row.offerId = result.offerId;
  					if (result.fundingTxid) {
  						row.txid = result.fundingTxid;
-@@ -1815,12 +1847,24 @@ export async function createPortableRuntime(options: any) {
+@@ -1815,12 +1850,24 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  					return { ...result, operationId: row.id, status: row.status };
  				} catch (error: any) {
@@ -113,31 +117,33 @@ index b40709a..445c6d3 100644
  				} finally {
  					directFundingInFlight -= 1;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
-index 066a47b..cf5c52a 100644
+index 066a47b..c567db3 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.cjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
 @@ -212196,6 +212196,15 @@ async function createPortableRuntime(options) {
      return known === void 0 ? channel : { ...channel, fundingConfirmed: known };
    });
    const directFundingStatus = (status) => status === "CONFIRMED" ? "completed" : status === "SIGNED_PENDING" || status === "MEMPOOL_SEEN" ? "pending" : status === "FAILED" || status === "ABORTED" || status === "CREATED" || status === "OFFERED" ? "failed" : null;
-+  const fundingRecordOf = (fundings, envelope) => {
++  const fundingRecordOf = (fundings, row) => {
 +    let requestId2;
 +    try {
-+      requestId2 = decodeRequestEnvelope(String(envelope)).requestId.toString("hex");
++      requestId2 = decodeRequestEnvelope(String(row.envelope)).requestId.toString("hex");
 +    } catch {
-+      return void 0;
++      return row.offerId ? fundings.find((f2) => f2.offerId === row.offerId) : void 0;
 +    }
 +    return fundings.find((f2) => f2.requestId === requestId2);
 +  };
    const reconcileActivity = async () => {
      if (!node || reconciling || durabilityFailed || recoveryHold()) return;
      reconciling = true;
-@@ -212207,8 +212216,12 @@ async function createPortableRuntime(options) {
+@@ -212206,9 +212215,14 @@ async function createPortableRuntime(options) {
+       for (const row of activity) {
          if (!["pending", "uncertain"].includes(row.status)) continue;
          if (row.method === "direct-funding") {
++          if (!row.offerId && directFundingInFlight > 0) continue;
            fundings ?? (fundings = node.listDirectFundingPayments());
 -          const rec = fundings.find((f2) => f2.offerId === row.offerId);
-+          const rec = row.offerId ? fundings.find((f2) => f2.offerId === row.offerId) : fundingRecordOf(fundings, row.envelope);
++          const rec = fundingRecordOf(fundings, row);
            if (!rec) continue;
 +          if (!row.offerId && rec.offerId) {
 +            row.offerId = rec.offerId;
@@ -146,7 +152,7 @@ index 066a47b..cf5c52a 100644
            const next = directFundingStatus(rec.status);
            if (rec.fundingTxid && !row.txid) {
              row.txid = rec.fundingTxid;
-@@ -212557,6 +212570,12 @@ async function createPortableRuntime(options) {
+@@ -212557,6 +212571,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -159,7 +165,7 @@ index 066a47b..cf5c52a 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
-@@ -212585,15 +212604,17 @@ async function createPortableRuntime(options) {
+@@ -212585,15 +212605,17 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
          } catch (error) {
            activity.pop();
@@ -178,7 +184,7 @@ index 066a47b..cf5c52a 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -212604,9 +212625,16 @@ async function createPortableRuntime(options) {
+@@ -212604,9 +212626,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
@@ -199,31 +205,33 @@ index 066a47b..cf5c52a 100644
          } finally {
            directFundingInFlight -= 1;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
-index 158a8bc..ad0de27 100644
+index 158a8bc..2dd7589 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.mjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
 @@ -212184,6 +212184,15 @@ async function createPortableRuntime(options) {
      return known === void 0 ? channel : { ...channel, fundingConfirmed: known };
    });
    const directFundingStatus = (status) => status === "CONFIRMED" ? "completed" : status === "SIGNED_PENDING" || status === "MEMPOOL_SEEN" ? "pending" : status === "FAILED" || status === "ABORTED" || status === "CREATED" || status === "OFFERED" ? "failed" : null;
-+  const fundingRecordOf = (fundings, envelope) => {
++  const fundingRecordOf = (fundings, row) => {
 +    let requestId2;
 +    try {
-+      requestId2 = decodeRequestEnvelope(String(envelope)).requestId.toString("hex");
++      requestId2 = decodeRequestEnvelope(String(row.envelope)).requestId.toString("hex");
 +    } catch {
-+      return void 0;
++      return row.offerId ? fundings.find((f2) => f2.offerId === row.offerId) : void 0;
 +    }
 +    return fundings.find((f2) => f2.requestId === requestId2);
 +  };
    const reconcileActivity = async () => {
      if (!node || reconciling || durabilityFailed || recoveryHold()) return;
      reconciling = true;
-@@ -212195,8 +212204,12 @@ async function createPortableRuntime(options) {
+@@ -212194,9 +212203,14 @@ async function createPortableRuntime(options) {
+       for (const row of activity) {
          if (!["pending", "uncertain"].includes(row.status)) continue;
          if (row.method === "direct-funding") {
++          if (!row.offerId && directFundingInFlight > 0) continue;
            fundings ?? (fundings = node.listDirectFundingPayments());
 -          const rec = fundings.find((f2) => f2.offerId === row.offerId);
-+          const rec = row.offerId ? fundings.find((f2) => f2.offerId === row.offerId) : fundingRecordOf(fundings, row.envelope);
++          const rec = fundingRecordOf(fundings, row);
            if (!rec) continue;
 +          if (!row.offerId && rec.offerId) {
 +            row.offerId = rec.offerId;
@@ -232,7 +240,7 @@ index 158a8bc..ad0de27 100644
            const next = directFundingStatus(rec.status);
            if (rec.fundingTxid && !row.txid) {
              row.txid = rec.fundingTxid;
-@@ -212545,6 +212558,12 @@ async function createPortableRuntime(options) {
+@@ -212545,6 +212559,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -245,7 +253,7 @@ index 158a8bc..ad0de27 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
-@@ -212573,15 +212592,17 @@ async function createPortableRuntime(options) {
+@@ -212573,15 +212593,17 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
          } catch (error) {
            activity.pop();
@@ -264,7 +272,7 @@ index 158a8bc..ad0de27 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -212592,9 +212613,16 @@ async function createPortableRuntime(options) {
+@@ -212592,9 +212614,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
