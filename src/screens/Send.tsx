@@ -94,6 +94,7 @@ import {
   reviewWaiting,
   reviewWords,
   sendFailure,
+  submittedId,
 } from '../scenes/send/model';
 import type { Failure } from '../scenes/send/model';
 import { fallbacks, payableEndpoints, pubkyOf } from '../scenes/send/pubky';
@@ -1485,7 +1486,7 @@ export function SendScreen({
     } catch (e) {
       if (!mounted.current || quoting.current !== call) return;
       if (alreadySubmitted(e)) {
-        holdRequest(asking, { status: 'uncertain' });
+        holdRequest(asking, { status: 'uncertain', id: submittedId(e) });
         recordDiagnostic({
           phase: 'ui',
           code: errorCode(e),
@@ -1697,7 +1698,7 @@ export function SendScreen({
     } catch (e) {
       if (alreadySubmitted(e)) {
         // The engine has a payment for this request out already.
-        holdRequest(asking, { status: 'uncertain' });
+        holdRequest(asking, { status: 'uncertain', id: submittedId(e) });
         if (!current()) return;
         recordDiagnostic({
           phase: 'ui',

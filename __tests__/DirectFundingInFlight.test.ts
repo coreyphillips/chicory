@@ -31,7 +31,9 @@ const coded = (code: string, message: string) =>
 type Row = {
   method: string;
   envelope: string;
+  requestId?: string;
   invoiceHash?: string;
+  receiptHash?: string;
   status: string;
 };
 
@@ -114,9 +116,11 @@ function engine(start: {
           return { status: 'PENDING', paymentHash: HASH };
         }
         if (route === '/direct-funding/send') {
-          const { request, paymentHash } = body as {
+          const { request, requestId, paymentHash, receiptHash } = body as {
             request: string;
+            requestId: string;
             paymentHash?: string;
+            receiptHash?: string;
           };
           // The engine judges the invoice itself as it admits the spend.
           expect(paymentHash).toBe(HASH);
@@ -129,7 +133,9 @@ function engine(start: {
           const row: Row = {
             method: 'direct-funding',
             envelope: request,
+            requestId,
             invoiceHash: paymentHash,
+            receiptHash,
             status: 'uncertain',
           };
           state.rows.push(row);
@@ -292,11 +298,15 @@ test.each(['SIGNED_PENDING', 'MEMPOOL_SEEN', 'CONFIRMED'])(
     expect(funding.method).toBe('direct-funding');
     await client.send(funding);
     expect(funded()).toBe(1);
-    // Reopened with room to send the invoice over Lightning.
+    // Journaled so the engine's record is found without the reply.
+    expect(state.rows[0].receiptHash).toMatch(/^[0-9a-f]{64}$/);
+    // Reopened with room to send the invoice over Lightning. The refusal
+    // names the funding, so a held request can follow its row.
     state.sendableSats = 50000;
     await expect(
       reopen().prepareSend({ request: UNIFIED }),
-    ).rejects.toMatchObject(refused);
+    ).rejects.toMatchObject({ ...refused, requestId: state.rows[0].requestId });
+    expect(state.rows[0].requestId).toBeTruthy();
     expect(overLightning()).toBe(0);
   },
 );

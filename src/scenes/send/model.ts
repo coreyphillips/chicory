@@ -420,6 +420,16 @@ export const isUncertain = (error: unknown) => UNCERTAIN.has(errorCode(error));
 export const alreadySubmitted = (error: unknown) =>
   errorCode(error) === 'ALREADY_SUBMITTED';
 
+/**
+ * The id the payment already out went under, when the refusal names one: a
+ * direct funding of the request, whose history row is `submissionId(id)`.
+ * Holding the request by it lets it go once that funding fails.
+ */
+export const submittedId = (error: unknown): string | undefined => {
+  const id = (error as { requestId?: unknown } | null)?.requestId;
+  return typeof id === 'string' && id ? id : undefined;
+};
+
 /** A failure of `code` with the engine's `message`, drawn as the rest say. */
 function failureOf(
   code: string,
