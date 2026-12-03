@@ -1,8 +1,49 @@
 diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
-index 0d9da2a..2af7b5c 100644
+index 0d9da2a..7f1ab14 100644
 --- a/node_modules/@beignet/wallet-core/src/index.js
 +++ b/node_modules/@beignet/wallet-core/src/index.js
-@@ -2368,6 +2368,21 @@ export class WalletClient {
+@@ -1143,6 +1143,12 @@ const channelSendStatus = (stage) =>
+     : stage === "ABORTED" || stage === "CONFLICTED" ? "failed"
+     : typeof stage === "string" && stage ? "pending"
+     : "uncertain";
++/**
++ * The id a channel send keeps: its composite record's, once the engine has
++ * started one. The engine names a send by the quote it executed only while
++ * that runtime lives, and lists it under the record alone after a restart.
++ */
++const channelSendId = (s) => text(s?.compositeId) || text(s?.id);
+ /**
+  * The engine's composite channel sends as activity rows (coreyphillips/beignet#1922):
+  * one sent payment each, never the internal funding outputs the transaction
+@@ -1152,11 +1158,12 @@ const channelSendStatus = (stage) =>
+  */
+ function channelSendRows(sends, now) {
+   return (Array.isArray(sends) ? sends : [])
+-    .filter((s) => s && s.kind === "composite" && typeof s.id === "string" && s.id)
++    .filter((s) => s && s.kind === "composite" && channelSendId(s))
+     .map((s) => {
+       const status = channelSendStatus(s.stage);
++      const id = channelSendId(s);
+       return {
+-        id: `channel-send:${s.id}`,
++        id: `channel-send:${id}`,
+         kind: "sent",
+         title:
+           status === "completed" ? "Bitcoin sent"
+@@ -1172,10 +1179,10 @@ function channelSendRows(sends, now) {
+         feeEstimated: status !== "completed",
+         status,
+         timestamp: Number.isFinite(s.startedAt) ? s.startedAt : now,
+-        reference: s.id,
++        reference: id,
+         ...(text(s.txid) ? { txid: text(s.txid) } : {}),
+         ...(text(s.address) ? { address: text(s.address) } : {}),
+-        channelSend: { kind: "composite", id: s.id, ...(text(s.stage) ? { stage: text(s.stage) } : {}) },
++        channelSend: { kind: "composite", id, ...(text(s.stage) ? { stage: text(s.stage) } : {}) },
+       };
+     });
+ }
+@@ -2368,6 +2375,21 @@ export class WalletClient {
          status === "failed" ? problem?.message || "The wallet drain was cancelled." :
          "The wallet drain is pending. Follow its progress in Activity before sending again." };
    }
@@ -24,7 +65,7 @@ index 0d9da2a..2af7b5c 100644
    async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
      const epoch = this._epoch;
      const rec = await this._record();
-@@ -2579,6 +2594,21 @@ export class WalletClient {
+@@ -2579,6 +2601,21 @@ export class WalletClient {
          this._get("/fees/estimates"),
        ]);
        if (fundingCoin) {
@@ -46,7 +87,7 @@ index 0d9da2a..2af7b5c 100644
          feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
          expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
          path = "/direct-funding/send";
-@@ -2587,6 +2617,9 @@ export class WalletClient {
+@@ -2587,6 +2624,9 @@ export class WalletClient {
            amountSats: amount,
            feeHeadroomSats: feeSats,
            address: destination,
@@ -56,7 +97,7 @@ index 0d9da2a..2af7b5c 100644
          };
          warnings.push(
            "Paid as direct funding. Your coin becomes the recipient's channel funding in one transaction.",
-@@ -2611,6 +2644,7 @@ export class WalletClient {
+@@ -2611,6 +2651,7 @@ export class WalletClient {
            path,
            body,
            envelope: parsed.funding.envelope,
@@ -64,7 +105,7 @@ index 0d9da2a..2af7b5c 100644
          });
          return review;
        }
-@@ -2806,6 +2840,14 @@ export class WalletClient {
+@@ -2806,6 +2847,14 @@ export class WalletClient {
        "This fee quote expired. Review the payment again.",
        "QUOTE_EXPIRED",
      );
@@ -79,7 +120,7 @@ index 0d9da2a..2af7b5c 100644
      if (held.paymentHash)
        requires(
          !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
-@@ -2848,7 +2890,10 @@ export class WalletClient {
+@@ -2848,7 +2897,10 @@ export class WalletClient {
        this._assertEpoch(epoch);
        return result;
      }
@@ -91,7 +132,16 @@ index 0d9da2a..2af7b5c 100644
        this._paymentLocks.add(`${held.walletId}:${held.paymentHash}`);
      if (held.envelope)
        this._paymentLocks.add(`${held.walletId}:df:${held.envelope}`);
-@@ -2962,6 +3007,15 @@ export class WalletClient {
+@@ -2887,7 +2939,7 @@ export class WalletClient {
+           : "uncertain";
+       const composite =
+         held.path === "/channel-send/execute" && held.review.channelSend
+-          ? { ...held.review.channelSend, id: text(response?.id) || held.body.quoteId }
++          ? { ...held.review.channelSend, id: channelSendId(response) || held.body.quoteId }
+           : null;
+       const payAll = payAllRecord(response?.payAll);
+       if (held.path === "/invoice/pay-all")
+@@ -2962,6 +3014,15 @@ export class WalletClient {
          description: boundedDescription(review.description),
        });
      } catch (error) {
@@ -107,7 +157,7 @@ index 0d9da2a..2af7b5c 100644
        // In-process, every throw is pre-witness by the engine's contract. Over
        // a host connection only a coded refusal is certain; a lost connection
        // is not, and stays uncertain like any other lost payment response.
-@@ -3013,7 +3067,9 @@ export class WalletClient {
+@@ -3013,7 +3074,9 @@ export class WalletClient {
      };
    }
    async _recordSubmission(review, held, result) {
