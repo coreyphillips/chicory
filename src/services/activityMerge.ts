@@ -58,10 +58,17 @@ export function mergeActivity(
       ? was
       : row;
   });
-  // A send whose transaction the engine reports dropped did not settle, so
-  // it neither claims that transaction nor is put back over it.
+  // A send whose transaction the engine reports dropped, or no longer
+  // confirmed, has not settled as far as the chain knows. It neither claims
+  // that transaction nor is put back over it.
   const dropped = new Set(
-    read.flatMap(row => (row.dropped && row.txid ? [row.txid] : [])),
+    read.flatMap(row =>
+      row.txid &&
+      (row.dropped ||
+        (row.id === `transaction:${row.txid}` && row.status !== 'completed'))
+        ? [row.txid]
+        : [],
+    ),
   );
   const kept = known.filter(
     row =>

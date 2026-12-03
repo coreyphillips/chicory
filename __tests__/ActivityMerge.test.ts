@@ -276,6 +276,14 @@ describe('a channel send the engine has forgotten', () => {
     expect(mergeActivity([], [send, droppedRow])).toEqual([send, droppedRow]);
   });
 
+  test('gives way to its transaction once it reads unconfirmed', () => {
+    const unconfirmed: Activity = { ...fundingRow, status: 'pending' };
+    expect(mergeActivity([send], [unconfirmed])).toEqual([unconfirmed]);
+    expect(mergeActivity([send, fundingRow], [unconfirmed])).toEqual([
+      unconfirmed,
+    ]);
+  });
+
   test('claims nothing until it has settled', () => {
     const pending = { ...send, status: 'pending' as const };
     expect(mergeActivity([pending], [fundingRow])).toEqual([fundingRow]);
