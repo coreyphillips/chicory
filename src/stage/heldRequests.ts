@@ -23,9 +23,11 @@ import type { Activity, PaymentStatus } from '@beignet/wallet-core';
  * by the payment hash of the invoice the request carries, by the
  * transaction this app saw it paid with, or by the row the engine keeps for
  * this app's submission of it (`submissionId`), which names the transaction
- * of a payment to an address only once it is broadcast. Either knowing a
- * request paid is enough, so there is no gap between a payment's call
- * answering and the history showing it. The history lets a request go once the payment it
+ * of a payment to an address only once it is broadcast. A payment out of
+ * several channels shows under the engine's record of it instead
+ * (`channelSend`), and is matched by that. Either knowing a request paid is
+ * enough, so there is no gap between a payment's call answering and the
+ * history showing it. The history lets a request go once the payment it
  * shows has failed, or has completed and the request may be paid again, but
  * never while this app's own call to pay it has not answered: an older
  * attempt the history shows says nothing about the one still going out.
@@ -54,6 +56,8 @@ interface Entry {
   txid?: string;
   /** The id this app sent the payment under, which its history row carries. */
   id?: string;
+  /** The id of the engine's record of a payment out of several channels. */
+  channelSend?: string;
   /** This app's call to pay it has not answered yet. */
   calling?: boolean;
   /**
@@ -74,6 +78,12 @@ export interface HeldOutcome {
    * `submissionId(id)`.
    */
   id?: string;
+  /**
+   * The engine's record of a payment out of several channels, as its answer
+   * names it. Once the history reads that record it shows the payment under
+   * it, and no longer as this app's submission.
+   */
+  channelSend?: { id: string };
   /**
    * The payment is going out now and its call has not answered: nothing the
    * history shows lets the request go until the call does.
@@ -98,10 +108,15 @@ export const submissionId = (id: string) => `submission:${id}`;
 const completions = new Map<string, HeldOutcome>();
 
 /** Only what finds the payment in the history, not the whole answer. */
-const completion = ({ paymentHash, txid }: HeldOutcome): HeldOutcome => ({
+const completion = ({
+  paymentHash,
+  txid,
+  channelSend,
+}: HeldOutcome): HeldOutcome => ({
   status: 'completed',
   paymentHash: paymentHash || undefined,
   txid: txid || undefined,
+  channelSend: channelSend?.id ? { id: channelSend.id } : undefined,
 });
 
 // Screens that show a request read the set as they draw, and are told when
@@ -309,6 +324,11 @@ export function holdRequest(request: string, outcome: HeldOutcome) {
       txid: outcome.txid || undefined,
       // An answer without an id keeps the one the call went out under.
       id: outcome.id || (open ? before?.id : undefined) || undefined,
+      // Nor does one that names no engine record drop the one it had.
+      channelSend:
+        outcome.channelSend?.id ||
+        (open ? before?.channelSend : undefined) ||
+        undefined,
       calling: (status === 'pending' && outcome.calling) || undefined,
       // An answer to the call keeps the time the attempt began.
       since: open ? before?.since ?? Date.now() : undefined,
@@ -342,11 +362,14 @@ export function heldRequest(
   const hash = entry?.paymentHash ?? paymentHashOf(request);
   const txid = entry?.txid;
   const submitted = entry?.id ? submissionId(entry.id) : null;
-  // This attempt's own rows: its transaction, or its submission.
+  const channelSend = entry?.channelSend;
+  // This attempt's own rows: its transaction, its submission, or the
+  // engine's record of it going out of several channels.
   const own = (payment: Activity) =>
     !!(
       (txid && payment.txid === txid) ||
-      (submitted && payment.id === submitted)
+      (submitted && payment.id === submitted) ||
+      (channelSend && payment.channelSend?.id === channelSend)
     );
   const payments = activity.filter(
     payment =>
@@ -365,15 +388,16 @@ export function heldRequest(
         paymentHash: hash ?? undefined,
         txid: txid ?? paid?.txid,
         id: entry?.id,
+        channelSend,
       });
     }
     return paid ? { status: 'completed', item: paid } : { status: 'completed' };
   }
   const open = payments.find(unsettled);
   if (open) return { status: open.status as HeldStatus, item: open };
-  // The transaction this app paid with, and the row of its submission, are
-  // this attempt's own; a payment hash is shared by every attempt at the
-  // invoice.
+  // The transaction this app paid with, the row of its submission and the
+  // engine's record of it are this attempt's own; a payment hash is shared
+  // by every attempt at the invoice.
   const since = entry?.since;
   const current = since
     ? payments.filter(payment => own(payment) || payment.timestamp >= since)

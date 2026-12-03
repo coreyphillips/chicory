@@ -1,3 +1,4 @@
+import type { Activity, PaymentStatus } from '@beignet/wallet-core';
 import { activityOf, hex } from '../../../../test-support/fixtures';
 import {
   clearHeldRequests,
@@ -376,6 +377,102 @@ test('an answer without an id keeps the one its payment went out under', () => {
     id: submissionId('review-4'),
   });
   expect(heldRequest(bare, [row])).toEqual({ status: 'uncertain', item: row });
+});
+
+/**
+ * The row the history shows for the engine's record `id` of a payment out
+ * of several channels, which names its transaction only once it has one.
+ */
+const channelSendRow = (
+  id: string,
+  status: PaymentStatus,
+  over: Partial<Activity> = {},
+) =>
+  activityOf('sent', status, {
+    rail: 'chain',
+    id: `channel-send:${id}`,
+    reference: id,
+    txid: undefined,
+    channelSend: { kind: 'composite', id },
+    ...over,
+  });
+
+test('a payment out of several channels is found in the history by the engine record of it', () => {
+  // The engine answers one as its channels start to negotiate, and the
+  // history then shows the engine's record in place of this app's
+  // submission. The hold looked for the submission only, so it sat on
+  // pending until the app was started again, whatever came of the payment
+  // (issue 193).
+  const bare = 'bcrt1qcompositebare';
+  holdRequest(bare, { status: 'pending', calling: true, id: 'review-5' });
+  holdRequest(bare, {
+    status: 'pending',
+    id: 'review-5',
+    channelSend: { id: 'send-5' },
+  });
+  const going = channelSendRow('send-5', 'pending', {
+    timestamp: Date.now() - 60_000,
+  });
+  expect(heldRequest(bare, [going])).toEqual({
+    status: 'pending',
+    item: going,
+  });
+  // Another payment out of several channels says nothing about this one.
+  const stranger = channelSendRow('send-6', 'failed', {
+    timestamp: Date.now(),
+  });
+  expect(heldRequest(bare, [stranger])).toEqual({ status: 'pending' });
+  expect(heldRequest(bare, [stranger, going])).toEqual({
+    status: 'pending',
+    item: going,
+  });
+  // Aborted before it had a transaction, it moved no money and is let go,
+  // though the row is older than the attempt, since it is the attempt's own.
+  const aborted = { ...going, status: 'failed' as const };
+  expect(heldRequest(bare, [stranger, aborted])).toBeNull();
+  expect(heldRequest(bare)).toBeNull();
+  expect(completedHere(bare)).toBeNull();
+});
+
+test('a payment out of several channels the history shows confirmed is paid', () => {
+  const txid = hex(22);
+  const bare = 'bcrt1qcompositedone';
+  holdRequest(bare, {
+    status: 'pending',
+    id: 'review-7',
+    channelSend: { id: 'send-7' },
+  });
+  // An address that may be paid again is let go, its completion kept apart.
+  const done = channelSendRow('send-7', 'completed', { txid });
+  expect(heldRequest(bare, [done])).toBeNull();
+  expect(completedHere(bare)).toEqual({
+    status: 'completed',
+    txid,
+    channelSend: { id: 'send-7' },
+  });
+  // A request that names its amount is held paid, and goes on pointing at
+  // the engine's record once it is.
+  const priced = 'bitcoin:bcrt1qcompositepriced?amount=0.0001';
+  holdRequest(priced, {
+    status: 'pending',
+    id: 'review-8',
+    channelSend: { id: 'send-8' },
+  });
+  const paid = channelSendRow('send-8', 'completed');
+  for (let read = 0; read < 2; read += 1) {
+    expect(heldRequest(priced, [paid])).toEqual({
+      status: 'completed',
+      item: paid,
+    });
+  }
+});
+
+test('an answer that names no engine record keeps the one an earlier answer named', () => {
+  const bare = 'bcrt1qcompositekept';
+  holdRequest(bare, { status: 'pending', channelSend: { id: 'send-9' } });
+  holdRequest(bare, { status: 'uncertain' });
+  const row = channelSendRow('send-9', 'failed', { timestamp: Date.now() });
+  expect(heldRequest(bare, [row])).toBeNull();
 });
 
 test('a payment going out is held against an earlier attempt the history shows settled', () => {
