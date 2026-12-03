@@ -708,6 +708,46 @@ describe('a payment whose call does not answer', () => {
     await act(async () => again.unmount());
   });
 
+  test('answered on its way out of several channels, then aborted, is let go in a Send entered again', async () => {
+    // It stayed on its held ring until the app was started again, over a
+    // payment the history showed failed (issue 193).
+    const request = priced('composite-aborted');
+    const first = await hanging(request);
+    await first.answer({
+      ...outcome('pending'),
+      channelSend: { kind: 'composite', channels: 2, id: 'send-aborted' },
+    });
+    await act(async () => first.tree.unmount());
+    const aborted = (id: string) =>
+      activityOf('sent', 'failed', {
+        rail: 'chain',
+        id: `channel-send:${id}`,
+        reference: id,
+        txid: undefined,
+        channelSend: { kind: 'composite', id, stage: 'ABORTED' },
+      });
+    const client = { prepareSend: first.prepareSend };
+    const props = { initialRequest: request };
+    // Another payment aborting leaves it held.
+    const again = await draw(client, {
+      ...props,
+      activity: [aborted('send-other')],
+    });
+    expect(again.root.findAllByType(ResultMark)).toHaveLength(1);
+    expect(pressableLabels(again)).not.toContain(copy.send.review);
+    await act(async () => {
+      again.update(
+        screen(client, {
+          ...props,
+          activity: [aborted('send-other'), aborted('send-aborted')],
+        }),
+      );
+    });
+    expect(again.root.findAllByType(ResultMark)).toHaveLength(0);
+    expect(pressableLabels(again)).toContain(copy.send.review);
+    await act(async () => again.unmount());
+  });
+
   test.each([
     ['a request paid once', priced('late-paid'), true],
     ['a request that may be paid again', payable('late-paid-again'), false],
@@ -1645,6 +1685,44 @@ describe('a payment broadcast on chain', () => {
     await past(HOME_AFTER_MS * 2);
     expect(onDone).not.toHaveBeenCalled();
     // Nothing moved, so a tap goes back to the payment.
+    await press(tree, copy.send.failed);
+    expect(tree.root.findAllByType(ResultMark)).toHaveLength(0);
+    expect(find(tree, copy.send.review)).toBeDefined();
+    await act(async () => tree.unmount());
+  });
+
+  test('a payment out of several channels is followed by the engine record of it, and aborted, lets its request go', async () => {
+    // The history shows one under the engine's record, not this app's
+    // submission: the orbit ran on over a payment the history showed
+    // aborted, and its request stayed held (issue 193).
+    const request = priced('broadcast-composite');
+    const { tree, answer, read } = await sent(request, { route: 'bitcoin' });
+    await answer({
+      ...outcome('pending'),
+      channelSend: { kind: 'composite', channels: 2, id: 'send-safety' },
+    });
+    const record = (id: string, stage: 'COMMITTED' | 'ABORTED') =>
+      rowOf({
+        id: `channel-send:${id}`,
+        reference: id,
+        txid,
+        status: stage === 'ABORTED' ? 'failed' : 'pending',
+        channelSend: { kind: 'composite', id, stage },
+      });
+    // Another payment out of several channels says nothing about this one.
+    const stranger = record('send-other', 'ABORTED');
+    await read([stranger, record('send-safety', 'COMMITTED')]);
+    expect(markOf(tree)).toMatchObject({
+      shape: 'orbit',
+      title: copy.send.broadcasting,
+    });
+    expect(heldRequest(request, [stranger])).toEqual({ status: 'pending' });
+    await read([stranger, record('send-safety', 'ABORTED')]);
+    expect(markOf(tree)).toMatchObject({
+      shape: 'broken',
+      title: copy.send.failed,
+    });
+    // Nothing moved, so a tap goes back to the payment, held no longer.
     await press(tree, copy.send.failed);
     expect(tree.root.findAllByType(ResultMark)).toHaveLength(0);
     expect(find(tree, copy.send.review)).toBeDefined();

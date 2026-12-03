@@ -148,7 +148,9 @@ export interface SendHandle {
  * The payment `result` is, once the history shows it: by its invoice's
  * payment hash, its transaction, or the row of this app's submission of it,
  * which is how a payment to an address the engine answered without its
- * transaction is found until the history names one.
+ * transaction is found until the history names one. A payment out of
+ * several channels is found by the engine's record of it, which the history
+ * shows it under in place of the submission.
  */
 const paymentOf = (
   result: SendResult | HeldOutcome,
@@ -158,7 +160,9 @@ const paymentOf = (
     payment =>
       (!!result.paymentHash && payment.paymentHash === result.paymentHash) ||
       (!!result.txid && payment.txid === result.txid) ||
-      (!!result.id && payment.id === submissionId(result.id)),
+      (!!result.id && payment.id === submissionId(result.id)) ||
+      (!!result.channelSend?.id &&
+        payment.channelSend?.id === result.channelSend.id),
   ) ?? null;
 
 /**
@@ -917,7 +921,11 @@ export function SendScreen({
   const answered = result ? chainStage(result, rail) : null;
   useEffect(() => {
     if (answered !== 'broadcasting' || followed || !item) return;
-    if (item.txid || item.status === 'completed') {
+    const broadcast =
+      item.channelSend?.kind === 'composite'
+        ? item.channelSend.stage === 'BROADCAST'
+        : !!item.txid;
+    if (broadcast || item.status === 'completed') {
       setFollowed({ broadcast: true, txid: item.txid });
     } else if (item.status === 'failed' || item.status === 'uncertain') {
       setFollowed({ status: item.status });
