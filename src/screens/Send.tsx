@@ -921,7 +921,11 @@ export function SendScreen({
   const answered = result ? chainStage(result, rail) : null;
   useEffect(() => {
     if (answered !== 'broadcasting' || followed || !item) return;
-    if (item.txid || item.status === 'completed') {
+    const broadcast =
+      item.channelSend?.kind === 'composite'
+        ? item.channelSend.stage === 'BROADCAST'
+        : !!item.txid;
+    if (broadcast || item.status === 'completed') {
       setFollowed({ broadcast: true, txid: item.txid });
     } else if (item.status === 'failed' || item.status === 'uncertain') {
       setFollowed({ status: item.status });

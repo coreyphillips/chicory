@@ -1701,22 +1701,23 @@ describe('a payment broadcast on chain', () => {
       ...outcome('pending'),
       channelSend: { kind: 'composite', channels: 2, id: 'send-safety' },
     });
-    const record = (id: string, over: Partial<Activity> = {}) =>
+    const record = (id: string, stage: 'COMMITTED' | 'ABORTED') =>
       rowOf({
         id: `channel-send:${id}`,
         reference: id,
-        channelSend: { kind: 'composite', id },
-        ...over,
+        txid,
+        status: stage === 'ABORTED' ? 'failed' : 'pending',
+        channelSend: { kind: 'composite', id, stage },
       });
     // Another payment out of several channels says nothing about this one.
-    const stranger = record('send-other', { status: 'failed' });
-    await read([stranger, record('send-safety')]);
+    const stranger = record('send-other', 'ABORTED');
+    await read([stranger, record('send-safety', 'COMMITTED')]);
     expect(markOf(tree)).toMatchObject({
       shape: 'orbit',
       title: copy.send.broadcasting,
     });
     expect(heldRequest(request, [stranger])).toEqual({ status: 'pending' });
-    await read([stranger, record('send-safety', { status: 'failed' })]);
+    await read([stranger, record('send-safety', 'ABORTED')]);
     expect(markOf(tree)).toMatchObject({
       shape: 'broken',
       title: copy.send.failed,
