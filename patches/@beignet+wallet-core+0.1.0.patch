@@ -1,5 +1,5 @@
 diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
-index 0d9da2a..d694199 100644
+index 0d9da2a..4c66d42 100644
 --- a/node_modules/@beignet/wallet-core/src/index.js
 +++ b/node_modules/@beignet/wallet-core/src/index.js
 @@ -926,7 +926,9 @@ function restoreActivity(known, read) {
@@ -203,10 +203,27 @@ index 0d9da2a..d694199 100644
            : null;
        const payAll = payAllRecord(response?.payAll);
        if (held.path === "/invoice/pay-all")
-@@ -2962,6 +3037,15 @@ export class WalletClient {
+@@ -2946,9 +3021,10 @@ export class WalletClient {
+   }
+   /**
+    * Pay a direct-funding request once. The engine rejects only before the
+-   * witness leaves, so a throw or a pre-witness status means nothing was
+-   * spent: the result is a failure, the envelope is remembered as declined,
++   * witness leaves, so a coded refusal or a pre-witness status means nothing
++   * was spent: the result is a failure, the envelope is remembered as declined,
+    * and the next review of the same request quotes a plain address payment.
++   * Any other throw is uncertain and keeps the request held.
+    * The route is never changed inside this call; the user reviews the other
+    * one. Anything after the witness is a payment out of our hands and is
+    * shown as it stands.
+@@ -2962,10 +3038,23 @@ export class WalletClient {
          description: boundedDescription(review.description),
        });
      } catch (error) {
+-      // In-process, every throw is pre-witness by the engine's contract. Over
+-      // a host connection only a coded refusal is certain; a lost connection
+-      // is not, and stays uncertain like any other lost payment response.
+-      if (this.embedded || knownRefusal(error)) {
 +      // The invoice is paid or still on its way over Lightning. Nothing was
 +      // spent, but the address must not be offered in its place.
 +      if (error?.code === "DUPLICATE_PAYMENT") {
@@ -216,10 +233,30 @@ index 0d9da2a..d694199 100644
 +          "DUPLICATE_PAYMENT",
 +        );
 +      }
-       // In-process, every throw is pre-witness by the engine's contract. Over
-       // a host connection only a coded refusal is certain; a lost connection
-       // is not, and stays uncertain like any other lost payment response.
-@@ -3013,7 +3097,9 @@ export class WalletClient {
++      // Only a coded refusal is certain. In-process the engine's refusals
++      // carry their code, but the runtime also saves the engine's reply after
++      // the funding is signed, and a failed save arrives uncoded, as
++      // RESULT_UNCERTAIN. Over a host connection a lost response is the same.
++      if (
++        knownRefusal(error) ||
++        (this.embedded && text(error?.code) && error.code !== "RESULT_UNCERTAIN")
++      ) {
+         answer = error instanceof Error ? error : new Error(String(error));
+       } else {
+         return {
+@@ -2975,8 +3064,9 @@ export class WalletClient {
+           feeSats: review.feeSats,
+           feeKnown: true,
+           feeEstimated: true,
+-          message:
+-            "The connection ended without a final result. The payment may still complete. Check Activity; do not send it again.",
++          message: this.embedded
++            ? "The wallet did not confirm the result. The direct funding may still complete. Check Activity; do not send it again."
++            : "The connection ended without a final result. The payment may still complete. Check Activity; do not send it again.",
+         };
+       }
+     }
+@@ -3013,7 +3103,9 @@ export class WalletClient {
      };
    }
    async _recordSubmission(review, held, result) {
