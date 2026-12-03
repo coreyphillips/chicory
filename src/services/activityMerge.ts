@@ -24,11 +24,24 @@ export const settledLightning = (row: Activity): boolean =>
   row.status === 'completed' && !!row.paymentHash && !row.txid;
 
 /**
+ * A settled payment out of several channels at once. Its transaction also
+ * funds those channels, so once the engine forgets the send, which it does
+ * after seven days, it reads that transaction under the transaction's own id
+ * as a transfer between the wallet's channels.
+ */
+const settledChannelSend = (row: Activity): boolean =>
+  row.status === 'completed' &&
+  !!row.txid &&
+  row.id.startsWith('channel-send:');
+
+/**
  * `read`, plus every completed row of `known` that `read` leaves out, with a
  * settled Lightning payment kept over a read that shows its id as anything
  * less than completed. A kept row that another row carries the transaction
  * of is dropped, so an on-chain receive the engine moved onto its request
- * shows once. Newest first, as the engine orders its own rows.
+ * shows once. A settled channel send keeps its transaction's own row out,
+ * so the payment, and the note saved under its id, outlive the engine's
+ * record of it. Newest first, as the engine orders its own rows.
  */
 export function mergeActivity(
   known: readonly Activity[],
@@ -47,7 +60,11 @@ export function mergeActivity(
   const kept = known.filter(
     row => (row.status === 'completed' || row.drain) && !byId.has(row.id),
   );
-  const merged = [...out, ...kept];
+  const both = [...out, ...kept];
+  const claimed = new Set(
+    both.filter(settledChannelSend).map(row => `transaction:${row.txid}`),
+  );
+  const merged = claimed.size ? both.filter(row => !claimed.has(row.id)) : both;
   const drainTxids = new Set(merged.flatMap(row => row.drain?.txids ?? []));
   // Which rows were put back rather than read, and which rows carry each
   // transaction, both by the row itself, so the same row listed twice is

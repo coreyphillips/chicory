@@ -220,6 +220,38 @@ describe('an on-chain receive the engine moves onto its request', () => {
   });
 });
 
+describe('a channel send the engine has forgotten', () => {
+  const funding = activityOf('transfer', 'completed', {
+    seed: 22,
+    rail: 'chain',
+  });
+  const send: Activity = {
+    ...activityOf('sent', 'completed', { seed: 23 }),
+    id: 'channel-send:c1',
+    txid: funding.txid,
+    channelSend: { kind: 'composite', id: 'c1', stage: 'LOCKED' },
+  };
+  const fundingRow: Activity = {
+    ...funding,
+    id: `transaction:${funding.txid}`,
+  };
+
+  test('stays the payment, over its transaction read as a transfer', () => {
+    expect(mergeActivity([send], [fundingRow])).toEqual([send]);
+    // A transfer the history already holds yields the same way.
+    expect(mergeActivity([send, fundingRow], [fundingRow])).toEqual([send]);
+  });
+
+  test('claims nothing until it has settled', () => {
+    const pending = { ...send, status: 'pending' as const };
+    expect(mergeActivity([pending], [fundingRow])).toEqual([fundingRow]);
+    expect(mergeActivity([], [pending, fundingRow])).toEqual([
+      pending,
+      fundingRow,
+    ]);
+  });
+});
+
 describe('a snapshot merged into what the app knew', () => {
   const snapshotOf = (
     activity: Activity[],
