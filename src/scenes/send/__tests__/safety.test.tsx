@@ -982,6 +982,19 @@ describe('a paid request', () => {
       await act(async () => tree.unmount());
     });
 
+    test('paid, rests on its mark though its label carries a question mark', async () => {
+      const tree = await draw(
+        { prepareSend: jest.fn().mockResolvedValue(quote()) },
+        {
+          initialRequest:
+            'bitcoin:bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq?label=Coffee?&amount=0.000042',
+          activity: [sent('completed')],
+        },
+      );
+      restsOnPaid(tree);
+      await act(async () => tree.unmount());
+    });
+
     test('still on its way, lands on the held ring and is never reviewed', async () => {
       const prepareSend = jest.fn().mockResolvedValue(quote());
       const tree = await draw(

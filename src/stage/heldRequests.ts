@@ -32,7 +32,9 @@ import type { Activity, PaymentStatus } from '@beignet/wallet-core';
  * answering and the history showing it. The history lets a request go once the payment it
  * shows has failed, or has completed and the request may be paid again, but
  * never while this app's own call to pay it has not answered: an older
- * attempt the history shows says nothing about the one still going out.
+ * attempt the history shows says nothing about the one still going out. Nor
+ * does another submission's payment to the same address, once this app
+ * knows its own.
  *
  * A request is held under one key however it was copied: the invoice it
  * carries, bare or inside a Bitcoin link, or else its address and the
@@ -254,10 +256,25 @@ export function invoiceExpiry(invoice: string): number | null {
 }
 
 /**
+ * The wallet core's reading of `request` as a payment to an address, or null
+ * when it reads none. A funding envelope is read as run out: its amount is
+ * not one the link names, and the reading must not change the day it expires.
+ */
+function addressed(request: string) {
+  const parsed = parsePayment(request, { now: Infinity });
+  return parsed.kind === 'onchain' ? parsed : null;
+}
+
+/**
  * The address of a request that carries no invoice, and the amount it names
  * in sats, so that 0.001 and 0.00100 are one amount. Zero when it names none.
+ * Both are the wallet core's reading, so a request is known by what the core
+ * would pay, with a Base58 address in its own capitals. Text the core does
+ * not read, which it cannot pay either, is taken as written.
  */
 function addressAndSats(request: string): { address: string; sats: number } {
+  const core = addressed(request);
+  if (core) return { address: core.address, sats: core.amountSats ?? 0 };
   const [address, query = ''] = normalizeRequest(request).split('?', 2);
   const amount = /(?:^|&)amount=([^&]*)/.exec(query)?.[1];
   const sats = amount ? Math.round(Number(amount) * 1e8) : 0;
@@ -287,6 +304,9 @@ const BOLT11 = /^ln(bc|tb|sb)/;
  */
 export function paidOnce(request: string): boolean {
   if (BOLT11.test(invoiceIn(request) ?? '')) return true;
+  // The amount the key is made of. A bare address names none.
+  const core = addressed(request);
+  if (core) return (core.amountSats ?? 0) > 0;
   const amount = /^bitcoin:[^?]*\?(?:.*&)?amount=([^&]*)/.exec(
     request.trim().toLowerCase(),
   )?.[1];
@@ -380,17 +400,17 @@ export function heldRequest(
       (txid && payment.txid === txid) ||
       (submitted && payment.id === submitted)
     );
-  // The key lowercases the address, so the row's is read the same way.
+  const byHash = (payment: Activity) => !!hash && payment.paymentHash === hash;
+  // The row's address is the core's reading too, so the two are compared as
+  // they stand: a Base58 address in other capitals is another address.
   const toAddress = (payment: Activity) =>
     !!priced &&
     payment.amountSats === priced.sats &&
-    payment.address?.toLowerCase() === priced.address;
+    payment.address === priced.address;
   const payments = activity.filter(
     payment =>
       payment.kind === 'sent' &&
-      ((hash && payment.paymentHash === hash) ||
-        own(payment) ||
-        toAddress(payment)),
+      (byHash(payment) || own(payment) || toAddress(payment)),
   );
   const paid = payments.find(payment => payment.status === 'completed');
   const once = paidOnce(request);
@@ -412,10 +432,18 @@ export function heldRequest(
   if (open) return { status: open.status as HeldStatus, item: open };
   // The transaction this app paid with, and the row of its submission, are
   // this attempt's own; a payment hash, or an address and amount, is shared
-  // by every attempt at the request.
+  // by every attempt at the request. A row's time is not proof it is this
+  // attempt's, since the clock can be set back between two attempts. So once
+  // this attempt's submission is known, a row found by address and amount
+  // alone is another submission's, and says nothing about this one.
   const since = entry?.since;
+  const known = !!(txid || submitted);
   const current = since
-    ? payments.filter(payment => own(payment) || payment.timestamp >= since)
+    ? payments.filter(
+        payment =>
+          own(payment) ||
+          ((byHash(payment) || !known) && payment.timestamp >= since),
+      )
     : payments;
   if (current.length && !entry?.calling) {
     held.delete(key);

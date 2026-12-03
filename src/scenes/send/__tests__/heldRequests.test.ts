@@ -333,7 +333,12 @@ describe('a Bitcoin request that names its amount, after a restart', () => {
     for (const spelling of [
       `BITCOIN:${ADDRESS.toUpperCase()}?amount=0.0001`,
       `bitcoin:${ADDRESS}?label=coffee&amount=0.00010000&message=hi`,
+      // As the wallet core reads it: a question mark in a label is the
+      // label's, and an escaped amount is still the amount.
+      `bitcoin:${ADDRESS}?label=Coffee?&amount=0.0001`,
+      `bitcoin:${ADDRESS}?amount=0%2E0001`,
     ]) {
+      expect(paidOnce(spelling)).toBe(true);
       expect(heldRequest(spelling, [paid])).toEqual({
         status: 'completed',
         item: paid,
@@ -377,8 +382,10 @@ describe('a Bitcoin request that names its amount, after a restart', () => {
     }
   });
 
-  test('a legacy address is found whatever its capitals', () => {
+  test('a legacy address is found by its own capitals alone', () => {
     const paid = row('completed', { address: LEGACY });
+    const other = LEGACY.replace('W', 'w');
+    expect(heldRequest(`bitcoin:${other}?amount=0.0001`, [paid])).toBeNull();
     expect(heldRequest(`bitcoin:${LEGACY}?amount=0.0001`, [paid])).toEqual({
       status: 'completed',
       item: paid,
@@ -407,6 +414,43 @@ describe('a Bitcoin request that names its amount, after a restart', () => {
     // Its own row failing lets it go.
     const own = row('failed', { id: submissionId('review-2') });
     expect(heldRequest(request, [own, earlier])).toBeNull();
+  });
+
+  test('another attempt that failed does not let go of one whose outcome is unknown, though the clock went back between them', () => {
+    // The first attempt's row carries a later time than the retry began at.
+    const first = row('failed', {
+      id: submissionId('review-1'),
+      timestamp: Date.now() + 15_000,
+    });
+    holdRequest(request, { status: 'pending', calling: true, id: 'review-2' });
+    holdRequest(request, { status: 'uncertain', id: 'review-2' });
+    expect(heldRequest(request, [first])).toEqual({ status: 'uncertain' });
+    // Its own row is the one that speaks for it.
+    const own = row('uncertain', { id: submissionId('review-2') });
+    expect(heldRequest(request, [own, first])).toEqual({
+      status: 'uncertain',
+      item: own,
+    });
+    expect(
+      heldRequest(request, [{ ...own, status: 'failed' }, first]),
+    ).toBeNull();
+  });
+
+  test('a funding envelope does not name the amount, live or run out', () => {
+    // A direct-funding offer for 10,000 sats, valid until 2100.
+    const envelope =
+      'AwswVXqfxOkOM1h9osfsETZv4owKtvGzcsGmokauY_dPkx6DZeFaCJxo1hkAAAAAAAJVAfVrcue5mUQ7g2rhv_TG__UUlD0_ZncwKpGJlJvZnAO7LMPYAAEAAAAAAAAnEAc8cabbEEV6r-QZToO47SJXjMH2K2CVyv80aZ7TCD1yAiA9WneUsc7rCCVCX3yZttPwDSpHZIGeu9j1Ei9MaYajAAESIzRFVmd4iZqrvM3e7wARIjNEVWZ3iJmqu8zd7v8QITJDVGV2h5ipusvc7f4PIDFCU2R1hpeoucrb7P0OHzBB';
+    const funded = `bitcoin:${ADDRESS}?bgnq=${envelope}`;
+    expect(paidOnce(funded)).toBe(false);
+    // Held under its address, so the hold does not move when the offer ends.
+    holdRequest(funded, { status: 'pending' });
+    expect(heldRequest(ADDRESS)).toEqual({ status: 'pending' });
+  });
+
+  test('an attempt this app has no submission for is still let go by a later failure', () => {
+    holdRequest(request, { status: 'uncertain' });
+    const later = row('failed', { timestamp: Date.now() + 1_000 });
+    expect(heldRequest(request, [later])).toBeNull();
   });
 });
 
