@@ -1,5 +1,5 @@
 diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
-index 0d9da2a..7f1ab14 100644
+index 0d9da2a..d378ca6 100644
 --- a/node_modules/@beignet/wallet-core/src/index.js
 +++ b/node_modules/@beignet/wallet-core/src/index.js
 @@ -1143,6 +1143,12 @@ const channelSendStatus = (stage) =>
@@ -43,7 +43,7 @@ index 0d9da2a..7f1ab14 100644
        };
      });
  }
-@@ -2368,6 +2375,21 @@ export class WalletClient {
+@@ -2368,6 +2375,38 @@ export class WalletClient {
          status === "failed" ? problem?.message || "The wallet drain was cancelled." :
          "The wallet drain is pending. Follow its progress in Activity before sending again." };
    }
@@ -62,10 +62,53 @@ index 0d9da2a..7f1ab14 100644
 +    requires(!prior || activityStatus(prior.status) === "failed",
 +      "This payment was already submitted. Check Activity before sending again.", code);
 +  }
++  /**
++   * Refuses while a direct funding of this request is settled or can still
++   * settle. The engine's journal is the one record that outlives a restart,
++   * and a row names the envelope it paid and, from engines that keep it, the
++   * invoice's payment hash as `invoiceHash`. Only a failed funding spent
++   * nothing. A read that fails refuses too: the answer is not known.
++   */
++  async _checkDirectFunding({ envelope, paymentHash }, code = "ALREADY_SUBMITTED") {
++    const rows = await this._request(this._managerWalletPath("/activity"));
++    const funded = (Array.isArray(rows) ? rows : []).some((row) =>
++      row?.method === "direct-funding" &&
++      activityStatus(row.status) !== "failed" &&
++      ((envelope && row.envelope === envelope) ||
++        (paymentHash && row.invoiceHash === paymentHash)));
++    requires(!funded,
++      "This request was already paid by direct funding. Check Activity before sending again.", code);
++  }
    async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
      const epoch = this._epoch;
      const rec = await this._record();
-@@ -2579,6 +2601,21 @@ export class WalletClient {
+@@ -2433,6 +2472,7 @@ export class WalletClient {
+     let body;
+     let route;
+     let paymentHash;
++    let fundingEnvelope;
+     let maxDetails;
+     let rated;
+     let channelSend;
+@@ -2475,6 +2515,17 @@ export class WalletClient {
+         "This payment was already submitted. Check Activity before sending again.",
+         "ALREADY_SUBMITTED",
+       );
++      // A request that can be paid by direct funding may have been, by this
++      // client or an earlier one, and then both payments would settle. Its
++      // envelope is read with no clock, since a funding sent before it
++      // expired can still settle after.
++      if (parsed.kind === "onchain") {
++        fundingEnvelope = text(
++          parsePayment(request, { network: rec.network, now: 0 }).funding?.envelope,
++        );
++        if (fundingEnvelope)
++          await this._checkDirectFunding({ envelope: fundingEnvelope, paymentHash });
++      }
+       // What the channel can send, read before asking for a route: with no
+       // room the router finds none, and the estimate's refusal used to hide
+       // the reason. A channel whose primary is away sends nothing, and that is
+@@ -2579,6 +2630,21 @@ export class WalletClient {
          this._get("/fees/estimates"),
        ]);
        if (fundingCoin) {
@@ -87,7 +130,7 @@ index 0d9da2a..7f1ab14 100644
          feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
          expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
          path = "/direct-funding/send";
-@@ -2587,6 +2624,9 @@ export class WalletClient {
+@@ -2587,6 +2653,9 @@ export class WalletClient {
            amountSats: amount,
            feeHeadroomSats: feeSats,
            address: destination,
@@ -97,7 +140,7 @@ index 0d9da2a..7f1ab14 100644
          };
          warnings.push(
            "Paid as direct funding. Your coin becomes the recipient's channel funding in one transaction.",
-@@ -2611,6 +2651,7 @@ export class WalletClient {
+@@ -2611,6 +2680,7 @@ export class WalletClient {
            path,
            body,
            envelope: parsed.funding.envelope,
@@ -105,7 +148,16 @@ index 0d9da2a..7f1ab14 100644
          });
          return review;
        }
-@@ -2806,6 +2847,14 @@ export class WalletClient {
+@@ -2729,6 +2799,8 @@ export class WalletClient {
+       path,
+       body,
+       paymentHash,
++      // Not `envelope`, which would take the funding's lock for this send.
++      ...(fundingEnvelope ? { fundingEnvelope } : {}),
+       // Only a rate the payer chose is held: a max sent at the default is
+       // priced again at the engine's normal of the moment, as before.
+       ...(rated && chosen != null ? { feeRate: chosen } : {}),
+@@ -2806,6 +2878,23 @@ export class WalletClient {
        "This fee quote expired. Review the payment again.",
        "QUOTE_EXPIRED",
      );
@@ -117,10 +169,19 @@ index 0d9da2a..7f1ab14 100644
 +      await this._checkLightningPaymentHash(held.paymentHash, "DUPLICATE_PAYMENT");
 +      this._assertEpoch(epoch);
 +    }
++    // The same for a Lightning payment of a request another client may have
++    // paid by direct funding since the review.
++    if (held.fundingEnvelope) {
++      await this._checkDirectFunding(
++        { envelope: held.fundingEnvelope, paymentHash: held.paymentHash },
++        "DUPLICATE_PAYMENT",
++      );
++      this._assertEpoch(epoch);
++    }
      if (held.paymentHash)
        requires(
          !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
-@@ -2848,7 +2897,10 @@ export class WalletClient {
+@@ -2848,7 +2937,10 @@ export class WalletClient {
        this._assertEpoch(epoch);
        return result;
      }
@@ -132,7 +193,7 @@ index 0d9da2a..7f1ab14 100644
        this._paymentLocks.add(`${held.walletId}:${held.paymentHash}`);
      if (held.envelope)
        this._paymentLocks.add(`${held.walletId}:df:${held.envelope}`);
-@@ -2887,7 +2939,7 @@ export class WalletClient {
+@@ -2887,7 +2979,7 @@ export class WalletClient {
            : "uncertain";
        const composite =
          held.path === "/channel-send/execute" && held.review.channelSend
@@ -141,7 +202,24 @@ index 0d9da2a..7f1ab14 100644
            : null;
        const payAll = payAllRecord(response?.payAll);
        if (held.path === "/invoice/pay-all")
-@@ -2962,6 +3014,15 @@ export class WalletClient {
+@@ -2928,6 +3020,16 @@ export class WalletClient {
+         this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
+         throw new WalletError("The available balance changed. Review this max payment again.", "QUOTE_EXPIRED");
+       }
++      // The engine refuses to pay an invoice whose direct funding is settled
++      // or can still settle, before anything is sent.
++      if (error?.code === "DUPLICATE_PAYMENT" &&
++        (held.path === "/invoice/pay-safe" || held.path === "/invoice/pay-all")) {
++        this._paymentLocks.delete(`${held.walletId}:${held.paymentHash}`);
++        throw new WalletError(
++          "This invoice is paid or still on its way by direct funding. Nothing was sent.",
++          "DUPLICATE_PAYMENT",
++        );
++      }
+       result = {
+         id: review.id,
+         status: knownRefusal(error) ? "failed" : "uncertain",
+@@ -2962,6 +3064,15 @@ export class WalletClient {
          description: boundedDescription(review.description),
        });
      } catch (error) {
@@ -157,7 +235,7 @@ index 0d9da2a..7f1ab14 100644
        // In-process, every throw is pre-witness by the engine's contract. Over
        // a host connection only a coded refusal is certain; a lost connection
        // is not, and stays uncertain like any other lost payment response.
-@@ -3013,7 +3074,9 @@ export class WalletClient {
+@@ -3013,7 +3124,9 @@ export class WalletClient {
      };
    }
    async _recordSubmission(review, held, result) {
