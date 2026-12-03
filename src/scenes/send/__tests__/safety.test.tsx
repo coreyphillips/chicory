@@ -21,6 +21,7 @@ import {
   clearHeldRequests,
   heldRequest,
   holdRequest,
+  submissionId,
 } from '../../../stage/heldRequests';
 import { activityOf } from '../../../../test-support/fixtures';
 import { enterAmount } from '../../../../test-support/keypad';
@@ -336,6 +337,35 @@ describe('preparing', () => {
         message: 'Already submitted.',
       }),
     );
+    await act(async () => tree.unmount());
+  });
+
+  test('that names a direct funding already out holds the request until that funding fails', async () => {
+    const request = priced('funded');
+    const prepareSend = jest.fn().mockRejectedValue(
+      Object.assign(coded('ALREADY_SUBMITTED', 'Paid by direct funding.'), {
+        requestId: 'funded-01',
+      }),
+    );
+    const funding = (status: 'pending' | 'failed') =>
+      activityOf('sent', status, {
+        rail: 'fund',
+        id: submissionId('funded-01'),
+      });
+    const client = { prepareSend };
+    const props = { initialRequest: request };
+    const tree = await draw(client, {
+      ...props,
+      activity: [funding('pending')],
+    });
+    await press(tree, copy.send.review);
+    expect(meaning(tree)).toContain(copy.send.held);
+    expect(pressableLabels(tree)).not.toContain(copy.send.review);
+    await act(async () => {
+      tree.update(screen(client, { ...props, activity: [funding('failed')] }));
+    });
+    expect(heldRequest(request, [funding('failed')])).toBeNull();
+    expect(pressableLabels(tree)).toContain(copy.send.review);
     await act(async () => tree.unmount());
   });
 });

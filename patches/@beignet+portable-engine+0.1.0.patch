@@ -1,8 +1,85 @@
 diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
-index b40709a..65052b6 100644
+index d38fa82..6a9b287 100644
 --- a/node_modules/@beignet/portable-engine/portable/runtime.ts
 +++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
-@@ -1758,6 +1758,15 @@ export async function createPortableRuntime(options: any) {
+@@ -1,6 +1,7 @@
+ import { OfflineReceive } from './offline-receive';
+ import { explainNoRoute } from './no-route';
+ import { BeignetNode } from '../src/cli/beignet-node';
++import { decodeRequestEnvelope } from '../src/lightning/direct-funding/envelope';
+ import { generateMnemonic, validateMnemonic } from 'bip39';
+ import { Buffer } from 'buffer';
+ import { configure, release } from './state';
+@@ -1346,9 +1347,34 @@ export async function createPortableRuntime(options: any) {
+ 					// A direct funding pays into the recipient's channel, so there
+ 					// is no output at an address to look for. The engine keeps its
+ 					// own durable record of the attempt; its state is the truth.
++					// With no offer yet, the row may be a send still waiting on its
++					// answer, which sets the row itself.
++					if (!row.offerId && directFundingInFlight > 0) continue;
+ 					fundings ??= node.listDirectFundingPayments();
+-					const rec = fundings.find((f) => f.offerId === row.offerId);
+-					if (!rec) continue;
++					// Rows journaled before receiptHash was kept carry it in the envelope.
++					let receipt = row.receiptHash;
++					if (!row.offerId && !receipt) {
++						try {
++							receipt = decodeRequestEnvelope(row.envelope).receiptHash.toString('hex');
++						} catch {
++							receipt = undefined;
++						}
++					}
++					const rec = fundings.find((f) =>
++						row.offerId
++							? f.offerId === row.offerId
++							: !!receipt && f.receiptHash === receipt
++					);
++					if (!rec) {
++						// The engine records a funding before its first frame leaves.
++						// A row that never got its answer, with no record, spent nothing.
++						if (!row.offerId && receipt) {
++							row.status = 'failed';
++							row.statusNote = 'The direct funding did not complete.';
++							changed = true;
++						}
++						continue;
++					}
+ 					const next = directFundingStatus(rec.status);
+ 					if (rec.fundingTxid && !row.txid) {
+ 						row.txid = rec.fundingTxid;
+@@ -1464,6 +1490,31 @@ export async function createPortableRuntime(options: any) {
+ 				}
+ 			}
+ 		}
++		// A unified request's invoice may already be paid by direct funding,
++		// and then both would settle. Only a failed funding spent nothing. An
++		// invoice that does not decode is left for the pay route to refuse.
++		if (route === 'POST /invoice/pay-safe' || route === 'POST /invoice/pay-all') {
++			let hash: string | undefined;
++			try {
++				hash = n.decodeInvoice(b.bolt11)?.paymentHash;
++			} catch {
++				hash = undefined;
++			}
++			if (
++				hash &&
++				activity.some(
++					(row) =>
++						row.method === 'direct-funding' &&
++						row.invoiceHash === hash &&
++						row.status !== 'failed'
++				)
++			)
++				failure(
++					'DUPLICATE_PAYMENT',
++					'This invoice is paid or still on its way by direct funding',
++					409
++				);
++		}
+ 		const sendRoute = sendRoutes({ node: n, channelsWithFunding, failure })[route];
+ 		if (sendRoute) return sendRoute(b, q);
+ 		const primariesRoute = primariesRoutes({
+@@ -1785,6 +1836,15 @@ export async function createPortableRuntime(options: any) {
  						fundingTxid: existing.txid
  					};
  				}
@@ -18,11 +95,106 @@ index b40709a..65052b6 100644
  				const headroom = Number.isSafeInteger(b.feeHeadroomSats)
  					? b.feeHeadroomSats
  					: 1000;
+@@ -1807,6 +1867,15 @@ export async function createPortableRuntime(options: any) {
+ 					createdAt: Date.now(),
+ 					address: typeof b.address === 'string' ? b.address : undefined,
+ 					envelope: b.request,
++					// Kept so a Lightning payment of the same invoice is refused
++					// after a restart, while this funding can still settle. Not
++					// paymentHash, which marks a row as a Lightning payment.
++					invoiceHash:
++						typeof b.paymentHash === 'string' ? b.paymentHash : undefined,
++					// Finds the engine's record of this funding when the reply
++					// that names its offer was never saved.
++					receiptHash:
++						typeof b.receiptHash === 'string' ? b.receiptHash : undefined,
+ 					description: String(b.description ?? '').slice(0, 300),
+ 					statusNote: 'Direct funding submitted.'
+ 				};
+@@ -1818,12 +1887,14 @@ export async function createPortableRuntime(options: any) {
+ 					throw error;
+ 				}
+ 				directFundingInFlight += 1;
++				let answered = false;
+ 				try {
+ 					const result = await n.sendDirectFunding({
+ 						request: b.request,
+ 						...(b.amountSats !== undefined ? { amountSats: b.amountSats } : {}),
+ 						feeHeadroomSats: headroom
+ 					});
++					answered = true;
+ 					row.offerId = result.offerId;
+ 					if (result.fundingTxid) {
+ 						row.txid = result.fundingTxid;
+@@ -1844,7 +1915,9 @@ export async function createPortableRuntime(options: any) {
+ 				} catch (error: any) {
+ 					// The engine rejects only before the witness leaves, so a throw
+ 					// means nothing of ours was spent. Say so and pass the refusal
+-					// on with its code intact.
++					// on with its code intact. A throw after it answered is the
++					// journal's, and the funding may be out: the row stays as saved.
++					if (answered) throw error;
+ 					row.status = 'failed';
+ 					row.statusNote = String(error?.message ?? 'Direct funding refused');
+ 					save('/wallet/activity.json', activity);
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
-index 066a47b..18a4b62 100644
+index 96ca94b..bb07315 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.cjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
-@@ -212557,6 +212557,12 @@ async function createPortableRuntime(options) {
+@@ -212215,9 +212215,27 @@ async function createPortableRuntime(options) {
+       for (const row of activity) {
+         if (!["pending", "uncertain"].includes(row.status)) continue;
+         if (row.method === "direct-funding") {
++          if (!row.offerId && directFundingInFlight > 0) continue;
+           fundings ?? (fundings = node.listDirectFundingPayments());
+-          const rec = fundings.find((f2) => f2.offerId === row.offerId);
+-          if (!rec) continue;
++          let receipt = row.receiptHash;
++          if (!row.offerId && !receipt) {
++            try {
++              receipt = decodeRequestEnvelope(row.envelope).receiptHash.toString("hex");
++            } catch {
++              receipt = void 0;
++            }
++          }
++          const rec = fundings.find(
++            (f2) => row.offerId ? f2.offerId === row.offerId : !!receipt && f2.receiptHash === receipt
++          );
++          if (!rec) {
++            if (!row.offerId && receipt) {
++              row.status = "failed";
++              row.statusNote = "The direct funding did not complete.";
++              changed = true;
++            }
++            continue;
++          }
+           const next = directFundingStatus(rec.status);
+           if (rec.fundingTxid && !row.txid) {
+             row.txid = rec.fundingTxid;
+@@ -212313,6 +212331,22 @@ async function createPortableRuntime(options) {
+         }
+       }
+     }
++    if (route === "POST /invoice/pay-safe" || route === "POST /invoice/pay-all") {
++      let hash2;
++      try {
++        hash2 = n2.decodeInvoice(b2.bolt11)?.paymentHash;
++      } catch {
++        hash2 = void 0;
++      }
++      if (hash2 && activity.some(
++        (row) => row.method === "direct-funding" && row.invoiceHash === hash2 && row.status !== "failed"
++      ))
++        failure(
++          "DUPLICATE_PAYMENT",
++          "This invoice is paid or still on its way by direct funding",
++          409
++        );
++    }
+     const sendRoute = (0, import_send_routes.sendRoutes)({ node: n2, channelsWithFunding, failure })[route];
+     if (sendRoute) return sendRoute(b2, q);
+     const primariesRoute = (0, import_primaries_routes.primariesRoutes)({
+@@ -212584,6 +212618,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -35,11 +207,101 @@ index 066a47b..18a4b62 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
+@@ -212604,6 +212644,13 @@ async function createPortableRuntime(options) {
+           createdAt: Date.now(),
+           address: typeof b2.address === "string" ? b2.address : void 0,
+           envelope: b2.request,
++          // Kept so a Lightning payment of the same invoice is refused
++          // after a restart, while this funding can still settle. Not
++          // paymentHash, which marks a row as a Lightning payment.
++          invoiceHash: typeof b2.paymentHash === "string" ? b2.paymentHash : void 0,
++          // Finds the engine's record of this funding when the reply
++          // that names its offer was never saved.
++          receiptHash: typeof b2.receiptHash === "string" ? b2.receiptHash : void 0,
+           description: String(b2.description ?? "").slice(0, 300),
+           statusNote: "Direct funding submitted."
+         };
+@@ -212615,12 +212662,14 @@ async function createPortableRuntime(options) {
+           throw error;
+         }
+         directFundingInFlight += 1;
++        let answered = false;
+         try {
+           const result = await n2.sendDirectFunding({
+             request: b2.request,
+             ...b2.amountSats !== void 0 ? { amountSats: b2.amountSats } : {},
+             feeHeadroomSats: headroom
+           });
++          answered = true;
+           row.offerId = result.offerId;
+           if (result.fundingTxid) {
+             row.txid = result.fundingTxid;
+@@ -212631,6 +212680,7 @@ async function createPortableRuntime(options) {
+           save("/wallet/activity.json", activity);
+           return { ...result, operationId: row.id, status: row.status };
+         } catch (error) {
++          if (answered) throw error;
+           row.status = "failed";
+           row.statusNote = String(error?.message ?? "Direct funding refused");
+           save("/wallet/activity.json", activity);
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
-index 158a8bc..f242013 100644
+index a11cb38..cab45ef 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.mjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
-@@ -212545,6 +212545,12 @@ async function createPortableRuntime(options) {
+@@ -212203,9 +212203,27 @@ async function createPortableRuntime(options) {
+       for (const row of activity) {
+         if (!["pending", "uncertain"].includes(row.status)) continue;
+         if (row.method === "direct-funding") {
++          if (!row.offerId && directFundingInFlight > 0) continue;
+           fundings ?? (fundings = node.listDirectFundingPayments());
+-          const rec = fundings.find((f2) => f2.offerId === row.offerId);
+-          if (!rec) continue;
++          let receipt = row.receiptHash;
++          if (!row.offerId && !receipt) {
++            try {
++              receipt = decodeRequestEnvelope(row.envelope).receiptHash.toString("hex");
++            } catch {
++              receipt = void 0;
++            }
++          }
++          const rec = fundings.find(
++            (f2) => row.offerId ? f2.offerId === row.offerId : !!receipt && f2.receiptHash === receipt
++          );
++          if (!rec) {
++            if (!row.offerId && receipt) {
++              row.status = "failed";
++              row.statusNote = "The direct funding did not complete.";
++              changed = true;
++            }
++            continue;
++          }
+           const next = directFundingStatus(rec.status);
+           if (rec.fundingTxid && !row.txid) {
+             row.txid = rec.fundingTxid;
+@@ -212301,6 +212319,22 @@ async function createPortableRuntime(options) {
+         }
+       }
+     }
++    if (route === "POST /invoice/pay-safe" || route === "POST /invoice/pay-all") {
++      let hash2;
++      try {
++        hash2 = n2.decodeInvoice(b2.bolt11)?.paymentHash;
++      } catch {
++        hash2 = void 0;
++      }
++      if (hash2 && activity.some(
++        (row) => row.method === "direct-funding" && row.invoiceHash === hash2 && row.status !== "failed"
++      ))
++        failure(
++          "DUPLICATE_PAYMENT",
++          "This invoice is paid or still on its way by direct funding",
++          409
++        );
++    }
+     const sendRoute = (0, import_send_routes.sendRoutes)({ node: n2, channelsWithFunding, failure })[route];
+     if (sendRoute) return sendRoute(b2, q);
+     const primariesRoute = (0, import_primaries_routes.primariesRoutes)({
+@@ -212572,6 +212606,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -52,3 +314,40 @@ index 158a8bc..f242013 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
+@@ -212592,6 +212632,13 @@ async function createPortableRuntime(options) {
+           createdAt: Date.now(),
+           address: typeof b2.address === "string" ? b2.address : void 0,
+           envelope: b2.request,
++          // Kept so a Lightning payment of the same invoice is refused
++          // after a restart, while this funding can still settle. Not
++          // paymentHash, which marks a row as a Lightning payment.
++          invoiceHash: typeof b2.paymentHash === "string" ? b2.paymentHash : void 0,
++          // Finds the engine's record of this funding when the reply
++          // that names its offer was never saved.
++          receiptHash: typeof b2.receiptHash === "string" ? b2.receiptHash : void 0,
+           description: String(b2.description ?? "").slice(0, 300),
+           statusNote: "Direct funding submitted."
+         };
+@@ -212603,12 +212650,14 @@ async function createPortableRuntime(options) {
+           throw error;
+         }
+         directFundingInFlight += 1;
++        let answered = false;
+         try {
+           const result = await n2.sendDirectFunding({
+             request: b2.request,
+             ...b2.amountSats !== void 0 ? { amountSats: b2.amountSats } : {},
+             feeHeadroomSats: headroom
+           });
++          answered = true;
+           row.offerId = result.offerId;
+           if (result.fundingTxid) {
+             row.txid = result.fundingTxid;
+@@ -212619,6 +212668,7 @@ async function createPortableRuntime(options) {
+           save("/wallet/activity.json", activity);
+           return { ...result, operationId: row.id, status: row.status };
+         } catch (error) {
++          if (answered) throw error;
+           row.status = "failed";
+           row.statusNote = String(error?.message ?? "Direct funding refused");
+           save("/wallet/activity.json", activity);
