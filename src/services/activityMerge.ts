@@ -96,14 +96,22 @@ export function mergeActivity(
   return kept.length ? shown.sort((a, b) => b.timestamp - a.timestamp) : shown;
 }
 
-/** Each transaction id among `rows`, with the rows that carry it. */
+/**
+ * What `row` carries its transaction as. A settled channel send is the
+ * paying side of a transaction the wallet can also receive, as when it pays
+ * its own saved address, so only another channel send repeats it.
+ */
+const carriedAs = (row: Activity): string =>
+  settledChannelSend(row) ? `channel-send:${row.txid}` : row.txid!;
+
+/** Each transaction among `rows`, as carried, with the rows that carry it. */
 function carriersOf(rows: readonly Activity[]): Map<string, Set<Activity>> {
   const carriers = new Map<string, Set<Activity>>();
   for (const row of rows) {
     if (!row.txid) continue;
-    const holding = carriers.get(row.txid);
+    const holding = carriers.get(carriedAs(row));
     if (holding) holding.add(row);
-    else carriers.set(row.txid, new Set([row]));
+    else carriers.set(carriedAs(row), new Set([row]));
   }
   return carriers;
 }
@@ -113,7 +121,7 @@ function carriedElsewhere(
   carriers: Map<string, Set<Activity>>,
   row: Activity,
 ): boolean {
-  const holding = row.txid ? carriers.get(row.txid) : undefined;
+  const holding = row.txid ? carriers.get(carriedAs(row)) : undefined;
   return !!holding && (holding.size > 1 || !holding.has(row));
 }
 

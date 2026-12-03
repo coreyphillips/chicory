@@ -242,6 +242,22 @@ describe('a channel send the engine has forgotten', () => {
     expect(mergeActivity([send, fundingRow], [fundingRow])).toEqual([send]);
   });
 
+  test('stays beside its receipt when it paid the wallet’s own saved address', () => {
+    const receipt: Activity = {
+      ...activityOf('received', 'completed', { seed: 24 }),
+      id: 'payment:own',
+      txid: funding.txid,
+    };
+    expect(mergeActivity([send, receipt], [receipt, fundingRow])).toEqual([
+      send,
+      receipt,
+    ]);
+    expect(mergeActivity([send, receipt], [send])).toEqual([send, receipt]);
+    // The same send cached under an earlier id still shows once.
+    const earlier = { ...send, id: 'channel-send:q1' };
+    expect(mergeActivity([earlier], [send, fundingRow])).toEqual([send]);
+  });
+
   test('claims nothing until it has settled', () => {
     const pending = { ...send, status: 'pending' as const };
     expect(mergeActivity([pending], [fundingRow])).toEqual([fundingRow]);
