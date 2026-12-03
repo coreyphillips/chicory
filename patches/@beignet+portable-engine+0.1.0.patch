@@ -19,10 +19,31 @@ index b40709a..65052b6 100644
  					? b.feeHeadroomSats
  					: 1000;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
-index 066a47b..18a4b62 100644
+index 066a47b..be24956 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.cjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
-@@ -212557,6 +212557,12 @@ async function createPortableRuntime(options) {
+@@ -208266,10 +208266,20 @@ var _BeignetNode = class _BeignetNode extends TypedEmitter {
+     return status;
+   }
+   channelSendStatusFromRecord(record2) {
++    let address12;
++    try {
++      const bitcoin46 = require_src2();
++      address12 = bitcoin46.address.fromOutputScript(
++        import_buffer.Buffer.from(record2.destinationScript, "hex"),
++        this.getBitcoinNetwork()
++      );
++    } catch {
++    }
+     return {
+       id: record2.id,
+       kind: "composite",
+       stage: record2.stage,
++      ...address12 ? { address: address12 } : {},
+       amountSats: Number(record2.amountSats),
+       feeSats: Number(record2.feeSats),
+       compositeId: record2.id,
+@@ -212557,6 +212567,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -36,10 +57,31 @@ index 066a47b..18a4b62 100644
          const row = {
            id: "submission:" + b2.requestId,
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
-index 158a8bc..f242013 100644
+index 158a8bc..0b24c9b 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.mjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
-@@ -212545,6 +212545,12 @@ async function createPortableRuntime(options) {
+@@ -208254,10 +208254,20 @@ var _BeignetNode = class _BeignetNode extends TypedEmitter {
+     return status;
+   }
+   channelSendStatusFromRecord(record2) {
++    let address12;
++    try {
++      const bitcoin46 = require_src2();
++      address12 = bitcoin46.address.fromOutputScript(
++        import_buffer.Buffer.from(record2.destinationScript, "hex"),
++        this.getBitcoinNetwork()
++      );
++    } catch {
++    }
+     return {
+       id: record2.id,
+       kind: "composite",
+       stage: record2.stage,
++      ...address12 ? { address: address12 } : {},
+       amountSats: Number(record2.amountSats),
+       feeSats: Number(record2.feeSats),
+       compositeId: record2.id,
+@@ -212545,6 +212555,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
