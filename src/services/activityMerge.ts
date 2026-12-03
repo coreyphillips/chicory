@@ -58,11 +58,21 @@ export function mergeActivity(
       ? was
       : row;
   });
+  // A send whose transaction the engine reports dropped did not settle, so
+  // it neither claims that transaction nor is put back over it.
+  const dropped = new Set(
+    read.flatMap(row => (row.dropped && row.txid ? [row.txid] : [])),
+  );
   const kept = known.filter(
-    row => (row.status === 'completed' || row.drain) && !byId.has(row.id),
+    row =>
+      (row.status === 'completed' || row.drain) &&
+      !byId.has(row.id) &&
+      !(settledChannelSend(row) && dropped.has(row.txid!)),
   );
   const both = [...out, ...kept];
-  const settled = both.filter(settledChannelSend);
+  const settled = both.filter(
+    row => settledChannelSend(row) && !dropped.has(row.txid!),
+  );
   const claimed = new Set(settled.map(row => `transaction:${row.txid}`));
   // The client that sent it shows its submission again once the engine's
   // record is gone, as it was when submitted, often still pending.
@@ -70,7 +80,9 @@ export function mergeActivity(
   const merged = settled.length
     ? both.filter(
         row =>
-          !claimed.has(row.id) &&
+          // A credit on it, as when the send paid the wallet's own
+          // address, is the other side of the payment and stays.
+          !(claimed.has(row.id) && row.kind !== 'received') &&
           !(
             row.id.startsWith('submission:') &&
             row.channelSend &&

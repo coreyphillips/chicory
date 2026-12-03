@@ -258,6 +258,24 @@ describe('a channel send the engine has forgotten', () => {
     expect(mergeActivity([earlier], [send, fundingRow])).toEqual([send]);
   });
 
+  test('stays beside a credit read on its transaction', () => {
+    const credit: Activity = { ...fundingRow, kind: 'received' };
+    expect(mergeActivity([send], [credit])).toEqual([credit, send]);
+  });
+
+  test('gives way to its transaction once the engine reports it dropped', () => {
+    const droppedRow: Activity = {
+      ...fundingRow,
+      status: 'failed',
+      dropped: true,
+    };
+    expect(mergeActivity([send], [droppedRow])).toEqual([droppedRow]);
+    expect(mergeActivity([send, fundingRow], [droppedRow])).toEqual([
+      droppedRow,
+    ]);
+    expect(mergeActivity([], [send, droppedRow])).toEqual([send, droppedRow]);
+  });
+
   test('claims nothing until it has settled', () => {
     const pending = { ...send, status: 'pending' as const };
     expect(mergeActivity([pending], [fundingRow])).toEqual([fundingRow]);
