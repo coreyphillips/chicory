@@ -357,6 +357,24 @@ describe('a Bitcoin request that names its amount, after a restart', () => {
     expect(heldRequest(request)).toBeNull();
   });
 
+  test('is held though its label spells a Lightning field, or the one it carries cannot be read', () => {
+    // The wallet core reads no invoice in either, and pays the address.
+    const paid = row('completed');
+    for (const spelling of [
+      `bitcoin:${ADDRESS}?amount=0.0001&label=Coffee?lightning=counter`,
+      `bitcoin:${ADDRESS}?amount=0.0001&lightning=broken`,
+    ]) {
+      clearHeldRequests();
+      expect(paymentHashOf(spelling)).toBeNull();
+      expect(heldRequest(spelling, [paid])).toEqual({
+        status: 'completed',
+        item: paid,
+      });
+      // The same request as the one without the field.
+      expect(heldRequest(request)).toEqual({ status: 'completed' });
+    }
+  });
+
   test('may be paid again when that payment failed', () => {
     expect(heldRequest(request, [row('failed')])).toBeNull();
     // A later attempt that landed holds it, whatever failed before.

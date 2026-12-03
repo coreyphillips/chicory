@@ -192,12 +192,15 @@ function hexOf(words: number[]): string {
  * in every spelling it accepts. A spelling the core pays and this missed
  * would be held with no payment hash, and no row of the history could let
  * it go. Text the core reads no invoice in, an offer or a damaged invoice,
- * is taken as written.
+ * is taken as written. A Bitcoin request the core reads with no Lightning
+ * field carries none: a `lightning=` inside its label is the label's, and a
+ * field the core cannot read is one it does not pay.
  */
 function invoiceIn(request: string): string | undefined {
   const parsed = parsePayment(request);
   const carried = parsed.kind === 'onchain' ? parsed.lightning : parsed;
   if (carried?.kind === 'bolt11') return carried.invoice;
+  if (parsed.kind === 'onchain' && !carried) return undefined;
   const text = normalizeRequest(request);
   return text.startsWith('ln') ? text : /[?&]lightning=([^&]+)/.exec(text)?.[1];
 }

@@ -995,6 +995,24 @@ describe('a paid request', () => {
       await act(async () => tree.unmount());
     });
 
+    // The wallet core reads no invoice in either, and would pay the address.
+    test.each([
+      ['its label spells a Lightning field', 'label=Coffee?lightning=counter'],
+      ['the Lightning field it carries cannot be read', 'lightning=broken'],
+    ])('paid, rests on its mark though %s', async (_, query) => {
+      const prepareSend = jest.fn().mockResolvedValue(quote());
+      const tree = await draw(
+        { prepareSend },
+        {
+          initialRequest: `bitcoin:bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq?amount=0.000042&${query}`,
+          activity: [sent('completed')],
+        },
+      );
+      restsOnPaid(tree);
+      expect(prepareSend).not.toHaveBeenCalled();
+      await act(async () => tree.unmount());
+    });
+
     test('still on its way, lands on the held ring and is never reviewed', async () => {
       const prepareSend = jest.fn().mockResolvedValue(quote());
       const tree = await draw(
