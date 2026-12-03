@@ -1,5 +1,5 @@
 diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
-index b40709a..83e6add 100644
+index b40709a..2e77b8a 100644
 --- a/node_modules/@beignet/portable-engine/portable/runtime.ts
 +++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
 @@ -1758,6 +1758,15 @@ export async function createPortableRuntime(options: any) {
@@ -39,7 +39,7 @@ index b40709a..83e6add 100644
  					row.offerId = result.offerId;
  					if (result.fundingTxid) {
  						row.txid = result.fundingTxid;
-@@ -1815,11 +1828,15 @@ export async function createPortableRuntime(options: any) {
+@@ -1815,12 +1828,24 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  					return { ...result, operationId: row.id, status: row.status };
  				} catch (error: any) {
@@ -49,6 +49,7 @@ index b40709a..83e6add 100644
 -					// on with its code intact.
 -					row.status = 'failed';
 -					row.statusNote = String(error?.message ?? 'Direct funding refused');
+-					save('/wallet/activity.json', activity);
 +					// on with its code intact. A throw from saving its answer comes
 +					// after, and the row keeps that answer and the offer id that
 +					// reconcile follows after a reopen.
@@ -56,11 +57,20 @@ index b40709a..83e6add 100644
 +						row.status = 'failed';
 +						row.statusNote = String(error?.message ?? 'Direct funding refused');
 +					}
- 					save('/wallet/activity.json', activity);
++					try {
++						save('/wallet/activity.json', activity);
++					} catch {
++						// The outcome below holds whether or not the row saved.
++					}
++					// A storage error can carry a code of its own, which the client
++					// would take for a refusal.
++					if (answered)
++						failure('RESULT_UNCERTAIN', 'The wallet could not save the direct funding result');
  					throw error;
  				} finally {
+ 					directFundingInFlight -= 1;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
-index 066a47b..b7617ba 100644
+index 066a47b..061672d 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.cjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
 @@ -212557,6 +212557,12 @@ async function createPortableRuntime(options) {
@@ -95,21 +105,28 @@ index 066a47b..b7617ba 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -212604,8 +212612,10 @@ async function createPortableRuntime(options) {
+@@ -212604,9 +212612,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
 -          row.status = "failed";
 -          row.statusNote = String(error?.message ?? "Direct funding refused");
+-          save("/wallet/activity.json", activity);
 +          if (!answered) {
 +            row.status = "failed";
 +            row.statusNote = String(error?.message ?? "Direct funding refused");
 +          }
-           save("/wallet/activity.json", activity);
++          try {
++            save("/wallet/activity.json", activity);
++          } catch {
++          }
++          if (answered)
++            failure("RESULT_UNCERTAIN", "The wallet could not save the direct funding result");
            throw error;
          } finally {
+           directFundingInFlight -= 1;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
-index 158a8bc..9e029db 100644
+index 158a8bc..0861478 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.mjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
 @@ -212545,6 +212545,12 @@ async function createPortableRuntime(options) {
@@ -144,16 +161,23 @@ index 158a8bc..9e029db 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -212592,8 +212600,10 @@ async function createPortableRuntime(options) {
+@@ -212592,9 +212600,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
 -          row.status = "failed";
 -          row.statusNote = String(error?.message ?? "Direct funding refused");
+-          save("/wallet/activity.json", activity);
 +          if (!answered) {
 +            row.status = "failed";
 +            row.statusNote = String(error?.message ?? "Direct funding refused");
 +          }
-           save("/wallet/activity.json", activity);
++          try {
++            save("/wallet/activity.json", activity);
++          } catch {
++          }
++          if (answered)
++            failure("RESULT_UNCERTAIN", "The wallet could not save the direct funding result");
            throw error;
          } finally {
+           directFundingInFlight -= 1;

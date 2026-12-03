@@ -5,10 +5,10 @@ import {
 
 /**
  * The runtime saves the engine's answer to a direct funding once the engine
- * has signed it. A storage error from that save is thrown without a code,
- * like any other throw of the volume, so it must not read as a refusal from
- * before the witness left: the payer would be told to pay the address while
- * the funding can still settle.
+ * has signed it, and reports a failed save as RESULT_UNCERTAIN, which is also
+ * what an uncoded throw becomes. It must not read as a refusal from before the
+ * witness left: the payer would be told to pay the address while the funding
+ * can still settle.
  */
 const PRIMARY = DEFAULT_PRIMARY_URI.split('@')[0];
 const ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
