@@ -278,6 +278,14 @@ const WORDS: Record<ScanPurpose, ScanWords> = {
     detected: copy.scan.detected,
     invalid: copy.scan.invalid,
   },
+  controller: {
+    title: 'Scan Umbrel pairing code',
+    privacy: 'Scan the code shown in Chicory on Umbrel.',
+    noCamera: 'Camera unavailable',
+    missingHint: 'Choose a pairing QR image or paste the code from Umbrel.',
+    detected: 'Pairing code found',
+    invalid: 'Scan the pairing code shown in Chicory on Umbrel.',
+  },
   primary: {
     title: copy.scan.primaryTitle,
     privacy: copy.scan.primaryPrivacy,
@@ -1287,10 +1295,24 @@ export function Scanner({
       const codes = await TurboModuleRegistry.getEnforcing<QrImagePicker>(
         'ChicoryQrImage',
       ).pick();
-      if (mounted.current)
-        setImageResult(
-          codes === null ? 'cancelled' : onePayable(codes, IMAGE_WORDS),
-        );
+      if (!mounted.current) return;
+      if (codes === null) {
+        setImageResult('cancelled');
+      } else if (purpose === 'controller') {
+        const unique = [
+          ...new Set(codes.map(code => code.trim()).filter(Boolean)),
+        ];
+        if (unique.length !== 1) {
+          setImageResult({
+            reason: 'Choose an image containing one Umbrel pairing code.',
+          });
+        } else {
+          const reason = validationError(unique[0]);
+          setImageResult(reason ? { reason } : { value: unique[0] });
+        }
+      } else {
+        setImageResult(onePayable(codes, IMAGE_WORDS));
+      }
     } catch {
       if (mounted.current)
         setImageResult({ reason: copy.scan.unreadableImage });
@@ -1501,7 +1523,7 @@ export function Scanner({
           reduced={reduced}
           refused={pasteRefused}
         />
-        {purpose === 'payment' ? (
+        {purpose === 'payment' || purpose === 'controller' ? (
           <Whisper
             enabled={!!imageRefused.reason}
             label={imageRefused.reason || copy.scan.chooseImage}

@@ -1,3 +1,4 @@
+import { WalletLocationContext } from '../../components/WalletLocationContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -66,6 +67,7 @@ export function SendScene({
   // while it still holds, owes nothing more for it: it is felt once across
   // both. While the wallet is still opening the gate stays open and Send
   // waits for the live read instead, so nothing is felt then.
+  const readOnly = React.useContext(WalletLocationContext)?.readOnly;
   const gated = stale && !opening;
   const wallet = snapshot.wallet.id;
   useEffect(() => {
@@ -131,7 +133,7 @@ export function SendScene({
               client={client}
               initialRequest={prefill}
               source={source}
-              disabled={gated}
+              disabled={gated || readOnly}
               opening={opening}
               primaryConnected={anyPrimaryConnected(snapshot)}
               primaryExpected={primaryExpected}

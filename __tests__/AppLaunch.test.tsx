@@ -52,7 +52,9 @@ let records: Map<string, string>;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  records = new Map();
+  records = new Map([
+    ['com.chicory.wallet.location', JSON.stringify({ mode: 'phone' })],
+  ]);
   jest
     .mocked(Keychain.getGenericPassword)
     .mockImplementation(async options =>
@@ -113,7 +115,7 @@ test('an enabled lock holds the wallet back until it is unlocked', async () => {
     });
     // The lock screen shows, and nothing about the wallet is on it or
     // spoken from it.
-    expect(activePhase(tree)).toBe('locked');
+    expect(tree.root.findAllByType(LockScreen)).toHaveLength(1);
     expect(meaning(tree)).toContain('Locked');
     expect(meaning(tree)).not.toContain('My saved wallet');
     // A long press can summon a whisper here too.
@@ -214,7 +216,7 @@ test('a refused unlock keeps the wallet closed and says so', async () => {
     await act(async () => {
       await label(tree, 'Unlock')!.props.onPress();
     });
-    expect(activePhase(tree)).toBe('locked');
+    expect(tree.root.findAllByType(LockScreen)).toHaveLength(1);
     expect(meaning(tree)).toContain('stays locked until this is confirmed');
     expect(opened).not.toHaveBeenCalled();
   } finally {

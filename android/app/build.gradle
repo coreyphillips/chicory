@@ -218,6 +218,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("org.unifiedpush.android:connector:3.3.6")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
@@ -228,6 +229,7 @@ dependencies {
     // The tag Receive presents is read in a unit test as a phone reads one,
     // since no emulator has an NFC radio: ./gradlew :app:testDebugUnitTest
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }
 
 // Package the dedicated native fixture only when explicitly requested.

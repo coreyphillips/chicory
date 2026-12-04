@@ -478,7 +478,7 @@ function PrimaryPanel({
  * It draws nothing in its row until the phone has said what it offers, so
  * a phone with Face ID never flashes the line for a phone with none.
  */
-const AppLockRow = memo(function AppLockLine({
+export const AppLockRow = memo(function AppLockLine({
   edge,
   step,
 }: {

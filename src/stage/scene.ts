@@ -11,7 +11,7 @@ export type Point = { x: number; y: number };
  * follow: a payment request, a primary node's address, or the Bitcoin
  * address Settings empties the wallet to.
  */
-export type ScanPurpose = 'payment' | 'primary' | 'address';
+export type ScanPurpose = 'payment' | 'primary' | 'address' | 'controller';
 
 /** How a payment or settings scan received its request. */
 export type ScanSource = 'camera' | 'clipboard' | 'photo' | 'tap';

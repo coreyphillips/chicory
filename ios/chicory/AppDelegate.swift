@@ -28,7 +28,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     } catch {
       fatalError("Could not exclude wallet state from stale system backups.")
     }
+    ReceiptNotificationDelegate.shared.start()
     return true
+  }
+
+  func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    ReceiptNotificationDelegate.shared.registered(deviceToken)
+  }
+
+  func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    ReceiptNotificationDelegate.shared.registrationFailed()
   }
 
   func application(
@@ -56,6 +65,7 @@ class ChicorySceneDelegate: UIResponder, UIWindowSceneDelegate {
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     guard let windowScene = scene as? UIWindowScene else { return }
+    if let response = connectionOptions.notificationResponse { ReceiptNotificationDelegate.shared.tapped(response) }
     let delegate = ReactNativeDelegate()
     delegate.dependencyProvider = RCTAppDependencyProvider()
     let factory = RCTReactNativeFactory(delegate: delegate)

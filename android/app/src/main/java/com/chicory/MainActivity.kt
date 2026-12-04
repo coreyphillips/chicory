@@ -26,6 +26,7 @@ class MainActivity : ReactActivity() {
     } else {
       paymentIntent(intent)
     }
+    if (savedInstanceState == null && !fromRecents) ReceiptAlerts.handleTap(this, launch)
     setIntent(launch)
     super.onCreate(savedInstanceState)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -56,6 +57,7 @@ class MainActivity : ReactActivity() {
    */
   override fun onNewIntent(intent: Intent) {
     val payment = paymentIntent(intent)
+    ReceiptAlerts.handleTap(this, payment)
     setIntent(payment)
     super.onNewIntent(payment)
   }
