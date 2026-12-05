@@ -104,13 +104,15 @@ function RemoteCanvas({
     () => controllerWallet(profile, transport, () => spend.current),
     [profile, transport],
   );
-  const read = useRef<() => Promise<void>>(async () => {});
+  const read = useRef<(manual?: boolean) => Promise<void>>(async () => {});
   const refresh = useCallback(() => read.current(), []);
+  const manualRefresh = useCallback(() => read.current(true), []);
   const [resuming, setResuming] = useState(true);
   const stale = useStale(lastRead);
   useBackHandler(snapshot ? 'wallet' : 'offline');
 
   useEffect(() => {
+    setRefreshing(false);
     if (!active) {
       spend.current = false;
       setResuming(true);
@@ -121,7 +123,6 @@ function RemoteCanvas({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();
     async function update() {
-      setRefreshing(true);
       try {
         const grant = await controllerStatus(profile, transport, abort.signal);
         if (!current) return;
@@ -159,7 +160,9 @@ function RemoteCanvas({
         }
       }
     }
-    function poll() {
+    function poll(manual = false) {
+      // A pull may join a background read already in progress.
+      if (manual) setRefreshing(true);
       if (pending) return pending;
       clearTimeout(timer);
       pending = update().finally(() => {
@@ -282,7 +285,11 @@ function RemoteCanvas({
         {error ? (
           <>
             <Message>{error}</Message>
-            <Button label="Reconnect" busy={refreshing} onPress={refresh} />
+            <Button
+              label="Reconnect"
+              busy={refreshing}
+              onPress={manualRefresh}
+            />
           </>
         ) : (
           <ActivityIndicator color={colors.primary} />
@@ -333,7 +340,7 @@ function RemoteCanvas({
               connecting: false,
               refreshing,
               refresh,
-              manualRefresh: refresh,
+              manualRefresh,
               disconnect: unavailable,
               switchNetwork: unavailable,
               eraseDevice: unavailable,

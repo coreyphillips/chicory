@@ -1,4 +1,5 @@
 import React from 'react';
+import { RefreshControl } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -38,7 +39,7 @@ test.each(['approved', 'pending'])(
   },
 );
 
-test('a fresh remote wallet read uses the phone clock and ages out while the next read is pending', async () => {
+test('paired Settings polls quietly, ages a pending read on the phone clock, and shows a manual pull', async () => {
   jest.useFakeTimers();
   const snapshot = await new DemoWalletClient().snapshot();
   snapshot.wallet = {
@@ -47,10 +48,16 @@ test('a fresh remote wallet read uses the phone clock and ages out while the nex
     network: profile.network,
   };
   snapshot.updatedAt = Date.now() - 60_000;
+  let finishRead!: (value: typeof snapshot) => void;
   const nextRead = jest
     .fn()
     .mockResolvedValueOnce(snapshot)
-    .mockImplementation(() => new Promise(() => {}));
+    .mockImplementation(
+      () =>
+        new Promise(resolve => {
+          finishRead = resolve;
+        }),
+    );
   const transport = {
     request: jest.fn(async command =>
       command.op === 'status' ? status : nextRead(),
@@ -78,10 +85,27 @@ test('a fresh remote wallet read uses the phone clock and ages out while the nex
     const canvas = () => tree!.root.findByType(Canvas);
     expect(canvas().props.stale).toBe(false);
     expect(canvas().props.snapshot.updatedAt).toBe(snapshot.updatedAt);
+    const settings = tree!.root
+      .findAllByProps({ accessibilityLabel: 'Settings' })
+      .find(item => typeof item.props.onPress === 'function')!;
+    await act(async () => settings.props.onPress());
+    const pull = () => tree!.root.findByType(RefreshControl);
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(46_000);
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+    expect(nextRead).toHaveBeenCalledTimes(2);
+    expect(pull().props.refreshing).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(36_000);
     });
     expect(canvas().props.stale).toBe(true);
+    await act(async () => {
+      pull().props.onRefresh();
+    });
+    expect(pull().props.refreshing).toBe(true);
+    expect(nextRead).toHaveBeenCalledTimes(2);
+    await act(async () => finishRead(snapshot));
+    expect(pull().props.refreshing).toBe(false);
   } finally {
     await act(async () => tree?.unmount());
     connection.mockRestore();
