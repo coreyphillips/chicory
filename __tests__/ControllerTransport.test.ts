@@ -118,3 +118,16 @@ it('rebinds on the next connection after a native dial failure', async () => {
   expect(native.bind).toHaveBeenCalledTimes(2);
   await session.close();
 });
+
+it('returns an interrupted read even if its native stream is still closing', async () => {
+  const native = peer({ ok: true, result: {} });
+  native.read.mockImplementation(() => new Promise(() => {}));
+  native.closeConnection.mockImplementation(() => new Promise(() => {}));
+  const session = createControllerTransport(target, native);
+  const signal = new AbortController();
+  const reading = session.request({ op: 'status' }, signal.signal);
+  signal.abort();
+  await expect(reading).rejects.toMatchObject({ code: 'CONTROLLER_OFFLINE' });
+  expect(native.closeConnection).toHaveBeenCalledTimes(1);
+  await session.close();
+});

@@ -21,6 +21,7 @@ import { WhisperProvider } from '../../glyphs/Whisper';
 import { newControllerNotes } from '../../services/controllerNotes';
 import { Scanner } from '../../components/Scanner';
 import { LockScreen } from '../../scenes/phases/Locked';
+import { Opening } from '../phases/Opening';
 import {
   createControllerTransport,
   generateControllerKey,
@@ -62,9 +63,15 @@ export function ControllerPage({
     </SafeAreaView>
   );
 }
-export function Message({ children }: React.PropsWithChildren) {
+export function Message({
+  children,
+  announce = false,
+}: React.PropsWithChildren<{ announce?: boolean }>) {
   return (
-    <Text style={styles.body} accessibilityLiveRegion="polite">
+    <Text
+      style={styles.body}
+      accessibilityLiveRegion={announce ? 'polite' : 'none'}
+    >
       {children}
     </Text>
   );
@@ -201,7 +208,7 @@ export function Pairing({
     <ControllerPage title="Pair with Umbrel">
       {approved ? (
         <>
-          <Message>
+          <Message announce>
             {saveError || 'Saving your approved pairing on this phone...'}
           </Message>
           {saveError && (
@@ -212,24 +219,41 @@ export function Pairing({
           )}
         </>
       ) : error ? (
-        <Message>{error}</Message>
+        <Message announce>{error}</Message>
       ) : (
         <>
-          <Message>
-            {code
-              ? 'Compare this code with the one in Chicory on Umbrel. Approve this phone there if both match.'
-              : 'Connecting to your Umbrel wallet...'}
-          </Message>
           {code ? (
-            <Text selectable style={styles.title}>
-              {code}
-            </Text>
+            <>
+              <Message>
+                Compare these six digits with the code in Chicory on Umbrel. If
+                they match, approve this phone there.
+              </Message>
+              <View style={styles.codePanel}>
+                <Text
+                  selectable
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.5}
+                  accessibilityRole="text"
+                  accessibilityLiveRegion="polite"
+                  accessibilityLabel={
+                    'Pairing code ' + code.split('').join(' ')
+                  }
+                  style={styles.pairingCode}
+                >
+                  {code}
+                </Text>
+              </View>
+            </>
           ) : (
-            <ActivityIndicator color={colors.primary} />
+            <View style={styles.pairingProgress}>
+              <ActivityIndicator color={colors.primary} />
+              <Message announce>Connecting to your Umbrel wallet…</Message>
+            </View>
           )}
-          <Message>
-            {profile.network} · {profile.walletId}
-          </Message>
+          <Text selectable style={styles.pairingIdentity}>
+            {profile.network + ' · ' + profile.walletId}
+          </Text>
           <Message>Existing funds stay in your phone wallet.</Message>
         </>
       )}
@@ -414,10 +438,15 @@ export function WalletLocationGate({
       </View>
     );
   }
-  if (lock.checking) return <View style={styles.page} />;
+  const opening = (
+    <WhisperProvider>
+      <Opening known={false} />
+    </WhisperProvider>
+  );
+  if (lock.checking) return opening;
   if (lock.locked) return lockScreen;
   if (!saved) {
-    if (!error) return <View style={styles.page} />;
+    if (!error) return opening;
     return (
       <ControllerPage title="Opening Chicory">
         <Message>{error}</Message>
@@ -429,11 +458,23 @@ export function WalletLocationGate({
           }}
         />
         <Button
-          label="Use wallet on this phone"
+          label="Settings"
           secondary
-          onPress={() => {
-            select({ mode: 'phone' }).catch(e => setError(problem(e)));
-          }}
+          onPress={() =>
+            Alert.alert(
+              'Wallet settings',
+              'You can retry the saved wallet location or replace it with the wallet on this phone.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Use wallet on this phone',
+                  onPress: () => {
+                    select({ mode: 'phone' }).catch(e => setError(problem(e)));
+                  },
+                },
+              ],
+            )
+          }
         />
       </ControllerPage>
     );
@@ -463,5 +504,24 @@ const styles = StyleSheet.create({
     padding: space.xl,
   },
   title: { ...type.title, color: colors.text },
+  codePanel: {
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    padding: space.md,
+  },
+  pairingCode: {
+    ...type.amountDetail,
+    color: colors.text,
+    letterSpacing: 2,
+    textAlign: 'center',
+  },
+  pairingIdentity: { ...type.caption, color: colors.muted },
+  pairingProgress: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: space.sm,
+  },
   body: { ...type.body, color: colors.muted },
 });

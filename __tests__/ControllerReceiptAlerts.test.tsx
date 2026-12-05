@@ -141,6 +141,48 @@ it('opts an existing Android subscription in and removes its details after a los
   expect(bridge.disable).not.toHaveBeenCalled();
 });
 
+it('waits for host capabilities before showing Android provider setup', async () => {
+  const os = Platform.OS;
+  Platform.OS = 'android';
+  function Preferences({ available }: { available?: boolean }) {
+    const alerts = useControllerReceiptAlerts({ scope, send, onOpenActivity });
+    return (
+      <ControllerPreferences
+        name="Kitchen wallet"
+        network="regtest"
+        available={available}
+        supportsDetails={false}
+        alerts={alerts}
+      />
+    );
+  }
+  try {
+    await act(async () => {
+      root = create(<Preferences />);
+    });
+    expect(JSON.stringify(root.toJSON())).toContain(
+      'Checking notification support on Umbrel',
+    );
+    expect(JSON.stringify(root.toJSON())).not.toContain(
+      'to set up Android payment notifications',
+    );
+    await act(async () => root.update(<Preferences available={false} />));
+    expect(JSON.stringify(root.toJSON())).toContain(
+      'Paired phones to set up Android payment notifications',
+    );
+    await act(async () => root.update(<Preferences available />));
+    const row = root.root
+      .findAllByType(ToggleRow)
+      .find(
+        item =>
+          item.props.accessibilityLabel === 'Incoming payment notifications',
+      );
+    expect(row?.props.value).toBe(false);
+  } finally {
+    Platform.OS = os;
+  }
+});
+
 it('exposes the preview switch only to an enrolled Android phone with support, and always allows turning it off', async () => {
   const os = Platform.OS;
   Platform.OS = 'android';

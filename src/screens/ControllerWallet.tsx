@@ -5,16 +5,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Platform,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { Alert, Platform, StyleSheet, View } from 'react-native';
 import type { WalletSnapshot } from '@beignet/wallet-core';
 import { WhisperProvider } from '../glyphs/Whisper';
 import { Button } from '../components/ui';
+import { copy } from '../design/copy';
 import { WalletLocationContext } from '../components/WalletLocationContext';
 import { WalletNotesProvider } from '../scenes/activity/WalletNotes';
 import { useAppActive } from '../scenes/home/useAppActive';
@@ -46,7 +41,16 @@ import {
 } from '../stage/StageContext';
 import { useStale } from '../stage/Stage';
 import { colors } from '../theme';
+import { OpeningWallet } from '../scenes/phases/Loading';
+import { Opening } from '../scenes/phases/Opening';
+import {
+  clearControllerSnapshot,
+  loadControllerSnapshot,
+  saveControllerSnapshot,
+} from '../services/controllerSnapshot';
 import { ControllerPreferences } from '../scenes/settings/ControllerPreferences';
+import { HubItem } from '../scenes/settings/hub';
+import { Link, Note } from '../scenes/settings/ui';
 import {
   ControllerPage,
   Message,
@@ -72,7 +76,11 @@ export function ControllerWallet(props: Props) {
   return (
     <StageProvider value={stage}>
       <WhisperProvider>
-        {transport ? <RemoteCanvas {...props} transport={transport} /> : null}
+        {transport ? (
+          <RemoteCanvas {...props} transport={transport} />
+        ) : (
+          <Opening network={props.profile.network} />
+        )}
       </WhisperProvider>
     </StageProvider>
   );
@@ -109,7 +117,28 @@ function RemoteCanvas({
   const manualRefresh = useCallback(() => read.current(true), []);
   const [resuming, setResuming] = useState(true);
   const stale = useStale(lastRead);
-  useBackHandler(snapshot ? 'wallet' : 'offline');
+  const cacheBlocked = useRef(false);
+  const restored = useRef(false);
+  const removing = useRef(false);
+  useBackHandler(
+    snapshot || state.scene.name === 'settings' ? 'wallet' : 'offline',
+  );
+
+  useEffect(() => {
+    if (!active || cacheBlocked.current || restored.current) return;
+    let current = true;
+    loadControllerSnapshot(profile)
+      .then(cached => {
+        if (!current) return;
+        restored.current = true;
+        if (cached && !cacheBlocked.current)
+          setSnapshot(previous => previous ?? cached);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [active, profile]);
 
   useEffect(() => {
     setRefreshing(false);
@@ -125,22 +154,25 @@ function RemoteCanvas({
     async function update() {
       try {
         const grant = await controllerStatus(profile, transport, abort.signal);
-        if (!current) return;
+        if (!current || removing.current) return;
         if (grant.state !== 'approved')
           throw Object.assign(
             new Error('Approve this phone in Chicory on Umbrel.'),
             { code: 'DEVICE_NOT_PAIRED' },
           );
+        if (!grant.permissions?.spend) spend.current = false;
+        setStatus(grant);
         // Measure the live request on the phone so host clock skew cannot disable it.
         const requestedAt = Date.now();
-        const next = await client.snapshot();
-        if (!current) return;
-        setStatus(grant);
+        const next = await client.snapshot(abort.signal);
+        if (!current || removing.current) return;
+        cacheBlocked.current = false;
         setSnapshot(next);
+        saveControllerSnapshot(profile, next)?.catch(() => {});
         setLastRead(requestedAt);
         setError('');
       } catch (e) {
-        if (!current) return;
+        if (!current || removing.current) return;
         spend.current = false;
         if (
           [
@@ -149,6 +181,9 @@ function RemoteCanvas({
             'SCOPE_MISMATCH',
           ].includes((e as { code?: string })?.code || '')
         ) {
+          cacheBlocked.current = true;
+          clearControllerSnapshot(profile).catch(() => {});
+          setLastRead(undefined);
           setStatus(undefined);
           setSnapshot(undefined);
         }
@@ -181,8 +216,14 @@ function RemoteCanvas({
     };
   }, [profile, active, client, transport]);
 
-  const live = active && !resuming && !stale && !error && !!snapshot;
-  spend.current = live && status?.permissions?.spend === true;
+  const live =
+    active &&
+    !resuming &&
+    !stale &&
+    !error &&
+    lastRead !== undefined &&
+    !!snapshot;
+  spend.current = live && !forgetting && status?.permissions?.spend === true;
   const scope = controllerScope(profile);
   const notes = useMemo(() => controllerNotes(profile), [profile]);
   useEffect(() => notes.close, [notes]);
@@ -220,7 +261,9 @@ function RemoteCanvas({
         !!status.notifications.vapidPublicKey;
 
   async function remove(remote: boolean) {
-    if (forgetting) return;
+    if (removing.current) return;
+    removing.current = true;
+    spend.current = false;
     setForgetError('');
     setForgetting(true);
     try {
@@ -230,12 +273,15 @@ function RemoteCanvas({
           walletId: profile.walletId,
           network: profile.network,
         });
+      cacheBlocked.current = true;
+      await clearControllerSnapshot(profile);
       await forgetControllerAlerts(scope);
       notes.erase();
       await forget();
     } catch (e) {
       setForgetError(problem(e));
     } finally {
+      removing.current = false;
       setForgetting(false);
     }
   }
@@ -263,91 +309,121 @@ function RemoteCanvas({
   }
   const locationControls = (
     <>
-      <Button
-        label="Use wallet on this phone"
-        secondary
-        onPress={choose}
-        disabled={forgetting}
-      />
-      <Button
-        label="Forget pairing"
-        variant="ghost"
-        onPress={confirmRemoval}
-        busy={forgetting}
-      />
-      {forgetError ? <Message>{forgetError}</Message> : null}
+      <View>
+        <HubItem edge="first" step={7}>
+          <Link
+            label="Use wallet on this phone"
+            glyph="wallet"
+            tone="steam"
+            onPress={choose}
+            disabled={forgetting}
+          />
+        </HubItem>
+        <HubItem edge="last" step={8}>
+          <Link
+            label="Forget pairing"
+            glyph="unplug"
+            tone="radish"
+            onPress={confirmRemoval}
+            busy={forgetting}
+          />
+        </HubItem>
+      </View>
+      {forgetError ? <Note tone="error">{forgetError}</Note> : null}
     </>
   );
-  if (!snapshot)
+  const settings = (
+    <ControllerPreferences
+      name={status?.name || profile.name}
+      network={profile.network}
+      canSpend={status?.permissions?.spend}
+      available={status?.state === 'approved' ? !!available : undefined}
+      supportsDetails={status?.notifications?.receiptDetails === true}
+      alerts={alerts}
+    >
+      {locationControls}
+    </ControllerPreferences>
+  );
+  if (!snapshot) {
+    if (!active)
+      return <View style={styles.cover} accessibilityLabel="Chicory" />;
+    if (state.scene.name === 'settings') {
+      return (
+        <ControllerPage title={copy.settings.title}>
+          {settings}
+          <Button label="Close" secondary onPress={stage.actions.back} />
+        </ControllerPage>
+      );
+    }
+    if (!error)
+      return (
+        <OpeningWallet
+          name={profile.name}
+          network={profile.network}
+          onSettings={stage.actions.openSettings}
+        />
+      );
     return (
       <ControllerPage title={profile.name}>
-        <Message>{'Umbrel · ' + profile.network}</Message>
-        {error ? (
-          <>
-            <Message>{error}</Message>
-            <Button
-              label="Reconnect"
-              busy={refreshing}
-              onPress={manualRefresh}
-            />
-          </>
-        ) : (
-          <ActivityIndicator color={colors.primary} />
-        )}
-        {locationControls}
+        <Message>{error}</Message>
+        <Button label="Reconnect" busy={refreshing} onPress={manualRefresh} />
+        <Button
+          label="Settings"
+          secondary
+          onPress={stage.actions.openSettings}
+        />
       </ControllerPage>
     );
+  }
   return (
     <WalletLocationContext.Provider
       value={{
         choose,
-        settings: (
-          <ControllerPreferences
-            name={status?.name || profile.name}
-            network={profile.network}
-            canSpend={!!status?.permissions?.spend}
-            available={!!available}
-            supportsDetails={status?.notifications?.receiptDetails === true}
-            alerts={alerts}
-          >
-            {locationControls}
-          </ControllerPreferences>
-        ),
+        settings,
         readOnly: !status?.permissions?.spend,
         label: error
           ? 'Umbrel offline'
-          : status?.permissions?.spend
+          : !status
+          ? 'Connecting to Umbrel'
+          : status.permissions?.spend
           ? 'Umbrel'
           : 'Umbrel · View and receive',
       }}
     >
       <View style={styles.flex}>
-        <WalletNotesProvider
-          wallet={{ network: profile.network, id: scope }}
-          open={notes.open}
-          activity={snapshot.activity}
+        <View
+          style={styles.flex}
+          accessibilityElementsHidden={!active}
+          importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
         >
-          <Canvas
-            scene={state.scene}
-            overlay={state.overlay}
-            client={client}
-            snapshot={snapshot}
-            view={view}
-            stale={!live}
-            backup={null}
-            session={{
-              error,
-              switchError: '',
-              connecting: false,
-              refreshing,
-              refresh,
-              manualRefresh,
-              disconnect: unavailable,
-              switchNetwork: unavailable,
-              eraseDevice: unavailable,
-            }}
-          />
-        </WalletNotesProvider>
+          <WalletNotesProvider
+            wallet={{ network: profile.network, id: scope }}
+            open={notes.open}
+            activity={snapshot.activity}
+          >
+            <Canvas
+              scene={state.scene}
+              overlay={state.overlay}
+              client={client}
+              snapshot={snapshot}
+              view={view}
+              stale={!live}
+              backup={null}
+              session={{
+                error,
+                switchError: '',
+                connecting: !lastRead && !error,
+                resuming: resuming && !error,
+                refreshing,
+                refresh,
+                manualRefresh,
+                disconnect: unavailable,
+                switchNetwork: unavailable,
+                eraseDevice: unavailable,
+              }}
+            />
+          </WalletNotesProvider>
+        </View>
         {!active && <View style={styles.cover} accessibilityLabel="Chicory" />}
       </View>
     </WalletLocationContext.Provider>

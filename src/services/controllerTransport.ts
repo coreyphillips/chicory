@@ -303,7 +303,9 @@ export function createControllerTransport(
           failedDial = undefined;
           native.closeEndpoint(stale).catch(() => {});
         }
-        if (native) await native.closeConnection(id).catch(() => {});
+        // Closing a suspended native stream must not hold onto a reply or defeat
+        // its timeout. Every request owns a separate connection handle.
+        if (native) native.closeConnection(id).catch(() => {});
       }
     },
     async close() {

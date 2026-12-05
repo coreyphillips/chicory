@@ -1,12 +1,19 @@
 import React from 'react';
-import { Platform } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Glyph } from '../../design/glyphs';
-import { ROW_GLYPH, ToggleRow } from './hub';
-import { useAccent, useGlyphSize } from './ui';
-import { Button } from '../../components/ui';
-import type { useControllerReceiptAlerts } from '../../services/controllerReceiptAlerts';
 import { AppLockRow } from '../../screens/Settings';
-import { Message } from './WalletLocation';
+import type { useControllerReceiptAlerts } from '../../services/controllerReceiptAlerts';
+import { space } from '../../theme';
+import { GroupHeader, ROW_GLYPH, ToggleRow } from './hub';
+import {
+  accentFor,
+  Line,
+  Note,
+  Section,
+  SettingsNetwork,
+  testNetwork,
+  useGlyphSize,
+} from './ui';
 
 export function ControllerPreferences({
   name,
@@ -19,57 +26,64 @@ export function ControllerPreferences({
 }: React.PropsWithChildren<{
   name: string;
   network: string;
-  canSpend: boolean;
-  available: boolean;
+  canSpend?: boolean;
+  available?: boolean;
   supportsDetails: boolean;
   alerts: ReturnType<typeof useControllerReceiptAlerts>;
 }>) {
-  const { accent } = useAccent();
+  const { accent } = accentFor(testNetwork(network));
   const glyphSize = useGlyphSize(ROW_GLYPH);
+  const android = Platform.OS === 'android';
+  const showPreviewSwitch =
+    android && alerts.enabled && (supportsDetails || alerts.showDetails);
+  const busy = alerts.busy || alerts.changingDetails;
   return (
-    <>
-      <Message>{name + ' on Umbrel · ' + network}</Message>
-      <Message>
-        {canSpend
-          ? 'This phone can send and receive payments.'
-          : 'This phone can view activity and receive payments. Enable spending on Umbrel to send.'}
-      </Message>
-      <Message>
-        Manage recovery, primaries and channels in Chicory on Umbrel.
-      </Message>
-      <AppLockRow edge="only" step={0} />
-      {available || alerts.enabled ? (
-        <Button
-          secondary
-          busy={alerts.busy}
-          disabled={alerts.changingDetails}
-          label={
-            alerts.enabled
-              ? 'Turn off incoming payment notifications'
-              : 'Enable incoming payment notifications'
-          }
-          onPress={() => {
-            alerts.toggle();
-          }}
-        />
-      ) : (
-        <Message>
-          Incoming payment notifications need a push provider on Umbrel.
-        </Message>
-      )}
-      {alerts.enabled && !alerts.error && (
-        <Message>
-          {alerts.ready
-            ? 'Umbrel confirmed notifications for this phone.'
-            : 'Finishing setup. Keep Chicory open until Umbrel confirms.'}
-        </Message>
-      )}
-      {Platform.OS === 'android' &&
-        alerts.enabled &&
-        (supportsDetails || alerts.showDetails) && (
+    <SettingsNetwork network={network}>
+      <View>
+        <Section title={name} glyph="wallet">
+          <Line label="Wallet location" value={'Umbrel · ' + network} />
+          <Line
+            label="Phone access"
+            value={
+              canSpend === undefined
+                ? 'Checking access…'
+                : canSpend
+                ? 'Send and receive'
+                : 'View and receive'
+            }
+          />
+        </Section>
+        <GroupHeader title="This phone" step={1} />
+        <AppLockRow edge="only" step={2} />
+        <GroupHeader title="Notifications" step={3} />
+        {available || alerts.enabled ? (
           <ToggleRow
-            edge="only"
-            step={0}
+            edge={showPreviewSwitch ? 'first' : 'only'}
+            step={4}
+            glyph={<Glyph name="inflow" size={glyphSize} color={accent} />}
+            label={
+              alerts.enabled
+                ? 'Incoming payment notifications'
+                : 'Enable incoming payment notifications'
+            }
+            accessibilityLabel="Incoming payment notifications"
+            value={alerts.enabled}
+            disabled={busy}
+            onValueChange={() => alerts.toggle()}
+          />
+        ) : (
+          <Note>
+            {available === undefined
+              ? 'Checking notification support on Umbrel…'
+              : android
+              ? 'In Chicory on Umbrel, open Settings, then Paired phones to set up Android payment notifications.'
+              : 'Configure an iPhone notification provider on Umbrel to receive payment alerts.'}
+          </Note>
+        )}
+        {showPreviewSwitch && (
+          <ToggleRow
+            edge="last"
+            step={5}
             glyph={
               <Glyph
                 name={alerts.showDetails ? 'eye' : 'eyeOff'}
@@ -80,21 +94,36 @@ export function ControllerPreferences({
             label="Show payment details in notifications"
             accessibilityLabel="Show payment details in notifications"
             value={alerts.showDetails}
-            disabled={alerts.busy || alerts.changingDetails}
+            disabled={busy}
             onValueChange={alerts.setShowDetails}
           />
         )}
-      {Platform.OS === 'android' &&
-        alerts.enabled &&
-        available &&
-        !supportsDetails && (
-          <Message>
+        {alerts.error ? (
+          <Note tone="error">{alerts.error}</Note>
+        ) : (
+          alerts.enabled && (
+            <Note tone={alerts.ready ? 'success' : 'pending'}>
+              {alerts.ready
+                ? 'Umbrel confirmed notifications for this phone.'
+                : 'Finishing setup. Keep Chicory open until Umbrel confirms.'}
+            </Note>
+          )
+        )}
+        {android && alerts.enabled && available && !supportsDetails && (
+          <Note>
             Update Chicory on Umbrel to show amounts and payment types in
             notifications.
-          </Message>
+          </Note>
         )}
-      {alerts.error ? <Message>{alerts.error}</Message> : null}
-      {children}
-    </>
+        {children && (
+          <>
+            <GroupHeader title="Wallet connection" step={6} />
+            <View style={styles.actions}>{children}</View>
+          </>
+        )}
+      </View>
+    </SettingsNetwork>
   );
 }
+
+const styles = StyleSheet.create({ actions: { gap: space.sm } });

@@ -60,15 +60,18 @@ export function controllerWallet(
   profile: ControllerProfile,
   transport: ControllerTransport,
   canSpend: () => boolean,
-): WalletAdapter {
-  function action<T>(name: string, args: unknown[]) {
-    return transport.request<T>({
-      op: 'wallet',
-      walletId: profile.walletId,
-      network: profile.network,
-      action: name,
-      args,
-    });
+): WalletAdapter & { snapshot(signal?: AbortSignal): Promise<WalletSnapshot> } {
+  function action<T>(name: string, args: unknown[], signal?: AbortSignal) {
+    return transport.request<T>(
+      {
+        op: 'wallet',
+        walletId: profile.walletId,
+        network: profile.network,
+        action: name,
+        args,
+      },
+      signal,
+    );
   }
   function spend() {
     if (!canSpend())
@@ -86,8 +89,8 @@ export function controllerWallet(
     selectWallet() {
       throw new Error('Pair the wallet you want to open on Umbrel.');
     },
-    async snapshot() {
-      const snapshot = await action<WalletSnapshot>('snapshot', []);
+    async snapshot(signal?: AbortSignal) {
+      const snapshot = await action<WalletSnapshot>('snapshot', [], signal);
       if (
         snapshot?.wallet?.id !== profile.walletId ||
         snapshot.wallet.network !== profile.network

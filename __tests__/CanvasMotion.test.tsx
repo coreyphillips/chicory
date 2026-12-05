@@ -961,6 +961,31 @@ describe('the canvas', () => {
     await act(async () => tree.unmount());
   });
 
+  test('screen readers reach only the foreground layer when Settings and its scanner open', async () => {
+    const tree = await render(<OnCanvas />);
+    const settingsModal = () =>
+      byTestID(tree, 'slot-settings')[0].props.accessibilityViewIsModal;
+    const walletHidden = () =>
+      host(panes(tree).canvas).props.importantForAccessibility;
+    expect(settingsModal()).toBe(false);
+    expect(walletHidden()).toBe('auto');
+    await act(async () => stage.actions.openSettings());
+    expect(settingsModal()).toBe(true);
+    expect(walletHidden()).toBe('no-hide-descendants');
+    await act(async () => stage.actions.openScan());
+    expect(settingsModal()).toBe(false);
+    expect(walletHidden()).toBe('no-hide-descendants');
+    expect(host(settingsParts(tree).pane).props.importantForAccessibility).toBe(
+      'no-hide-descendants',
+    );
+    await act(async () => stage.dispatch({ type: 'back' }));
+    expect(settingsModal()).toBe(true);
+    await act(async () => stage.actions.back());
+    expect(settingsModal()).toBe(false);
+    expect(walletHidden()).toBe('auto');
+    await act(async () => tree.unmount());
+  });
+
   test('the cog spins out as the close spins in, and turns as Settings covers the canvas', async () => {
     const tree = await render(<OnCanvas />);
     // The canvas's own corner is the first drawn; the turn is on its root

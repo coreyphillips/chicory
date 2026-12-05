@@ -234,6 +234,8 @@ test('Settings pairs directly, resumes Umbrel on launch and returns to the exist
     expect(open).not.toHaveBeenCalled();
     expect(preferences).not.toHaveBeenCalled();
 
+    expect(button(tree, 'Use wallet on this phone')).toBeUndefined();
+    await act(async () => button(tree, 'Settings').props.onPress());
     await act(async () => {
       button(tree, 'Use wallet on this phone').props.onPress();
     });

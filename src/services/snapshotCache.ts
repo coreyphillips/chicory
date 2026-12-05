@@ -121,7 +121,12 @@ export async function saveCachedSnapshot(
   }
 }
 
-export async function clearCachedSnapshot(): Promise<void> {
+export async function clearCachedSnapshot(walletId?: string): Promise<void> {
+  if (walletId !== undefined) {
+    lastSaved.delete(walletId);
+    await Keychain.resetGenericPassword({ service: serviceFor(walletId) });
+    return;
+  }
   lastSaved.clear();
   await Keychain.resetGenericPassword({ service: SERVICE }).catch(() => {});
   const services = await Keychain.getAllGenericPasswordServices().catch(

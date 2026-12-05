@@ -76,14 +76,17 @@ export function OpeningWallet({
   name,
   network,
   onDisconnect,
+  onSettings,
   tile,
 }: {
   name?: string;
   network: Network;
-  onDisconnect: () => void;
   /** The shield tile of a recovery phrase still to save, if one is. */
   tile?: ReactNode;
-}) {
+} & (
+  | { onDisconnect: () => void; onSettings?: () => void }
+  | { onSettings: () => void; onDisconnect?: () => void }
+)) {
   const { reduced } = useMotionPrefs();
   // Taken once, as the page mounts; a hand-off is only good for one arrival.
   const [origin] = useState(takeHandOff);
@@ -141,10 +144,10 @@ export function OpeningWallet({
       </View>
       <View style={[styles.corner, { top: insets.top }]}>
         <GlyphButton
-          glyph="lock"
+          glyph={onSettings ? 'cog' : 'lock'}
           size={SIZES.cog}
-          label={copy.phase.lockDevice}
-          onPress={onDisconnect}
+          label={onSettings ? copy.phase.settings : copy.phase.lockDevice}
+          onPress={onSettings ?? onDisconnect}
         />
       </View>
       <View
