@@ -1,5 +1,5 @@
 import 'react-native-url-polyfill/auto';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -17,7 +17,7 @@ import { loadHapticsPreference } from './src/services/hapticsPreference';
 import { loadAutoPayPreference } from './src/services/autoPayPreference';
 import { useReducedMotion } from './src/services/motion';
 import { useAppLock } from './src/services/useAppLock';
-import { usePaymentLinks } from './src/services/links';
+import { PaymentLaunchContext, usePaymentLinks } from './src/services/links';
 import { derivePhase, phaseInput } from './src/stage/phase';
 import { tabOf } from './src/stage/scene';
 import { Stage } from './src/stage/Stage';
@@ -31,13 +31,16 @@ import type { ControllerProfile } from './src/services/controllerSelection';
 import { WalletLocationGate } from './src/scenes/settings/WalletLocation';
 import { ControllerWallet } from './src/screens/ControllerWallet';
 import { WalletLocationContext } from './src/components/WalletLocationContext';
-import { Button } from './src/components/ui';
 
 function WalletApp({
   choose,
   lock,
+  resumeUmbrel,
+  pairingOpen,
 }: {
   choose: () => void;
+  resumeUmbrel?: () => void;
+  pairingOpen: boolean;
   lock: ReturnType<typeof useAppLock>;
 }) {
   // A terminal can start the app. Apply the phone's saved preference before
@@ -73,7 +76,8 @@ function WalletApp({
     [dispatch, responders],
   );
   usePaymentLinks(
-    autoPayLoaded &&
+    !pairingOpen &&
+      autoPayLoaded &&
       !lock.checking &&
       !lock.locked &&
       !!session.walletId &&
@@ -83,15 +87,9 @@ function WalletApp({
 
   const phase = derivePhase(phaseInput(lock, session));
   return (
-    <WalletLocationContext.Provider value={{ choose }}>
+    <WalletLocationContext.Provider value={{ choose, resumeUmbrel }}>
       <StageProvider value={stage}>
         <Stage phase={phase} session={session} onUnlock={lock.prompt} />
-        {(phase.kind === 'offline' ||
-          phase.kind === 'saved' ||
-          phase.kind === 'welcome' ||
-          phase.kind === 'picker') && (
-          <Button label="Choose wallet" secondary onPress={choose} />
-        )}
       </StageProvider>
     </WalletLocationContext.Provider>
   );
@@ -118,8 +116,20 @@ function Root({ children }: { children: React.ReactNode }) {
   );
 }
 
-function renderPhone(choose: () => void, lock: ReturnType<typeof useAppLock>) {
-  return <WalletApp choose={choose} lock={lock} />;
+function renderPhone(
+  choose: () => void,
+  lock: ReturnType<typeof useAppLock>,
+  resumeUmbrel: (() => void) | undefined,
+  pairingOpen: boolean,
+) {
+  return (
+    <WalletApp
+      choose={choose}
+      lock={lock}
+      resumeUmbrel={resumeUmbrel}
+      pairingOpen={pairingOpen}
+    />
+  );
 }
 function renderController(
   profile: ControllerProfile,
@@ -137,12 +147,18 @@ function renderController(
 }
 
 export default function App() {
+  const launch = useRef(false);
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
         <ToastProvider>
           <Root>
-            <WalletLocationGate phone={renderPhone} umbrel={renderController} />
+            <PaymentLaunchContext.Provider value={launch}>
+              <WalletLocationGate
+                phone={renderPhone}
+                umbrel={renderController}
+              />
+            </PaymentLaunchContext.Provider>
           </Root>
         </ToastProvider>
       </SafeAreaProvider>

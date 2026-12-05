@@ -11,15 +11,17 @@ export interface ControllerProfile extends ControllerTarget {
   notes?: { file: string; key: string };
 }
 export interface WalletLocation {
-  mode: 'phone' | 'umbrel' | 'choose';
+  mode: 'phone' | 'umbrel';
   profile?: ControllerProfile;
 }
 const service = 'com.chicory.wallet.location';
 
 export async function loadWalletLocation(): Promise<WalletLocation> {
   const saved = await Keychain.getGenericPassword({ service });
-  if (!saved) return { mode: 'choose' };
-  const value = JSON.parse(saved.password) as WalletLocation;
+  if (!saved) return { mode: 'phone' };
+  const value = JSON.parse(saved.password) as Omit<WalletLocation, 'mode'> & {
+    mode: WalletLocation['mode'] | 'choose';
+  };
   const p = value?.profile;
   if (
     !['phone', 'umbrel', 'choose'].includes(value?.mode) ||
@@ -47,7 +49,8 @@ export async function loadWalletLocation(): Promise<WalletLocation> {
   ) {
     throw new Error('The saved wallet location could not be read.');
   }
-  return value;
+  // Earlier builds saved 'choose' when the owner forgot a pairing.
+  return { ...value, mode: value.mode === 'choose' ? 'phone' : value.mode };
 }
 
 export async function saveWalletLocation(value: WalletLocation) {

@@ -21,6 +21,7 @@ import { SceneSlot } from '../src/stage/panes/SceneSlot';
 import { meaning } from '../test-support/query';
 import { activePhase } from '../test-support/scene';
 
+const LOCATION = 'com.chicory.wallet.location';
 const SESSION = 'com.beignet.wallet.last-session';
 const LOCK = 'com.beignet.wallet.lock';
 const GUARD = 'com.beignet.wallet.lock-guard';
@@ -52,9 +53,7 @@ let records: Map<string, string>;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  records = new Map([
-    ['com.chicory.wallet.location', JSON.stringify({ mode: 'phone' })],
-  ]);
+  records = new Map();
   jest
     .mocked(Keychain.getGenericPassword)
     .mockImplementation(async options =>
@@ -225,34 +224,47 @@ test('a refused unlock keeps the wallet closed and says so', async () => {
   }
 });
 
-test('with no lock set the app opens straight into its wallet', async () => {
-  records.set(
-    SESSION,
-    JSON.stringify({
-      mode: 'device',
-      network: 'regtest',
-      walletId: 'saved-regtest',
-      locked: false,
-    }),
-  );
-  jest
-    .spyOn(DeviceWallet, 'openDeviceWallet')
-    .mockResolvedValue(deviceClient());
-  jest
-    .spyOn(DeviceWallet, 'loadDevicePreferences')
-    .mockResolvedValue(defaultPreferences());
-  let tree!: ReactTestRenderer;
-  try {
-    await act(async () => {
-      tree = create(<App />);
-    });
-    expect(text(tree)).not.toContain('Chicory is locked.');
-    expect(meaning(tree)).toContain('Total balance');
-  } finally {
-    await act(async () => tree?.unmount());
-    jest.restoreAllMocks();
-  }
-});
+test.each([
+  ['an existing installation without a pairing preference', undefined],
+  ['a saved phone selection', { mode: 'phone' }],
+  ['the old wallet chooser', { mode: 'choose' }],
+])(
+  '%s opens straight into the saved local wallet',
+  async (_case, selection) => {
+    if (selection) records.set(LOCATION, JSON.stringify(selection));
+    records.set(
+      SESSION,
+      JSON.stringify({
+        mode: 'device',
+        network: 'regtest',
+        walletId: 'saved-regtest',
+        locked: false,
+      }),
+    );
+    jest
+      .spyOn(DeviceWallet, 'openDeviceWallet')
+      .mockResolvedValue(deviceClient());
+    jest
+      .spyOn(DeviceWallet, 'loadDevicePreferences')
+      .mockResolvedValue(defaultPreferences());
+    let tree!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        tree = create(<App />);
+      });
+      expect(text(tree)).not.toContain('Chicory is locked.');
+      expect(meaning(tree)).toContain('Total balance');
+      expect(tree.root.findByType(Canvas).props.snapshot.wallet.id).toBe(
+        'saved-regtest',
+      );
+      expect(label(tree, 'Scan Umbrel pairing code')).toBeUndefined();
+      expect(label(tree, 'Choose wallet')).toBeUndefined();
+    } finally {
+      await act(async () => tree?.unmount());
+      jest.restoreAllMocks();
+    }
+  },
+);
 
 test('a saved wallet that fails to open offers itself back, not first-run setup', async () => {
   records.set(
@@ -284,6 +296,8 @@ test('a saved wallet that fails to open offers itself back, not first-run setup'
     expect(shown).not.toContain('Bitcoin, with less to think about.');
     expect(label(tree, 'Open device wallet')).toBeDefined();
     expect(label(tree, 'Explore a preview')).toBeUndefined();
+    expect(label(tree, 'Choose wallet')).toBeUndefined();
+    expect(label(tree, 'Scan Umbrel pairing code')).toBeUndefined();
   } finally {
     await act(async () => tree?.unmount());
     jest.restoreAllMocks();

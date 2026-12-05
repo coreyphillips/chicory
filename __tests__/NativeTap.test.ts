@@ -206,9 +206,12 @@ describe('a tag Android hands to the app', () => {
     expect(delegate).toMatch(
       /public fun unloadApp\(\) \{[\s\S]*?reactSurface\?\.stop\(\)/,
     );
-    const links = read('src', 'services', 'links.ts');
-    expect(links).toMatch(
-      /Platform\.OS === 'android' \? consumedHere\.current : initialConsumed/,
+    const app = read('App.tsx');
+    expect(app).toMatch(
+      /<PaymentLaunchContext.Provider value=\{launch\}>\s*<WalletLocationGate\b/,
+    );
+    expect(read('src', 'services', 'links.ts')).toContain(
+      'useContext(PaymentLaunchContext)',
     );
   });
 

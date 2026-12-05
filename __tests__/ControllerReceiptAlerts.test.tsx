@@ -1,9 +1,15 @@
 import React from 'react';
-import { AppState, NativeModules } from 'react-native';
+import {
+  AppState,
+  DeviceEventEmitter,
+  NativeModules,
+  Platform,
+} from 'react-native';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import {
   forgetControllerAlerts,
   useControllerReceiptAlerts,
+  useDiscardControllerReceiptTaps,
   type ReceiptSubscription,
 } from '../src/services/controllerReceiptAlerts';
 
@@ -189,4 +195,38 @@ it('hands a stored receipt tap to Activity once the paired session is available'
   expect(onOpenActivity).not.toHaveBeenCalled();
   await act(async () => root.update(<Probe selected={scope} />));
   expect(onOpenActivity).toHaveBeenCalledTimes(1);
+});
+
+it('consumes receipt taps in the selected phone wallet without changing the subscription', async () => {
+  const os = Platform.OS;
+  Platform.OS = 'android';
+  try {
+    let pending = true;
+    bridge.read.mockImplementation(async () => {
+      const result = { ...snapshot, tap: pending };
+      pending = false;
+      return result;
+    });
+    function Phone({ paired }: { paired: string | null }) {
+      useDiscardControllerReceiptTaps(paired);
+      return null;
+    }
+    await act(async () => {
+      root = create(<Phone paired={null} />);
+    });
+    expect(bridge.read).not.toHaveBeenCalled();
+    await act(async () => root.update(<Phone paired={scope} />));
+    expect(pending).toBe(false);
+    pending = true;
+    await act(async () => DeviceEventEmitter.emit('ChicoryReceiptChanged'));
+    expect(pending).toBe(false);
+    expect(bridge.read.mock.calls).toEqual([[scope], [scope]]);
+    expect(bridge.resume).not.toHaveBeenCalled();
+    expect(bridge.disable).not.toHaveBeenCalled();
+    await act(async () => root.update(<Probe selected={scope} />));
+    expect(onOpenActivity).not.toHaveBeenCalled();
+  } finally {
+    Platform.OS = os;
+    bridge.read.mockImplementation(async () => snapshot);
+  }
 });

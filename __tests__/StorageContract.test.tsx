@@ -61,9 +61,7 @@ function service(name: string | undefined) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  records = new Map([
-    ['com.chicory.wallet.location', JSON.stringify({ mode: 'phone' })],
-  ]);
+  records = new Map();
   log = [];
   const prefs = defaultPreferences();
   prefs.legacyNetwork = null;

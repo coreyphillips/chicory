@@ -131,7 +131,7 @@ The store listing lives in `fastlane/metadata/android/en-US`, which IzzyOnDroid 
 
 ## Incoming payment notifications from Umbrel
 
-Pair the phone with the Umbrel wallet, then open its Settings in Chicory and enable incoming payment notifications. The host needs an enabled delivery provider. The alert opens Activity after unlock and pairing verification. Payment details load from Umbrel over iroh. The push body contains a generic prompt. Its timing and the delivery address are visible to the push service.
+Pair the phone with the Umbrel wallet, then open its Settings in Chicory and enable incoming payment notifications. The host needs an enabled delivery provider. With the Umbrel wallet selected, the alert opens Activity after unlock and pairing verification. With the phone wallet selected, tapping an alert leaves that wallet open and clears the receipt tap. Payment details load from Umbrel over iroh. The push body contains a generic prompt. Its timing and the delivery address are visible to the push service.
 
 On iOS, enable Push Notifications for the app identifier and sign the app with a matching provisioning profile. The app target sets `CHICORY_APS_ENVIRONMENT` to `development` for Debug and `production` for Release. Override the value when the signing profile uses a different environment. The sender needs credentials authorized for the bundle identifier and matching APNs environment. Keep provider signing keys on the sender. [Apple registration guide](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns)
 

@@ -16,26 +16,31 @@ function label(tree: ReactTestRenderer, value: string) {
     .find(item => typeof item.props.onPress === 'function')!;
 }
 
-test('a fresh install chooses the wallet location before opening a device wallet', async () => {
+test('a first launch follows the original on-device onboarding flow', async () => {
   jest.mocked(Keychain.getGenericPassword).mockResolvedValue(false);
-  const open = jest.spyOn(DeviceWallet, 'openDeviceWallet');
-  const prefs = jest.spyOn(DeviceWallet, 'loadDevicePreferences');
   let tree!: ReactTestRenderer;
-  try {
-    await act(async () => {
-      tree = create(<App />);
-    });
-    expect(label(tree, 'Scan Umbrel pairing code')).toBeDefined();
-    expect(label(tree, 'Use wallet on this phone')).toBeDefined();
-    expect(open).not.toHaveBeenCalled();
-    expect(prefs).not.toHaveBeenCalled();
-  } finally {
-    await act(async () => {
-      tree.unmount();
-    });
-    open.mockRestore();
-    prefs.mockRestore();
-  }
+  await act(async () => {
+    tree = create(<App />);
+  });
+  // The wallet runs on this phone. There is no second option and no sample to
+  // look at instead, so there is no question, and the launch screen asks none.
+  expect(activePhase(tree)).toBe('welcome');
+  const first = JSON.stringify(tree.toJSON());
+  expect(first).not.toContain('On this device');
+  expect(first).not.toContain('Connect a host');
+  expect(first).not.toContain('Choose your wallet');
+  expect(label(tree, 'Scan Umbrel pairing code')).toBeUndefined();
+  expect(label(tree, 'Choose wallet')).toBeUndefined();
+  expect(first).not.toContain('preview');
+  expect(first).not.toContain('SAMPLE FUNDS');
+  expect(label(tree, 'Explore a preview')).toBeUndefined();
+  // What it does offer is the two ways back in when the open did not work.
+  expect(label(tree, 'Try again')).toBeDefined();
+  expect(label(tree, 'Restore from recovery phrase')).toBeDefined();
+  expect(label(tree, 'Network settings')).toBeDefined();
+  await act(async () => {
+    tree.unmount();
+  });
 });
 
 /**
@@ -61,9 +66,7 @@ async function twoWallets() {
   preferences.legacyNetwork = null;
   preferences.selectedNetwork = 'regtest';
   jest.mocked(Keychain.getGenericPassword).mockImplementation(async options =>
-    options?.service === 'com.chicory.wallet.location'
-      ? ({ password: JSON.stringify({ mode: 'phone' }) } as never)
-      : options?.service === 'com.beignet.wallet.last-session'
+    options?.service === 'com.beignet.wallet.last-session'
       ? ({
           service: 'test',
           username: 'beignet-session',
@@ -180,10 +183,9 @@ test('a wallet chosen in the picker locks while its engine starts', async () => 
     expect(activePhase(tree)).toBe('saved');
     const sessions = jest
       .mocked(Keychain.setGenericPassword)
-      .mock.calls.filter(([, , options]) =>
-        options?.service === 'com.chicory.wallet.location'
-          ? ({ password: JSON.stringify({ mode: 'phone' }) } as never)
-          : options?.service === 'com.beignet.wallet.last-session',
+      .mock.calls.filter(
+        ([, , options]) =>
+          options?.service === 'com.beignet.wallet.last-session',
       )
       .map(([, value]) => JSON.parse(value));
     expect(sessions[sessions.length - 1]).toEqual({
@@ -211,13 +213,7 @@ test('a wallet chosen in the picker locks while its engine starts', async () => 
 });
 
 test('network switching waits for local engine closure before opening a different wallet namespace', async () => {
-  jest
-    .mocked(Keychain.getGenericPassword)
-    .mockImplementation(async options =>
-      options?.service === 'com.chicory.wallet.location'
-        ? ({ password: JSON.stringify({ mode: 'phone' }) } as never)
-        : false,
-    );
+  jest.mocked(Keychain.getGenericPassword).mockResolvedValue(false);
   const preferences = defaultPreferences();
   preferences.legacyNetwork = null;
   const target = {
@@ -310,9 +306,7 @@ test('a paid or abandoned request never greets the next Send, and a code scanned
   preferences.legacyNetwork = null;
   preferences.selectedNetwork = 'regtest';
   jest.mocked(Keychain.getGenericPassword).mockImplementation(async options =>
-    options?.service === 'com.chicory.wallet.location'
-      ? ({ password: JSON.stringify({ mode: 'phone' }) } as never)
-      : options?.service === 'com.beignet.wallet.last-session'
+    options?.service === 'com.beignet.wallet.last-session'
       ? ({
           password: JSON.stringify({
             mode: 'device',

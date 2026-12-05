@@ -13,6 +13,8 @@ import { sats } from './shared';
 export const settings = {
   /** What a screen reader calls the Settings scene, and its title. */
   title: 'Settings',
+  scanUmbrel: 'Scan Umbrel pairing code',
+  resumeUmbrel: 'Open paired Umbrel wallet',
   /** Said of a test network wherever one can be chosen. */
   testNetwork: (network: string) =>
     `${network} is a test network. Its coins have no value.`,

@@ -89,7 +89,7 @@ function RemoteCanvas({
   forget,
 }: Props & { transport: ControllerTransport }) {
   const stage = useStage();
-  const { actions, dispatch, responders, state } = stage;
+  const { dispatch, responders, state } = stage;
   const view = useCanvasView();
   const active = useAppActive();
   const [status, setStatus] = useState<ControllerStatus>();
@@ -130,11 +130,13 @@ function RemoteCanvas({
             new Error('Approve this phone in Chicory on Umbrel.'),
             { code: 'DEVICE_NOT_PAIRED' },
           );
+        // Measure the live request on the phone so host clock skew cannot disable it.
+        const requestedAt = Date.now();
         const next = await client.snapshot();
         if (!current) return;
         setStatus(grant);
         setSnapshot(next);
-        setLastRead(Math.min(next.updatedAt, Date.now()));
+        setLastRead(requestedAt);
         setError('');
       } catch (e) {
         if (!current) return;
@@ -193,9 +195,9 @@ function RemoteCanvas({
     [profile, transport],
   );
   const onOpenActivity = useCallback(() => {
-    actions.openActivity();
+    dispatch({ type: 'receipt' });
     refresh();
-  }, [actions, refresh]);
+  }, [dispatch, refresh]);
   const alerts = useControllerReceiptAlerts({
     scope: status?.state === 'approved' ? scope : null,
     vapidKey: status?.notifications?.vapidPublicKey,
@@ -259,7 +261,7 @@ function RemoteCanvas({
   const locationControls = (
     <>
       <Button
-        label="Choose wallet"
+        label="Use wallet on this phone"
         secondary
         onPress={choose}
         disabled={forgetting}

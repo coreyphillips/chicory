@@ -6,10 +6,6 @@ import * as Keychain from 'react-native-keychain';
 import { DemoWalletClient, EmbeddedWalletClient } from '@beignet/wallet-core';
 import type { WalletSnapshot } from '@beignet/wallet-core';
 import App from '../App';
-
-jest.mock('../src/services/controllerSelection', () => ({
-  loadWalletLocation: jest.fn(async () => ({ mode: 'phone' })),
-}));
 import { Scanner } from '../src/components/Scanner';
 import { copy } from '../src/design/copy';
 import * as DeviceWallet from '../src/embedded/client';

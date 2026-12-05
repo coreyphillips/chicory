@@ -35,6 +35,7 @@ export async function controllerStatus(
     !status ||
     status.walletId !== profile.walletId ||
     status.network !== profile.network ||
+    typeof status.name !== 'string' ||
     (status.state !== 'approved' && status.state !== 'pending') ||
     (status.state === 'approved' &&
       typeof status.permissions?.spend !== 'boolean')

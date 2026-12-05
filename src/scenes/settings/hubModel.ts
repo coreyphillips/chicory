@@ -32,6 +32,7 @@ export type HubRow =
   | 'recovery'
   | 'primary'
   | 'network'
+  | 'umbrel'
   | 'applock'
   | 'haptics'
   | 'autopay'
@@ -76,6 +77,7 @@ export interface HubEntry {
 export interface HubShape {
   /** The recovery phrase is still to be saved, so it leads the page. */
   lead: boolean;
+  umbrel?: boolean;
   /** The engine can empty the wallet to an address. */
   drain: boolean;
   /** This phone can erase its wallets (device mode). */
@@ -101,9 +103,12 @@ export const HUB_LANDS =
 export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
   switch (group) {
     case 'wallet':
-      return shape.lead
-        ? ['primary', 'network']
-        : ['recovery', 'primary', 'network'];
+      return [
+        ...(shape.lead ? [] : (['recovery'] as const)),
+        'primary',
+        'network',
+        ...(shape.umbrel ? (['umbrel'] as const) : []),
+      ];
     case 'phone':
       return ['applock', 'haptics', 'autopay'];
     case 'funds':

@@ -8,7 +8,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { Button } from '../../components/ui';
 import { WalletLocationContext } from '../../components/WalletLocationContext';
 import { copy } from '../../design/copy';
 import { palette } from '../../design/palette';
@@ -185,31 +184,24 @@ export function SettingsLayer({
               </Note>
             ) : null}
             {location?.settings ?? (
-              <>
-                {location && (
-                  <Button
-                    label="Choose wallet"
-                    secondary
-                    onPress={location.choose}
-                  />
-                )}
-                <SettingsScreen
-                  snapshot={snapshot}
-                  client={client}
-                  switchError={session.switchError}
-                  onRefresh={session.manualRefresh}
-                  onRead={session.refresh}
-                  onNetwork={session.switchNetwork}
-                  onErase={session.eraseDevice}
-                  backupPending={backup?.pending}
-                  onBackupSaved={backup?.onSaved}
-                  unit={view.unit}
-                  symbol={view.symbol}
-                  connecting={session.connecting}
-                  refreshing={session.refreshing}
-                  stale={stale}
-                />
-              </>
+              <SettingsScreen
+                onScanUmbrel={location?.choose}
+                onResumeUmbrel={location?.resumeUmbrel}
+                snapshot={snapshot}
+                client={client}
+                switchError={session.switchError}
+                onRefresh={session.manualRefresh}
+                onRead={session.refresh}
+                onNetwork={session.switchNetwork}
+                onErase={session.eraseDevice}
+                backupPending={backup?.pending}
+                onBackupSaved={backup?.onSaved}
+                unit={view.unit}
+                symbol={view.symbol}
+                connecting={session.connecting}
+                refreshing={session.refreshing}
+                stale={stale}
+              />
             )}
           </View>
         </SceneSlot>

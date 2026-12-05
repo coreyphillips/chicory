@@ -1,6 +1,6 @@
 # Chicory
 
-A Bitcoin wallet for Android and iOS that puts Lightning first. Choose a wallet on your phone or pair Chicory with your own Umbrel wallet over iroh. In phone mode, Beignet runs on the device and encrypts wallet data using a key held in the phone's secure storage. In paired mode, Beignet and the wallet keys stay on Umbrel. There is no account and no analytics.
+A Bitcoin wallet for Android and iOS that puts Lightning first. Chicory opens your phone wallet. You can also pair with your own Umbrel wallet over iroh from Settings. In phone mode, Beignet runs on the device and encrypts wallet data using a key held in the phone's secure storage. In paired mode, Beignet and the wallet keys stay on Umbrel. There is no account and no analytics.
 
 <p align="center">
   <img src="docs/screenshots/chicory-ios.png" width="100%" alt="Chicory on iOS: the balance with a payment just received, the activity history, a payment checked before it is held to send, and a receive request's code">
@@ -28,9 +28,9 @@ Every feature in detail: [Features](docs/FEATURES.md).
 
 ## Pair with Chicory on Umbrel
 
-Open **Settings** in the Umbrel wallet and choose **Paired phones** and **Pair a phone**. On the phone choose **Scan Umbrel pairing code**. Scan the QR with the camera or choose its image. Compare the six digits on both devices and approve on Umbrel. Each phone can view the balance, receive payments and open Activity. Grant spending permission on Umbrel to enable Send.
+Open **Settings** in the Umbrel wallet and choose **Paired phones** and **Pair a phone**. On the phone, open **Settings** and tap **Scan Umbrel pairing code** under **Wallet**. Scan the QR with the camera or choose its image. Compare the six digits on both devices and approve on Umbrel. Each phone can view the balance, receive payments and open Activity. Grant spending permission on Umbrel to enable Send.
 
-Pairing leaves existing phone funds and channels on the phone. **Choose wallet** switches back. In the paired wallet's Settings, you can opt into incoming payment notifications while Chicory is closed. The host needs a configured push provider. [Native notification setup](docs/DEVELOPMENT.md#incoming-payment-notifications-from-umbrel)
+Pairing leaves existing phone funds and channels on the phone. In paired Settings, **Use wallet on this phone** switches back. **Open paired Umbrel wallet** in phone Settings reconnects to the saved pairing. In the paired wallet's Settings, you can opt into incoming payment notifications while Chicory is closed. The host needs a configured push provider. [Native notification setup](docs/DEVELOPMENT.md#incoming-payment-notifications-from-umbrel)
 
 ## How the phone wallet works
 

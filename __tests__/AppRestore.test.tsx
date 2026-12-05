@@ -33,9 +33,7 @@ const PROFILES = 'com.beignet.wallet.network-profiles';
 let records: Map<string, string>;
 beforeEach(() => {
   jest.clearAllMocks();
-  records = new Map([
-    ['com.chicory.wallet.location', JSON.stringify({ mode: 'phone' })],
-  ]);
+  records = new Map();
   const prefs = defaultPreferences();
   prefs.legacyNetwork = null;
   prefs.profiles.regtest.electrum = {

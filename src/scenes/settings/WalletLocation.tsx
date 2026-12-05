@@ -1,6 +1,13 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
+  Alert,
   BackHandler,
   Platform,
   ScrollView,
@@ -20,7 +27,12 @@ import {
   parseControllerInvitation,
 } from '../../services/controllerTransport';
 import type { ControllerInvitation } from '../../services/controllerTransport';
-import { controllerStatus } from '../../services/controllerWallet';
+import { PaymentLaunchContext } from '../../services/links';
+import { useDiscardControllerReceiptTaps } from '../../services/controllerReceiptAlerts';
+import {
+  controllerScope,
+  controllerStatus,
+} from '../../services/controllerWallet';
 import {
   loadWalletLocation,
   saveWalletLocation,
@@ -58,14 +70,16 @@ export function Message({ children }: React.PropsWithChildren) {
   );
 }
 
-function Pairing({
+export function Pairing({
   invite,
   deviceSecret,
   onCancel,
   onApproved,
+  paused = false,
 }: {
   invite: ControllerInvitation;
   deviceSecret: string;
+  paused?: boolean;
   onCancel: () => void;
   onApproved: (profile: ControllerProfile) => Promise<void>;
 }) {
@@ -80,63 +94,124 @@ function Pairing({
     deviceSecret,
     name: 'Umbrel wallet',
   }));
+  const confirmation = useRef('');
+  const [approved, setApproved] = useState<ControllerProfile>();
+  const [saveError, setSaveError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const lastAttempt = useRef(-1);
+  const mounted = useRef(true);
   useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (paused || approved || error) return;
     const abort = new AbortController();
     const transport = createControllerTransport(profile);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const expiry = setTimeout(() => {
-      abort.abort();
+    const expired = () =>
       setError('This pairing code expired. Create a new one on Umbrel.');
-    }, Math.min(2147483647, Math.max(0, invite.expires - Date.now())));
+    const remaining = invite.expires - Date.now();
+    // After an unlock, an already claimed invite may have been approved while
+    // the screen was locked. Its device key can still read that grant.
+    const expiry =
+      remaining > 0
+        ? setTimeout(() => {
+            abort.abort();
+            expired();
+          }, Math.min(2147483647, remaining))
+        : undefined;
+    function again() {
+      if (Date.now() >= invite.expires) expired();
+      else
+        timer = setTimeout(() => {
+          check();
+        }, 1500);
+    }
     async function check() {
-      const grant = await controllerStatus(profile, transport, abort.signal);
-      if (abort.signal.aborted) return;
-      if (grant.state === 'approved') {
+      try {
+        if (!confirmation.current) {
+          if (Date.now() >= invite.expires) {
+            expired();
+            return;
+          }
+          const reply = await transport.request<{
+            pending: boolean;
+            code: string;
+          }>(
+            {
+              op: 'claim',
+              walletId: profile.walletId,
+              network: profile.network,
+              invite: invite.invite,
+              label:
+                Platform.OS === 'ios'
+                  ? 'Chicory on iPhone'
+                  : 'Chicory on Android',
+            },
+            abort.signal,
+          );
+          if (abort.signal.aborted) return;
+          if (
+            reply?.pending !== true ||
+            typeof reply.code !== 'string' ||
+            !/^\d{6}$/.test(reply.code)
+          )
+            throw new Error('Umbrel did not return a confirmation code.');
+          confirmation.current = reply.code;
+          setCode(reply.code);
+        }
+        const grant = await controllerStatus(profile, transport, abort.signal);
+        if (abort.signal.aborted) return;
+        if (grant.state === 'pending') {
+          again();
+          return;
+        }
         clearTimeout(expiry);
-        await onApproved({
+        setApproved({
           ...profile,
           name: grant.name || profile.name,
           notes: newControllerNotes(),
         });
-      } else {
-        timer = setTimeout(() => {
-          check().catch(failed);
-        }, 1500);
+      } catch (e) {
+        if (abort.signal.aborted) return;
+        if ((e as { code?: string })?.code === 'CONTROLLER_OFFLINE') again();
+        else setError(problem(e));
       }
     }
-    function failed(e: unknown) {
-      if (!abort.signal.aborted) setError(problem(e));
-      clearTimeout(expiry);
-    }
-    async function claim() {
-      const reply = await transport.request<{ pending: boolean; code: string }>(
-        {
-          op: 'claim',
-          walletId: profile.walletId,
-          network: profile.network,
-          invite: invite.invite,
-          label:
-            Platform.OS === 'ios' ? 'Chicory on iPhone' : 'Chicory on Android',
-        },
-        abort.signal,
-      );
-      if (abort.signal.aborted) return;
-      if (!reply?.pending || !/^\d{6}$/.test(reply.code))
-        throw new Error('Umbrel did not return a confirmation code.');
-      setCode(reply.code);
-      await check();
-    }
-    claim().catch(failed);
+    check();
     return () => {
       clearTimeout(expiry);
       clearTimeout(timer);
       abort.abort();
       transport.close().catch(() => {});
     };
-  }, [invite, profile, onApproved]);
+  }, [invite, profile, paused, approved, error]);
+  useEffect(() => {
+    if (!approved || paused || lastAttempt.current === attempt) return;
+    lastAttempt.current = attempt;
+    setSaveError('');
+    onApproved(approved).catch(e => {
+      if (mounted.current) setSaveError(problem(e));
+    });
+  }, [approved, attempt, onApproved, paused]);
   return (
     <ControllerPage title="Pair with Umbrel">
-      {error ? (
+      {approved ? (
+        <>
+          <Message>
+            {saveError || 'Saving your approved pairing on this phone...'}
+          </Message>
+          {saveError && (
+            <Button
+              label="Retry saving pairing"
+              onPress={() => setAttempt(previous => previous + 1)}
+            />
+          )}
+        </>
+      ) : error ? (
         <Message>{error}</Message>
       ) : (
         <>
@@ -155,6 +230,7 @@ function Pairing({
           <Message>
             {profile.network} · {profile.walletId}
           </Message>
+          <Message>Existing funds stay in your phone wallet.</Message>
         </>
       )}
       <Button label={error ? 'Back' : 'Cancel'} secondary onPress={onCancel} />
@@ -167,18 +243,20 @@ export function WalletLocationGate({
   umbrel,
 }: {
   phone: (
-    choose: () => void,
+    scan: () => void,
     lock: ReturnType<typeof useAppLock>,
+    resumeUmbrel: (() => void) | undefined,
+    pairingOpen: boolean,
   ) => React.ReactNode;
   umbrel: (
     profile: ControllerProfile,
-    choose: () => void,
+    usePhone: () => void,
     forget: () => Promise<void>,
   ) => React.ReactNode;
 }) {
   const lock = useAppLock();
+  const launch = useContext(PaymentLaunchContext);
   const [saved, setSaved] = useState<WalletLocation | null>(null);
-  const [choosing, setChoosing] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [invite, setInvite] = useState<{
     invitation: ControllerInvitation;
@@ -186,10 +264,16 @@ export function WalletLocationGate({
   }>();
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  const blocked = lock.checking || lock.locked;
+  useDiscardControllerReceiptTaps(
+    saved?.mode === 'phone' && saved.profile
+      ? controllerScope(saved.profile)
+      : null,
+  );
+
   useEffect(() => {
-    if (lock.checking || lock.locked || saved) return;
+    if (blocked || saved) return;
     let active = true;
     loadWalletLocation()
       .then(location => {
@@ -204,149 +288,174 @@ export function WalletLocationGate({
     return () => {
       active = false;
     };
-  }, [lock.checking, lock.locked, saved, reload]);
+  }, [blocked, saved, reload]);
 
-  const select = useCallback(async (value: WalletLocation) => {
-    if (saving.current) return;
-    saving.current = true;
-    setBusy(true);
-    try {
-      await saveWalletLocation(value);
-      setSaved(value);
-      setChoosing(false);
-      setInvite(undefined);
-      setScanning(false);
-      setError('');
-    } finally {
-      saving.current = false;
-      setBusy(false);
-    }
-  }, []);
+  const select = useCallback(
+    async (value: WalletLocation) => {
+      if (saving.current)
+        throw new Error('A wallet change is already in progress.');
+      saving.current = true;
+      if (launch) launch.current = true;
+      try {
+        await saveWalletLocation(value);
+        setSaved(value);
+        setInvite(undefined);
+        setScanning(false);
+        setError('');
+      } finally {
+        saving.current = false;
+      }
+    },
+    [launch],
+  );
   const approve = useCallback(
     (profile: ControllerProfile) => select({ mode: 'umbrel', profile }),
     [select],
   );
-  const choose = useCallback(() => {
-    setError('');
-    setChoosing(true);
-  }, []);
   const cancel = useCallback(() => {
     if (saving.current) return;
     setInvite(undefined);
     setScanning(false);
-    setError('');
   }, []);
+  const pairingOpen = scanning || !!invite;
   useEffect(() => {
-    if (!scanning && !invite) return;
+    if (blocked || !pairingOpen) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       cancel();
       return true;
     });
     return () => sub.remove();
-  }, [scanning, invite, cancel]);
-  useEffect(() => {
-    if (lock.locked) cancel();
-  }, [lock.locked, cancel]);
-  if (!choosing && saved?.mode === 'phone') return <>{phone(choose, lock)}</>;
-  if (lock.checking) return <View style={styles.page} />;
-  if (lock.locked)
+  }, [blocked, pairingOpen, cancel]);
+  const scan = useCallback(() => {
+    if (launch) launch.current = true;
+    setScanning(true);
+  }, [launch]);
+  const lockScreen = (
+    <WhisperProvider>
+      <View style={styles.page}>
+        <LockScreen
+          prompting={lock.prompting}
+          error={lock.error}
+          onUnlock={lock.prompt}
+        />
+      </View>
+    </WhisperProvider>
+  );
+
+  if (saved?.mode === 'phone') {
+    const previous = saved.profile;
+    const resume = previous
+      ? () => {
+          approve(previous).catch(e =>
+            Alert.alert('Could not open Umbrel wallet', problem(e)),
+          );
+        }
+      : undefined;
     return (
-      <WhisperProvider>
-        <View style={styles.page}>
-          <LockScreen
-            prompting={lock.prompting}
-            error={lock.error}
-            onUnlock={lock.prompt}
-          />
+      <View style={styles.page}>
+        <View
+          style={styles.page}
+          pointerEvents={pairingOpen ? 'none' : 'auto'}
+          accessibilityElementsHidden={pairingOpen}
+          importantForAccessibility={
+            pairingOpen ? 'no-hide-descendants' : 'auto'
+          }
+        >
+          {phone(scan, lock, resume, pairingOpen)}
         </View>
-      </WhisperProvider>
-    );
-  if (!saved)
-    return (
-      <ControllerPage title="Opening Chicory">
-        {error ? (
-          <>
-            <Message>{error}</Message>
-            <Button label="Retry" onPress={() => setReload(x => x + 1)} />
-          </>
-        ) : (
-          <ActivityIndicator color={colors.primary} />
+        {pairingOpen && (
+          <View style={styles.overlay} accessibilityViewIsModal>
+            {invite && (
+              <View
+                style={styles.page}
+                accessibilityElementsHidden={blocked}
+                importantForAccessibility={
+                  blocked ? 'no-hide-descendants' : 'auto'
+                }
+              >
+                <Pairing
+                  invite={invite.invitation}
+                  deviceSecret={invite.deviceSecret}
+                  paused={blocked}
+                  onCancel={cancel}
+                  onApproved={approve}
+                />
+              </View>
+            )}
+            {!blocked && scanning && !invite && (
+              <Scanner
+                purpose="controller"
+                validate={value => {
+                  parseControllerInvitation(value);
+                  return value;
+                }}
+                onDetected={value => {
+                  try {
+                    setInvite({
+                      invitation: parseControllerInvitation(value),
+                      deviceSecret: generateControllerKey(),
+                    });
+                    setScanning(false);
+                  } catch (e) {
+                    cancel();
+                    Alert.alert('Could not pair with Umbrel', problem(e));
+                  }
+                }}
+                onCancel={cancel}
+              />
+            )}
+            {blocked && (
+              <View style={styles.overlay}>
+                {lock.locked ? lockScreen : null}
+              </View>
+            )}
+          </View>
         )}
-      </ControllerPage>
-    );
-  if (!choosing && saved.mode === 'umbrel' && saved.profile) {
-    return (
-      <>{umbrel(saved.profile, choose, () => select({ mode: 'choose' }))}</>
+      </View>
     );
   }
-  if (invite)
+  if (lock.checking) return <View style={styles.page} />;
+  if (lock.locked) return lockScreen;
+  if (!saved) {
+    if (!error) return <View style={styles.page} />;
     return (
-      <Pairing
-        invite={invite.invitation}
-        deviceSecret={invite.deviceSecret}
-        onCancel={cancel}
-        onApproved={approve}
-      />
+      <ControllerPage title="Opening Chicory">
+        <Message>{error}</Message>
+        <Button
+          label="Retry"
+          onPress={() => {
+            setError('');
+            setReload(n => n + 1);
+          }}
+        />
+        <Button
+          label="Use wallet on this phone"
+          secondary
+          onPress={() => {
+            select({ mode: 'phone' }).catch(e => setError(problem(e)));
+          }}
+        />
+      </ControllerPage>
     );
-  if (scanning)
-    return (
-      <Scanner
-        purpose="controller"
-        validate={value => {
-          parseControllerInvitation(value);
-          return value;
-        }}
-        onDetected={value => {
-          try {
-            setInvite({
-              invitation: parseControllerInvitation(value),
-              deviceSecret: generateControllerKey(),
-            });
-          } catch (e) {
-            setError(problem(e));
-          }
-          setScanning(false);
-        }}
-        onCancel={cancel}
-      />
-    );
+  }
   return (
-    <ControllerPage title="Choose your wallet">
-      <Message>
-        Your phone wallet and your Umbrel wallet have separate balances.
-        Switching wallets leaves your funds where they are.
-      </Message>
-      {saved.profile ? (
-        <Button
-          label={'Open ' + saved.profile.name + ' on Umbrel'}
-          disabled={busy}
-          onPress={() =>
-            approve(saved.profile!).catch(e => setError(problem(e)))
-          }
-        />
-      ) : (
-        <Button
-          label="Scan Umbrel pairing code"
-          icon="qr"
-          disabled={busy}
-          onPress={() => setScanning(true)}
-        />
+    <>
+      {umbrel(
+        saved.profile!,
+        () => {
+          select({ ...saved, mode: 'phone' }).catch(e =>
+            Alert.alert('Could not open phone wallet', problem(e)),
+          );
+        },
+        () => select({ mode: 'phone' }),
       )}
-      <Button
-        label="Use wallet on this phone"
-        secondary
-        disabled={busy}
-        onPress={() =>
-          select({ ...saved, mode: 'phone' }).catch(e => setError(problem(e)))
-        }
-      />
-      {error ? <Message>{error}</Message> : null}
-    </ControllerPage>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
+  overlay: { ...StyleSheet.absoluteFill, backgroundColor: colors.background },
   stack: {
     flexGrow: 1,
     justifyContent: 'center',

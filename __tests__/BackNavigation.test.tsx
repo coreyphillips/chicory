@@ -7,10 +7,6 @@ import type { Activity } from '@beignet/wallet-core';
 import * as Keychain from 'react-native-keychain';
 import HapticFeedback from 'react-native-haptic-feedback';
 import App from '../App';
-
-jest.mock('../src/services/controllerSelection', () => ({
-  loadWalletLocation: jest.fn(async () => ({ mode: 'phone' })),
-}));
 import type { Phase } from '../src/stage/phase';
 import {
   StageProvider,

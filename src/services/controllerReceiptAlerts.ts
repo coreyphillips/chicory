@@ -75,6 +75,39 @@ function readable(error: unknown): string {
     : 'Could not update receipt notifications.';
 }
 
+function receiptChanges(listener: () => void) {
+  const events = NativeModules.ChicoryReceiptEvents;
+  const emitter =
+    Platform.OS === 'android'
+      ? DeviceEventEmitter
+      : events && new NativeEventEmitter(events);
+  return emitter?.addListener('ChicoryReceiptChanged', listener);
+}
+
+/** A receipt opened in phone mode must never carry navigation into a later wallet session. */
+export function useDiscardControllerReceiptTaps(scope: string | null) {
+  useEffect(() => {
+    if (!scope) return;
+    const bridge = NativeModules.ChicoryReceiptAlerts as
+      | NativeReceiptAlerts
+      | undefined;
+    if (!bridge) return;
+    // Native read consumes only the tap belonging to this exact pairing.
+    const discard = () => {
+      bridge.read(scope).catch(() => {});
+    };
+    const receipt = receiptChanges(discard);
+    const foreground = AppState.addEventListener('change', state => {
+      if (state === 'active') discard();
+    });
+    discard();
+    return () => {
+      receipt?.remove();
+      foreground.remove();
+    };
+  }, [scope]);
+}
+
 export function useControllerReceiptAlerts(options: Options) {
   const { scope, vapidKey } = options;
   const callbacks = useRef(options);
@@ -192,12 +225,7 @@ export function useControllerReceiptAlerts(options: Options) {
       if (current()) void enqueue(() => sync(false));
     };
 
-    const events = NativeModules.ChicoryReceiptEvents;
-    const emitter =
-      Platform.OS === 'android'
-        ? DeviceEventEmitter
-        : events && new NativeEventEmitter(events);
-    const receipt = emitter?.addListener('ChicoryReceiptChanged', () => {
+    const receipt = receiptChanges(() => {
       if (active) enqueue(() => sync(false));
     });
     const changes = AppState.addEventListener('change', next => {
