@@ -17,6 +17,7 @@ export type ReceiptSubscription =
     }
   | {
       provider: 'unifiedpush';
+      showDetails?: true;
       endpoint: string;
       keys: { p256dh: string; auth: string };
     };
@@ -24,6 +25,7 @@ export type ReceiptSubscription =
 interface NativeReceiptState {
   enabled: boolean;
   removePending: boolean;
+  showDetails?: boolean;
   subscription?: ReceiptSubscription;
   error?: string;
   tap?: boolean;
@@ -34,6 +36,7 @@ interface NativeReceiptAlerts {
   enable(scope: string, vapidKey: string | null): Promise<void>;
   resume(scope: string, vapidKey: string | null): Promise<void>;
   disable(scope: string, pending: boolean): Promise<void>;
+  setShowDetails(scope: string, show: boolean): Promise<void>;
   acknowledge(scope: string): Promise<void>;
 }
 
@@ -64,6 +67,8 @@ type Options = {
 const initial = {
   enabled: false,
   busy: false,
+  showDetails: false,
+  changingDetails: false,
   ready: false,
   error: null as string | null,
 };
@@ -113,7 +118,7 @@ export function useControllerReceiptAlerts(options: Options) {
   const callbacks = useRef(options);
   callbacks.current = options;
   const [state, setState] = useState(initial);
-  const toggle = useRef<() => Promise<void>>(idle);
+  const change = useRef<(details?: boolean) => Promise<void>>(idle);
 
   useEffect(() => {
     setState(initial);
@@ -169,6 +174,7 @@ export function useControllerReceiptAlerts(options: Options) {
         : undefined;
       publish({
         enabled: next.enabled,
+        showDetails: next.showDetails === true,
         ready: !!signature && sent === signature,
         error: next.error || null,
       });
@@ -187,17 +193,25 @@ export function useControllerReceiptAlerts(options: Options) {
       if (next.enabled) schedule(next.subscription ? 20_000 : 3_000);
     }
 
-    toggle.current = async () => {
+    change.current = async (details?: boolean) => {
       if (toggling || !current()) return;
       toggling = true;
       revision++;
-      publish({ busy: true, error: null });
+      publish({
+        busy: details === undefined,
+        changingDetails: details !== undefined,
+        error: null,
+      });
       try {
         const native = nativeAlerts();
         const next = await native.read(scope);
         if (!current()) return;
         if (next.tap) callbacks.current.onOpenActivity();
-        if (next.enabled) {
+        if (details !== undefined) {
+          await native.setShowDetails(scope, details);
+          // A previous update may have reached Umbrel before its reply was lost.
+          sent = undefined;
+        } else if (next.enabled) {
           // Local cancellation works while a previous host write is in flight.
           await native.disable(scope, true);
         } else {
@@ -213,13 +227,17 @@ export function useControllerReceiptAlerts(options: Options) {
           if (!current()) return;
           await native.enable(scope, vapidKey ?? null);
         }
-        publish({ enabled: !next.enabled, ready: false });
+        publish(
+          details === undefined
+            ? { enabled: !next.enabled, showDetails: false, ready: false }
+            : { showDetails: details, ready: false },
+        );
       } catch (error) {
         publish({ error: readable(error) });
         return;
       } finally {
         toggling = false;
-        publish({ busy: false });
+        publish({ busy: false, changingDetails: false });
       }
       // Keep duplicate registrations and removals in order on the host.
       if (current()) void enqueue(() => sync(false));
@@ -240,9 +258,13 @@ export function useControllerReceiptAlerts(options: Options) {
       clearTimeout(timer);
       changes.remove();
       receipt?.remove();
-      toggle.current = idle;
+      change.current = idle;
     };
   }, [scope, vapidKey]);
 
-  return { ...state, toggle: () => toggle.current() };
+  return {
+    ...state,
+    toggle: () => change.current(),
+    setShowDetails: (show: boolean) => change.current(show),
+  };
 }

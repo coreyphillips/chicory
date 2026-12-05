@@ -30,7 +30,7 @@ Every feature in detail: [Features](docs/FEATURES.md).
 
 Open **Settings** in the Umbrel wallet and choose **Paired phones** and **Pair a phone**. On the phone, open **Settings** and tap **Scan Umbrel pairing code** under **Wallet**. Scan the QR with the camera or choose its image. Compare the six digits on both devices and approve on Umbrel. Each phone can view the balance, receive payments and open Activity. Grant spending permission on Umbrel to enable Send.
 
-Pairing leaves existing phone funds and channels on the phone. In paired Settings, **Use wallet on this phone** switches back. **Open paired Umbrel wallet** in phone Settings reconnects to the saved pairing. In the paired wallet's Settings, you can opt into incoming payment notifications while Chicory is closed. The host needs a configured push provider. [Native notification setup](docs/DEVELOPMENT.md#incoming-payment-notifications-from-umbrel)
+Pairing leaves existing phone funds and channels on the phone. In paired Settings, **Use wallet on this phone** switches back. **Open paired Umbrel wallet** in phone Settings reconnects to the saved pairing. In the paired wallet's Settings, you can opt into incoming payment notifications while Chicory is closed. With a compatible Umbrel host, Android can also show the amount and payment type for each receipt. The host needs a configured push provider. [Native notification setup](docs/DEVELOPMENT.md#incoming-payment-notifications-from-umbrel)
 
 ## How the phone wallet works
 

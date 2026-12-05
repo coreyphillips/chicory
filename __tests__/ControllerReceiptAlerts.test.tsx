@@ -6,6 +6,8 @@ import {
   Platform,
 } from 'react-native';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
+import { ControllerPreferences } from '../src/scenes/settings/ControllerPreferences';
+import { ToggleRow } from '../src/scenes/settings/hub';
 import {
   forgetControllerAlerts,
   useControllerReceiptAlerts,
@@ -18,6 +20,7 @@ const initial = { enabled: false, removePending: false };
 let snapshot: {
   enabled: boolean;
   removePending: boolean;
+  showDetails?: boolean;
   subscription?: ReceiptSubscription;
   tap?: boolean;
 };
@@ -33,6 +36,22 @@ const bridge = {
   }),
   disable: jest.fn(async (_scope: string, pending: boolean) => {
     snapshot = { enabled: false, removePending: pending };
+  }),
+  setShowDetails: jest.fn(async (_scope: string, show: boolean) => {
+    const subscription = snapshot.subscription;
+    if (subscription?.provider !== 'unifiedpush')
+      throw new Error('No Android enrollment');
+    const { endpoint, keys } = subscription;
+    snapshot = {
+      ...snapshot,
+      showDetails: show,
+      subscription: {
+        provider: 'unifiedpush',
+        endpoint,
+        keys,
+        ...(show ? { showDetails: true } : {}),
+      },
+    };
   }),
   acknowledge: jest.fn(async () => {
     snapshot = initial;
@@ -92,6 +111,80 @@ it('requires an opted-in pairing and re-registers a rotated token only once', as
     await jest.advanceTimersByTimeAsync(20_000);
   });
   expect(send.mock.calls).toEqual([[token('first')], [token('rotated')]]);
+});
+
+it('opts an existing Android subscription in and removes its details after a lost acknowledgement', async () => {
+  const subscription: ReceiptSubscription = {
+    provider: 'unifiedpush',
+    endpoint: 'https://distributor.example/receipt',
+    keys: { p256dh: 'key', auth: 'secret' },
+  };
+  snapshot = { enabled: true, removePending: false, subscription };
+  await mount();
+  expect(control.showDetails).toBe(false);
+  expect(send).toHaveBeenLastCalledWith(subscription);
+  send.mockRejectedValueOnce(new Error('Reply lost'));
+  await act(async () => control.setShowDetails(true));
+  expect(bridge.setShowDetails).toHaveBeenCalledWith(scope, true);
+  expect(send).toHaveBeenLastCalledWith({ ...subscription, showDetails: true });
+  expect(control.showDetails).toBe(true);
+  expect(control.error).toBe('Reply lost');
+  await act(async () => control.setShowDetails(false));
+  expect(send.mock.calls).toEqual([
+    [subscription],
+    [{ ...subscription, showDetails: true }],
+    [subscription],
+  ]);
+  expect(control.showDetails).toBe(false);
+  expect(control.ready).toBe(true);
+  expect(bridge.enable).not.toHaveBeenCalled();
+  expect(bridge.disable).not.toHaveBeenCalled();
+});
+
+it('exposes the preview switch only to an enrolled Android phone with support, and always allows turning it off', async () => {
+  const os = Platform.OS;
+  Platform.OS = 'android';
+  const subscription: ReceiptSubscription = {
+    provider: 'unifiedpush',
+    endpoint: 'https://distributor.example/receipt',
+    keys: { p256dh: 'key', auth: 'secret' },
+  };
+  snapshot = { enabled: true, removePending: false, subscription };
+  function Preferences({ supported }: { supported: boolean }) {
+    const alerts = useControllerReceiptAlerts({ scope, send, onOpenActivity });
+    return (
+      <ControllerPreferences
+        name="Wallet"
+        network="regtest"
+        canSpend={false}
+        available
+        supportsDetails={supported}
+        alerts={alerts}
+      />
+    );
+  }
+  const preview = () =>
+    root.root
+      .findAllByType(ToggleRow)
+      .find(row => row.props.label === 'Show payment details in notifications');
+  try {
+    await act(async () => {
+      root = create(<Preferences supported={false} />);
+    });
+    expect(preview()).toBeUndefined();
+    await act(async () => root.update(<Preferences supported />));
+    expect(preview()?.props.value).toBe(false);
+    await act(async () => preview()!.props.onValueChange(true));
+    expect(preview()?.props.value).toBe(true);
+    await act(async () => root.update(<Preferences supported={false} />));
+    await act(async () => preview()!.props.onValueChange(false));
+    expect(preview()).toBeUndefined();
+    Platform.OS = 'ios';
+    await act(async () => root.update(<Preferences supported />));
+    expect(preview()).toBeUndefined();
+  } finally {
+    Platform.OS = os;
+  }
 });
 
 it('retries an offline removal without re-enabling local notifications', async () => {

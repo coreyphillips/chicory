@@ -2,6 +2,7 @@ package com.chicory
 
 import android.app.Application
 import android.app.Notification
+import java.text.NumberFormat
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -31,8 +32,8 @@ class ReceiptPushServiceTest {
     @Test fun coldServicePostsOnlyFixedTextAndAOneTimeScopedTap() {
         service.onMessage(PushMessage(receipt, true), instance)
         val notice = ReceiptAlerts.manager(service).activeNotifications.single().notification
-        assertEquals("Chicory", notice.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("Open Chicory to check Activity.", notice.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Payment received", notice.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Your Umbrel wallet received a payment.", notice.extras.getString(Notification.EXTRA_TEXT))
         assertEquals(Notification.VISIBILITY_PRIVATE, notice.visibility)
         val open = shadowOf(notice.contentIntent).savedIntent
         assertEquals(MainActivity::class.java.name, open.component?.className)
@@ -40,6 +41,50 @@ class ReceiptPushServiceTest {
         ReceiptAlerts.handleTap(service, open)
         assertEquals(instance, ReceiptAlerts.prefs(service).getString("tap", null))
         assertFalse(open.hasExtra("receiptInstance"))
+    }
+
+    private fun deliver(details: String): Notification {
+        val data = """{"type":"chicory.receipt.v1","receipt":$details}""".toByteArray()
+        service.onMessage(PushMessage(data, true), instance)
+        return ReceiptAlerts.manager(service).activeNotifications.single().notification
+    }
+
+    @Test fun optedInPhoneShowsAScopedAmountAndRailWithGenericPublicText() {
+        val details = """{"count":1,"method":"lightning","amountSats":2100}"""
+        assertEquals("Payment received", deliver(details).extras.getString(Notification.EXTRA_TITLE))
+        assertFalse(ReceiptAlerts.setShowDetails(service, "unpaired", true))
+        assertTrue(ReceiptAlerts.setShowDetails(service, scope, true))
+        val notice = deliver(details)
+        assertEquals("Lightning payment received", notice.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("${NumberFormat.getIntegerInstance().format(2100)} sats received.", notice.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Payment received", notice.publicVersion.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Your Umbrel wallet received a payment.", notice.publicVersion.extras.getString(Notification.EXTRA_TEXT))
+        assertTrue(ReceiptAlerts.setShowDetails(service, scope, false))
+        assertTrue(ReceiptAlerts.manager(service).activeNotifications.isEmpty())
+        assertEquals("Your Umbrel wallet received a payment.", deliver(details).extras.getString(Notification.EXTRA_TEXT))
+    }
+
+    @Test fun batchesAndMissingOrMalformedAmountsUseOnlyValidatedFields() {
+        ReceiptAlerts.setShowDetails(service, scope, true)
+        val mixed = deliver("""{"count":3,"amountSats":12}""")
+        assertEquals("3 payments received", mixed.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("12 sats received in total.", mixed.extras.getString(Notification.EXTRA_TEXT))
+        val single = deliver("""{"count":1,"method":"direct-funding","amountSats":1}""")
+        assertEquals("Direct funding received", single.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("1 sat received.", single.extras.getString(Notification.EXTRA_TEXT))
+        val partial = deliver("""{"count":2,"method":"bitcoin","amountSats":"wallet name"}""")
+        assertEquals("2 Bitcoin payments confirmed", partial.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Open Activity to see the individual payments.", partial.extras.getString(Notification.EXTRA_TEXT))
+        for (count in listOf("0", "-1", "1.1", "9007199254740992", "\"1\"")) {
+            val malformed = deliver("""{"count":$count,"method":"untrusted","amountSats":99}""")
+            assertEquals("Payment received", malformed.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Your Umbrel wallet received a payment.", malformed.extras.getString(Notification.EXTRA_TEXT))
+        }
+        val unsafe = deliver("""{"count":1,"method":"untrusted","amountSats":9007199254740992}""")
+        assertEquals("Payment received", unsafe.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Your Umbrel wallet received a payment.", unsafe.extras.getString(Notification.EXTRA_TEXT))
+        ReceiptPushModule.removeLocal(service, scope, false)
+        assertFalse(ReceiptAlerts.prefs(service).getBoolean("showDetails", false))
     }
 
     @Test fun plaintextMalformedAndRetiredSubscriptionsAreIgnored() {

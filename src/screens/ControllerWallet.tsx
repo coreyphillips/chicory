@@ -307,6 +307,7 @@ function RemoteCanvas({
             network={profile.network}
             canSpend={!!status?.permissions?.spend}
             available={!!available}
+            supportsDetails={status?.notifications?.receiptDetails === true}
             alerts={alerts}
           >
             {locationControls}

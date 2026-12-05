@@ -15,6 +15,7 @@ export interface ControllerStatus {
     apns: boolean;
     unifiedpush: boolean;
     vapidPublicKey?: string;
+    receiptDetails?: boolean;
   };
 }
 

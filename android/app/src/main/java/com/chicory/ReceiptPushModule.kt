@@ -39,11 +39,11 @@ class ReceiptPushModule(private val context: ReactApplicationContext) : ReactCon
             runtime?.get()?.takeIf { it.hasActiveReactInstance() }?.emitDeviceEvent("ChicoryReceiptChanged")
         }
 
-        fun removeLocal(context: Context, scope: String, pending: Boolean) {
+        fun removeLocal(context: Context, scope: String, pending: Boolean) = synchronized(ReceiptAlerts) {
             val prefs = ReceiptAlerts.prefs(context)
             val edit = prefs.edit()
             if (prefs.getString("scope", null) == scope) {
-                listOf("scope", "instance", "vapid", "endpoint", "auth", "p256dh", "tap", "error").forEach { edit.remove(it) }
+                listOf("scope", "instance", "vapid", "endpoint", "auth", "p256dh", "tap", "error", "showDetails").forEach { edit.remove(it) }
                 ReceiptAlerts.manager(context).cancel(ReceiptAlerts.ALERT_ID)
                 edit.putBoolean("remove:$scope", pending)
             }
@@ -65,6 +65,8 @@ class ReceiptPushModule(private val context: ReactApplicationContext) : ReactCon
         result.putBoolean("enabled", enabled)
         result.putBoolean("removePending", prefs.getBoolean("remove:$scope", false))
         if (enabled) {
+            val showDetails = prefs.getBoolean("showDetails", false)
+            result.putBoolean("showDetails", showDetails)
             val tap = prefs.getString("tap", null)
             result.putBoolean("tap", tap != null && tap == prefs.getString("instance", null))
             if (tap != null) prefs.edit().remove("tap").apply()
@@ -78,10 +80,20 @@ class ReceiptPushModule(private val context: ReactApplicationContext) : ReactCon
                 subscription.putString("provider", "unifiedpush")
                 subscription.putString("endpoint", url)
                 subscription.putMap("keys", keys)
+                if (showDetails) subscription.putBoolean("showDetails", true)
                 result.putMap("subscription", subscription)
             }
         }
         promise.resolve(result)
+    }
+
+    @ReactMethod fun setShowDetails(scope: String, show: Boolean, promise: Promise) = run(promise) {
+        if (!ReceiptAlerts.setShowDetails(context, scope, show)) {
+            promise.reject("SESSION", "Enable notifications for this paired wallet first.")
+            return@run
+        }
+        changed()
+        promise.resolve(null)
     }
 
     @ReactMethod fun enable(scope: String, vapid: String?, promise: Promise) = run(promise) {

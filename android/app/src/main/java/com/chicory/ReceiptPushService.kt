@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import java.text.NumberFormat
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
@@ -35,6 +36,15 @@ internal object ReceiptAlerts {
             manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
     }
 
+    // A delayed distributor callback may run on a different thread from the Settings toggle.
+    @Synchronized fun setShowDetails(context: Context, scope: String, show: Boolean): Boolean {
+        val prefs = prefs(context)
+        if (prefs.getString("scope", null) != scope) return false
+        prefs.edit().putBoolean("showDetails", show).apply()
+        if (!show) manager(context).cancel(ALERT_ID)
+        return true
+    }
+
     fun handleTap(context: Context, intent: Intent) {
         if (intent.action != TAP) return
         val instance = intent.getStringExtra("receiptInstance") ?: return
@@ -45,6 +55,46 @@ internal object ReceiptAlerts {
             ReceiptPushModule.changed()
         }
     }
+}
+
+private data class ReceiptText(val title: String, val body: String)
+private val genericReceipt = ReceiptText("Payment received", "Your Umbrel wallet received a payment.")
+
+private fun JSONObject.positiveInteger(key: String): Long? = when (val number = opt(key)) {
+    is Int -> number.toLong()
+    is Long -> number
+    else -> null
+}?.takeIf { it in 1L..9_007_199_254_740_991L }
+
+private fun receiptText(details: JSONObject?): ReceiptText {
+    val count = details?.positiveInteger("count") ?: return genericReceipt
+    val numbers = NumberFormat.getIntegerInstance()
+    val method = details.opt("method")
+    val title = if (count == 1L) {
+        when (method) {
+            "lightning" -> "Lightning payment received"
+            "bitcoin" -> "Bitcoin payment confirmed"
+            "direct-funding" -> "Direct funding received"
+            else -> genericReceipt.title
+        }
+    } else {
+        val label = when (method) {
+            "lightning" -> "Lightning payments received"
+            "bitcoin" -> "Bitcoin payments confirmed"
+            "direct-funding" -> "direct funding payments received"
+            else -> "payments received"
+        }
+        "${numbers.format(count)} $label"
+    }
+    val sats = details.positiveInteger("amountSats")
+    val body = if (sats == null) {
+        if (count == 1L) genericReceipt.body else "Open Activity to see the individual payments."
+    } else {
+        val unit = if (sats == 1L) "sat" else "sats"
+        val suffix = if (count == 1L) "received." else "received in total."
+        "${numbers.format(sats)} $unit $suffix"
+    }
+    return ReceiptText(title, body)
 }
 
 class ReceiptPushService : PushService() {
@@ -61,23 +111,28 @@ class ReceiptPushService : PushService() {
         ReceiptPushModule.changed()
     }
 
-    override fun onMessage(message: PushMessage, instance: String) {
-        if (ReceiptAlerts.prefs(this).getString("instance", null) != instance ||
-            !message.decrypted || message.content.size !in 1..4096) return
-        val type = runCatching { JSONObject(message.content.toString(Charsets.UTF_8)).optString("type") }.getOrNull()
-        if (type != "chicory.receipt.v1" || !ReceiptAlerts.permitted(this)) return
+    override fun onMessage(message: PushMessage, instance: String) = synchronized(ReceiptAlerts) {
+        val prefs = ReceiptAlerts.prefs(this)
+        if (prefs.getString("instance", null) != instance ||
+            !message.decrypted || message.content.size !in 1..4096) return@synchronized
+        val payload = runCatching { JSONObject(message.content.toString(Charsets.UTF_8)) }.getOrNull() ?: return@synchronized
+        if (payload.opt("type") != "chicory.receipt.v1" || !ReceiptAlerts.permitted(this)) return@synchronized
+        val text = if (prefs.getBoolean("showDetails", false)) receiptText(payload.optJSONObject("receipt")) else genericReceipt
 
         ReceiptAlerts.createChannel(this)
         val intent = Intent(this, MainActivity::class.java).setAction(ReceiptAlerts.TAP)
             .putExtra("receiptInstance", instance).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val open = PendingIntent.getActivity(this, instance.hashCode(), intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        @Suppress("DEPRECATION")
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, ReceiptAlerts.CHANNEL)
-            else Notification.Builder(this)
-        val alert = builder.setSmallIcon(R.drawable.ic_receipt_alert).setContentTitle("Chicory")
-            .setContentText("Open Chicory to check Activity.").setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setAutoCancel(true).setContentIntent(open).build()
+        fun notification(words: ReceiptText): Notification.Builder {
+            @Suppress("DEPRECATION")
+            val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, ReceiptAlerts.CHANNEL)
+                else Notification.Builder(this)
+            return builder.setSmallIcon(R.drawable.ic_receipt_alert).setContentTitle(words.title)
+                .setContentText(words.body).setAutoCancel(true).setContentIntent(open)
+        }
+        val alert = notification(text).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(notification(genericReceipt).build()).build()
         ReceiptAlerts.manager(this).notify(ReceiptAlerts.ALERT_ID, alert)
     }
 
