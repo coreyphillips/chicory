@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import java.math.BigDecimal
 import java.text.NumberFormat
+import java.util.Locale
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
@@ -66,9 +68,20 @@ private fun JSONObject.positiveInteger(key: String): Long? = when (val number = 
     else -> null
 }?.takeIf { it in 1L..9_007_199_254_740_991L }
 
+// Match the Umbrel wallet's formatSats and satsToBtcString without starting the wallet.
+private fun receiptAmount(sats: Long, format: Any?): String {
+    if (format == "btc") return "${BigDecimal.valueOf(sats, 8).stripTrailingZeros().toPlainString()} BTC"
+    if (format == "sats" || format == "symbol") {
+        val number = NumberFormat.getIntegerInstance(Locale.US).format(sats)
+        return if (format == "symbol") "₿$number" else "$number sats"
+    }
+    // Older hosts send the amount without a display preference.
+    val unit = if (sats == 1L) "sat" else "sats"
+    return "${NumberFormat.getIntegerInstance().format(sats)} $unit"
+}
+
 private fun receiptText(details: JSONObject?): ReceiptText {
     val count = details?.positiveInteger("count") ?: return genericReceipt
-    val numbers = NumberFormat.getIntegerInstance()
     val method = details.opt("method")
     val title = if (count == 1L) {
         when (method) {
@@ -84,15 +97,15 @@ private fun receiptText(details: JSONObject?): ReceiptText {
             "direct-funding" -> "direct funding payments received"
             else -> "payments received"
         }
-        "${numbers.format(count)} $label"
+        "${NumberFormat.getIntegerInstance().format(count)} $label"
     }
     val sats = details.positiveInteger("amountSats")
     val body = if (sats == null) {
         if (count == 1L) genericReceipt.body else "Open Activity to see the individual payments."
     } else {
-        val unit = if (sats == 1L) "sat" else "sats"
+        val amount = receiptAmount(sats, details.opt("amountFormat"))
         val suffix = if (count == 1L) "received." else "received in total."
-        "${numbers.format(sats)} $unit $suffix"
+        "$amount $suffix"
     }
     return ReceiptText(title, body)
 }

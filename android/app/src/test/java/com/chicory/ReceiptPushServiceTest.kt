@@ -3,6 +3,7 @@ package com.chicory
 import android.app.Application
 import android.app.Notification
 import java.text.NumberFormat
+import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -85,6 +86,33 @@ class ReceiptPushServiceTest {
         assertEquals("Your Umbrel wallet received a payment.", unsafe.extras.getString(Notification.EXTRA_TEXT))
         ReceiptPushModule.removeLocal(service, scope, false)
         assertFalse(ReceiptAlerts.prefs(service).getBoolean("showDetails", false))
+    }
+
+    @Test fun receiptAmountsFollowUmbrelFormattingEvenWhenThePhoneUsesOtherSeparators() {
+        ReceiptAlerts.setShowDetails(service, scope, true)
+        val previous = Locale.getDefault()
+        Locale.setDefault(Locale.GERMANY)
+        try {
+            fun text(amount: Long, format: String, count: Int = 1): String? =
+                deliver("""{"count":$count,"amountSats":$amount,"amountFormat":"$format"}""")
+                    .extras.getString(Notification.EXTRA_TEXT)
+            assertEquals("₿1,000 received.", text(1000, "symbol"))
+            assertEquals("1,000 sats received in total.", text(1000, "sats", 2))
+            assertEquals("1 sats received.", text(1, "sats"))
+            assertEquals("0.00001 BTC received.", text(1000, "btc"))
+            assertEquals("0.00000001 BTC received.", text(1, "btc"))
+            assertEquals("1 BTC received in total.", text(100000000, "btc", 2))
+            assertEquals("90071992.54740991 BTC received.", text(9007199254740991L, "btc"))
+            assertEquals("1.000 sats received.", text(1000, "unsupported"))
+            val noAmount = deliver("""{"count":1,"amountFormat":"btc"}""")
+            assertEquals("Your Umbrel wallet received a payment.", noAmount.extras.getString(Notification.EXTRA_TEXT))
+            val details = """{"count":1,"amountSats":1000,"amountFormat":"btc"}"""
+            assertEquals("Your Umbrel wallet received a payment.", deliver(details).publicVersion.extras.getString(Notification.EXTRA_TEXT))
+            ReceiptAlerts.setShowDetails(service, scope, false)
+            assertEquals("Your Umbrel wallet received a payment.", deliver(details).extras.getString(Notification.EXTRA_TEXT))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 
     @Test fun plaintextMalformedAndRetiredSubscriptionsAreIgnored() {
