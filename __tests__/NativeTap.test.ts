@@ -166,7 +166,7 @@ describe('a tag Android hands to the app', () => {
       'override fun onNewIntent(intent: Intent)',
     );
     expect(fresh).toMatch(
-      /^\s*val payment = paymentIntent\(intent\)\s*setIntent\(payment\)\s*super\.onNewIntent\(payment\)\s*$/,
+      /^\s*val payment = paymentIntent\(intent\)\s*ReceiptAlerts\.handleTap\(this, payment\)\s*setIntent\(payment\)\s*super\.onNewIntent\(payment\)\s*$/,
     );
 
     // And one built again, from saved state or from the recents list, forgets
@@ -178,7 +178,7 @@ describe('a tag Android hands to the app', () => {
     );
     expect(rebuilt).toContain('Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY');
     expect(rebuilt).toMatch(
-      /if \(savedInstanceState != null \|\| fromRecents\) \{\s*Intent\(intent\)\.setData\(null\)\s*\} else \{\s*paymentIntent\(intent\)\s*\}\s*setIntent\(launch\)\s*super\.onCreate/,
+      /if \(savedInstanceState != null \|\| fromRecents\) \{\s*Intent\(intent\)\.setData\(null\)\s*\} else \{\s*paymentIntent\(intent\)\s*\}\s*if \(savedInstanceState == null && !fromRecents\) ReceiptAlerts\.handleTap\(this, launch\)\s*setIntent\(launch\)\s*super\.onCreate/,
     );
   });
 
@@ -206,9 +206,12 @@ describe('a tag Android hands to the app', () => {
     expect(delegate).toMatch(
       /public fun unloadApp\(\) \{[\s\S]*?reactSurface\?\.stop\(\)/,
     );
-    const links = read('src', 'services', 'links.ts');
-    expect(links).toMatch(
-      /Platform\.OS === 'android' \? consumedHere\.current : initialConsumed/,
+    const app = read('App.tsx');
+    expect(app).toMatch(
+      /<PaymentLaunchContext.Provider value=\{launch\}>\s*<WalletLocationGate\b/,
+    );
+    expect(read('src', 'services', 'links.ts')).toContain(
+      'useContext(PaymentLaunchContext)',
     );
   });
 
@@ -381,8 +384,14 @@ describe('the reader the payment scanner asks on an iPhone', () => {
     expect(
       [...formats.matchAll(/<string>([^<]*)<\/string>/g)].map(m => m[1]),
     ).toEqual(['TAG']);
-    // And nothing else is asked for.
-    expect(ENTITLEMENTS.match(/<key>/g)).toHaveLength(1);
+    expect(
+      [...ENTITLEMENTS.matchAll(/<key>([^<]+)<\/key>/g)]
+        .map(match => match[1])
+        .sort(),
+    ).toEqual([
+      'aps-environment',
+      'com.apple.developer.nfc.readersession.formats',
+    ]);
   });
 
   test('is signed with that entitlement in both configurations, and no team is committed', () => {
@@ -594,10 +603,19 @@ describe('the tag Receive presents on Android', () => {
     'xml',
     'apduservice.xml',
   ).replace(/<!--[\s\S]*?-->/g, '');
-  const service = /<service\s[\s\S]*?<\/service>/.exec(MANIFEST_CODE)?.[0];
+  const services = MANIFEST_CODE.match(/<service\s[\s\S]*?<\/service>/g) ?? [];
+  const nfc = services.filter(item =>
+    item.includes('android.nfc.cardemulation.action.HOST_APDU_SERVICE'),
+  );
+  const service = nfc[0];
 
   test('is served by one service, which only the NFC service may bind', () => {
-    expect(MANIFEST_CODE.match(/<service\s/g)).toHaveLength(1);
+    expect(nfc).toHaveLength(1);
+    expect(
+      services.find(item =>
+        item.includes('android:name=".ReceiptPushService"'),
+      ),
+    ).toContain('android:exported="false"');
     expect(service).toContain('android:name=".NfcPresenterService"');
     expect(service).toContain(
       'android:permission="android.permission.BIND_NFC_SERVICE"',
@@ -620,6 +638,7 @@ describe('the tag Receive presents on Android', () => {
       'android.permission.CAMERA',
       'android.permission.INTERNET',
       'android.permission.NFC',
+      'android.permission.POST_NOTIFICATIONS',
       'android.permission.USE_BIOMETRIC',
     ]);
     // Without this the store would hide the wallet from a phone that cannot

@@ -1,5 +1,6 @@
+import { WalletLocationContext } from '../../components/WalletLocationContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Reanimated, { useDerivedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { copy } from '../../design/copy';
@@ -58,6 +59,7 @@ export function StatusRow({
   /** The scene the canvas shows. */
   shown: CanvasSceneName;
 }) {
+  const location = React.useContext(WalletLocationContext);
   const live = usePaneActive();
   const { actions } = useStage();
   const { top } = useSafeAreaInsets();
@@ -123,6 +125,11 @@ export function StatusRow({
             {mark.droop ? <View style={styles.pip} /> : null}
           </Pressable>
         </Whisper>
+        {location?.label && (
+          <Text numberOfLines={1} style={styles.remote}>
+            {location.label}
+          </Text>
+        )}
         {/* A test network is a safety state (REDESIGN.md rule 4): the slate
             mark is its colour, the flask its shape, and the flask rising in
             as the wallet opens its motion. */}
@@ -188,6 +195,7 @@ function useMarkEvent(
 }
 
 const styles = StyleSheet.create({
+  remote: { color: palette.steam, flexShrink: 1 },
   status: {
     paddingLeft: space.xl - (TARGET - MARK) / 2,
     paddingRight: space.xl + CORNER_ROOM,

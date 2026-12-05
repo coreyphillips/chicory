@@ -1,7 +1,11 @@
 import React from 'react';
 import { Linking, Platform } from 'react-native';
 import { act, create } from 'react-test-renderer';
-import { normalizePaymentLink, usePaymentLinks } from '../src/services/links';
+import {
+  normalizePaymentLink,
+  PaymentLaunchContext,
+  usePaymentLinks,
+} from '../src/services/links';
 
 describe('payment links', () => {
   test('a bitcoin: link is passed through for review, unchanged', () => {
@@ -101,6 +105,41 @@ describe('the launch link of an app that outlives its activity', () => {
   // keep their calls from one test to the next.
   beforeEach(() => jest.mocked(Linking.getInitialURL).mockClear());
   afterEach(() => jest.restoreAllMocks());
+
+  test('switching wallets and unlocking in one Android activity never replay its NFC launch', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const live = listenForLinks();
+    const initial = jest
+      .spyOn(Linking, 'getInitialURL')
+      .mockResolvedValue('chicory-nfc:lightning:LNBC-FIRST');
+    const launch = { current: false };
+    const local = jest.fn();
+    const remote = jest.fn();
+    const view = (wallet: string, to: jest.Mock) =>
+      React.createElement(
+        PaymentLaunchContext.Provider,
+        { value: launch },
+        wallet
+          ? React.createElement(Probe, { key: wallet, ready: true, to })
+          : null,
+      );
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      tree = create(view('phone', local));
+    });
+    expect(local).toHaveBeenCalledWith('LNBC-FIRST', 'tap');
+    await act(async () => tree.update(view('umbrel', remote)));
+    await act(async () => tree.update(view('', remote)));
+    await act(async () => tree.update(view('umbrel', remote)));
+    await act(async () => tree.update(view('phone', local)));
+    expect(initial).toHaveBeenCalledTimes(1);
+    expect(local).toHaveBeenCalledTimes(1);
+    expect(remote).not.toHaveBeenCalled();
+    live('chicory-nfc:lightning:LNBC-NEW');
+    expect(local).toHaveBeenLastCalledWith('LNBC-NEW', 'tap');
+    expect(local).toHaveBeenCalledTimes(2);
+    await act(async () => tree.unmount());
+  });
 
   test('is read by each mount on Android, and once while the app stays mounted', async () => {
     jest.replaceProperty(Platform, 'OS', 'android');

@@ -1,5 +1,5 @@
 import 'react-native-url-polyfill/auto';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -17,7 +17,7 @@ import { loadHapticsPreference } from './src/services/hapticsPreference';
 import { loadAutoPayPreference } from './src/services/autoPayPreference';
 import { useReducedMotion } from './src/services/motion';
 import { useAppLock } from './src/services/useAppLock';
-import { usePaymentLinks } from './src/services/links';
+import { PaymentLaunchContext, usePaymentLinks } from './src/services/links';
 import { derivePhase, phaseInput } from './src/stage/phase';
 import { tabOf } from './src/stage/scene';
 import { Stage } from './src/stage/Stage';
@@ -27,13 +27,22 @@ import {
   useStageStore,
 } from './src/stage/StageContext';
 
-function WalletApp() {
-  useReducedMotion();
-  // Settings > Haptics holds from the first frame, not only once Settings
-  // has been opened (REDESIGN.md rule 7). It only reads the secure store.
-  useEffect(() => {
-    loadHapticsPreference().then(setHapticsEnabled);
-  }, []);
+import type { ControllerProfile } from './src/services/controllerSelection';
+import { WalletLocationGate } from './src/scenes/settings/WalletLocation';
+import { ControllerWallet } from './src/screens/ControllerWallet';
+import { WalletLocationContext } from './src/components/WalletLocationContext';
+
+function WalletApp({
+  choose,
+  lock,
+  resumeUmbrel,
+  pairingOpen,
+}: {
+  choose: () => void;
+  resumeUmbrel?: () => void;
+  pairingOpen: boolean;
+  lock: ReturnType<typeof useAppLock>;
+}) {
   // A terminal can start the app. Apply the phone's saved preference before
   // delivering its launch request to Send.
   const [autoPayLoaded, setAutoPayLoaded] = useState(false);
@@ -52,7 +61,6 @@ function WalletApp() {
     () => dispatch({ type: 'reset' }),
     [dispatch],
   );
-  const lock = useAppLock();
   // A locked app does not restore: no engine is started and no balance is read
   // until whoever is holding the phone has authenticated.
   const session = useWalletSession({
@@ -68,7 +76,8 @@ function WalletApp() {
     [dispatch, responders],
   );
   usePaymentLinks(
-    autoPayLoaded &&
+    !pairingOpen &&
+      autoPayLoaded &&
       !lock.checking &&
       !lock.locked &&
       !!session.walletId &&
@@ -76,14 +85,13 @@ function WalletApp() {
     onLink,
   );
 
+  const phase = derivePhase(phaseInput(lock, session));
   return (
-    <StageProvider value={stage}>
-      <Stage
-        phase={derivePhase(phaseInput(lock, session))}
-        session={session}
-        onUnlock={lock.prompt}
-      />
-    </StageProvider>
+    <WalletLocationContext.Provider value={{ choose, resumeUmbrel }}>
+      <StageProvider value={stage}>
+        <Stage phase={phase} session={session} onUnlock={lock.prompt} />
+      </StageProvider>
+    </WalletLocationContext.Provider>
   );
 }
 
@@ -92,6 +100,12 @@ function WalletApp() {
  * proves the animation runtime is alive on the UI thread.
  */
 function Root({ children }: { children: React.ReactNode }) {
+  useReducedMotion();
+  // Settings > Haptics holds from the first frame, not only once Settings
+  // has been opened (REDESIGN.md rule 7). It only reads the secure store.
+  useEffect(() => {
+    loadHapticsPreference().then(setHapticsEnabled);
+  }, []);
   const shown = useSharedValue(0);
   const style = useAnimatedStyle(() => ({ opacity: shown.get() }));
   React.useEffect(() => {
@@ -102,13 +116,49 @@ function Root({ children }: { children: React.ReactNode }) {
   );
 }
 
+function renderPhone(
+  choose: () => void,
+  lock: ReturnType<typeof useAppLock>,
+  resumeUmbrel: (() => void) | undefined,
+  pairingOpen: boolean,
+) {
+  return (
+    <WalletApp
+      choose={choose}
+      lock={lock}
+      resumeUmbrel={resumeUmbrel}
+      pairingOpen={pairingOpen}
+    />
+  );
+}
+function renderController(
+  profile: ControllerProfile,
+  choose: () => void,
+  forget: () => Promise<void>,
+) {
+  return (
+    <ControllerWallet
+      key={profile.host + profile.network + profile.walletId}
+      profile={profile}
+      choose={choose}
+      forget={forget}
+    />
+  );
+}
+
 export default function App() {
+  const launch = useRef(false);
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
         <ToastProvider>
           <Root>
-            <WalletApp />
+            <PaymentLaunchContext.Provider value={launch}>
+              <WalletLocationGate
+                phone={renderPhone}
+                umbrel={renderController}
+              />
+            </PaymentLaunchContext.Provider>
           </Root>
         </ToastProvider>
       </SafeAreaProvider>

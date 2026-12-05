@@ -24,11 +24,11 @@ private actor IrohState {
         endpoints[id] = endpoint
         return endpoint.id().description
     }
-    func connect(_ owner: String, _ id: String, _ peer: String, _ relay: String, _ addresses: String) async throws {
+    func connect(_ owner: String, _ id: String, _ peer: String, _ relay: String, _ addresses: String, alpn: String) async throws {
         guard let endpoint = endpoints[owner] else { throw IrohFailure(message: "Iroh endpoint closed") }
         let addr = EndpointAddr(id: try EndpointId.fromString(s: peer), relayUrl: relay.isEmpty ? nil : relay, addresses: try JSONDecoder().decode([String].self, from: Data(addresses.utf8)))
         let task = Task { () throws -> Link in
-            let connection = try await endpoint.connect(addr: addr, alpn: Data("beignet/bolt8/1".utf8))
+            let connection = try await endpoint.connect(addr: addr, alpn: Data(alpn.utf8))
             do {
                 try connection.setMaxConcurrentBiStreams(count: 0)
                 try connection.setMaxConcurrentUniStreams(count: 0)
@@ -97,7 +97,10 @@ class IrohModule: NSObject, RCTInvalidating {
         run(resolve, reject) { try await self.state.bind(id, secret, relays, discovery) }
     }
     @objc func connect(_ owner: String, id: String, peer: String, relay: String, addresses: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
-        run(resolve, reject) { try await self.state.connect(owner, id, peer, relay, addresses); return nil }
+        run(resolve, reject) { try await self.state.connect(owner, id, peer, relay, addresses, alpn: "beignet/bolt8/1"); return nil }
+    }
+    @objc func connectController(_ owner: String, id: String, peer: String, relay: String, addresses: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        run(resolve, reject) { try await self.state.connect(owner, id, peer, relay, addresses, alpn: "chicory/wallet-control/1"); return nil }
     }
     @objc func read(_ id: String, limit: Double, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) { run(resolve, reject) { try await self.state.read(id, limit) } }
     @objc func write(_ id: String, data: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) { run(resolve, reject) { try await self.state.write(id, data); return nil } }

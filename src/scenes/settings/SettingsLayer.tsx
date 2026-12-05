@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useContext, useMemo } from 'react';
 import {
   RefreshControl,
   StyleSheet,
@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { WalletLocationContext } from '../../components/WalletLocationContext';
 import { copy } from '../../design/copy';
 import { palette } from '../../design/palette';
 import { SettingsScreen } from '../../screens/Settings';
@@ -123,6 +124,7 @@ export function SettingsLayer({
   // it, keeps the slot's keyboard offset measured from the top of the safe
   // area. At the foot it runs to the screen's edge, and the home indicator's
   // inset is added to the end of the page instead.
+  const location = useContext(WalletLocationContext);
   const { top, bottom } = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const grow = glyphScale(fontScale);
@@ -181,22 +183,26 @@ export function SettingsLayer({
                 {copy.notice.refreshFailed(session.error)}
               </Note>
             ) : null}
-            <SettingsScreen
-              snapshot={snapshot}
-              client={client}
-              switchError={session.switchError}
-              onRefresh={session.manualRefresh}
-              onRead={session.refresh}
-              onNetwork={session.switchNetwork}
-              onErase={session.eraseDevice}
-              backupPending={backup?.pending}
-              onBackupSaved={backup?.onSaved}
-              unit={view.unit}
-              symbol={view.symbol}
-              connecting={session.connecting}
-              refreshing={session.refreshing}
-              stale={stale}
-            />
+            {location?.settings ?? (
+              <SettingsScreen
+                onScanUmbrel={location?.choose}
+                onResumeUmbrel={location?.resumeUmbrel}
+                snapshot={snapshot}
+                client={client}
+                switchError={session.switchError}
+                onRefresh={session.manualRefresh}
+                onRead={session.refresh}
+                onNetwork={session.switchNetwork}
+                onErase={session.eraseDevice}
+                backupPending={backup?.pending}
+                onBackupSaved={backup?.onSaved}
+                unit={view.unit}
+                symbol={view.symbol}
+                connecting={session.connecting}
+                refreshing={session.refreshing}
+                stale={stale}
+              />
+            )}
           </View>
         </SceneSlot>
       </SettingsSurface>

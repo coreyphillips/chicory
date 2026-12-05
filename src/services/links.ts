@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef } from 'react';
 import { Linking, Platform } from 'react-native';
 
 /**
@@ -33,6 +33,11 @@ const ANDROID_NFC_PREFIX = 'chicory-nfc:';
 // dealt with: an activity built again from saved state or from the recents
 // list forgets its request (docs/TAP-TO-PAY.md).
 let initialConsumed = false;
+
+// One Android activity can display several wallet subtrees during its life.
+export const PaymentLaunchContext = createContext<{ current: boolean } | null>(
+  null,
+);
 
 export function normalizePaymentLink(url: string | null | undefined) {
   if (!url) return '';
@@ -71,8 +76,8 @@ export function usePaymentLinks(
   ready: boolean,
   onRequest: (value: string, source?: 'tap') => void,
 ) {
-  // Whether this mount of the app has read its launch URL.
-  const consumedHere = useRef(false);
+  const ownMount = useRef(false);
+  const activity = useContext(PaymentLaunchContext) ?? ownMount;
   useEffect(() => {
     if (!ready) return;
     let active = true;
@@ -88,7 +93,7 @@ export function usePaymentLinks(
       else onRequest(request);
     };
     const consumed =
-      Platform.OS === 'android' ? consumedHere.current : initialConsumed;
+      activity.current || (Platform.OS !== 'android' && initialConsumed);
     // A new intent can arrive while Android is still returning the launch
     // URL. It takes precedence, even if both carry the same terminal tap.
     let receivedLive = false;
@@ -97,7 +102,7 @@ export function usePaymentLinks(
       handle(url);
     });
     if (!consumed) {
-      consumedHere.current = true;
+      activity.current = true;
       initialConsumed = true;
       Linking.getInitialURL()
         .then(url => {
@@ -109,5 +114,5 @@ export function usePaymentLinks(
       active = false;
       subscription.remove();
     };
-  }, [ready, onRequest]);
+  }, [ready, onRequest, activity]);
 }
