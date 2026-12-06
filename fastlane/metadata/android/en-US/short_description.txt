@@ -1,1 +1,1 @@
-Bitcoin and Lightning wallet that runs its own Lightning node on your phone
+Bitcoin and Lightning wallet with a node on your phone or your own Umbrel
