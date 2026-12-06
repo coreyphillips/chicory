@@ -18,9 +18,12 @@
 		9C2E7F4A1B8D4E6FA3B5C703 /* PaykitLookup.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A91C5E47D4F4B0E9A6C1D21 /* PaykitLookup.xcframework */; };
 		A7D3E1F2C4B5A6978D0E1F23 /* ProcessModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A7C9B1D3F5E7A9C1B3D5F7 /* ProcessModule.swift */; };
 		B6E9072FA594939FD06EC0B2 /* IrohModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C7E09E09F1162FF3D960F9 /* IrohModule.swift */; };
+		30690D7C01AF4143AC0E3801 /* ReceiptAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30690D7C01AF4143AC0E3803 /* ReceiptAlerts.swift */; };
+		30690D7C01AF4143AC0E3805 /* ReceiptTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30690D7C01AF4143AC0E3806 /* ReceiptTap.swift */; };
 		C2E4F6A8B0D1C3E5F7A9B1D3 /* ProcessModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F8B0D2C4E6A8F0B2D4C6E8A0 /* ProcessModule.m */; };
 		EF23ACBD56897123049567A1 /* QrImageModule.m in Sources */ = {isa = PBXBuildFile; fileRef = EF23ACBD56897123049567A2 /* QrImageModule.m */; };
 		D52F95E42868AE9D6E1A6738 /* IrohModule.m in Sources */ = {isa = PBXBuildFile; fileRef = B7CF183814AC886BCAD50B13 /* IrohModule.m */; };
+		30690D7C01AF4143AC0E3802 /* ReceiptAlerts.m in Sources */ = {isa = PBXBuildFile; fileRef = 30690D7C01AF4143AC0E3804 /* ReceiptAlerts.m */; };
 		4E7A1C9D2B6F4A83917C5D01 /* NfcReaderModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E7A1C9E2B6F4A83917C5D01 /* NfcReaderModule.swift */; };
 		4E7A1C9D2B6F4A83917C5D02 /* NfcReaderModule.m in Sources */ = {isa = PBXBuildFile; fileRef = 4E7A1C9E2B6F4A83917C5D02 /* NfcReaderModule.m */; };
 /* End PBXBuildFile section */
@@ -34,9 +37,12 @@
 		5709B34CF0A7D63546082F79 /* Pods-chicory.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-chicory.release.xcconfig"; path = "Target Support Files/Pods-chicory/Pods-chicory.release.xcconfig"; sourceTree = "<group>"; };
 		5DCACB8F33CDC322A6C60F78 /* libPods-chicory.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-chicory.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		64C7E09E09F1162FF3D960F9 /* IrohModule.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = chicory/IrohModule.swift; sourceTree = "<group>"; };
+		30690D7C01AF4143AC0E3803 /* ReceiptAlerts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = chicory/ReceiptAlerts.swift; sourceTree = "<group>"; };
+		30690D7C01AF4143AC0E3806 /* ReceiptTap.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = chicory/ReceiptTap.swift; sourceTree = "<group>"; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = chicory/AppDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = chicory/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		B7CF183814AC886BCAD50B13 /* IrohModule.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = chicory/IrohModule.m; sourceTree = "<group>"; };
+		30690D7C01AF4143AC0E3804 /* ReceiptAlerts.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = chicory/ReceiptAlerts.m; sourceTree = "<group>"; };
 		3A91C5E27D4F4B0E9A6C1D21 /* PaykitDiscoveryModule.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = chicory/PaykitDiscoveryModule.swift; sourceTree = "<group>"; };
 		3A91C5E37D4F4B0E9A6C1D21 /* PaykitDiscoveryModule.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = chicory/PaykitDiscoveryModule.m; sourceTree = "<group>"; };
 		3A91C5E47D4F4B0E9A6C1D21 /* PaykitLookup.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = PaykitLookup.xcframework; sourceTree = "<group>"; };
@@ -72,7 +78,10 @@
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
 				64C7E09E09F1162FF3D960F9 /* IrohModule.swift */,
+				30690D7C01AF4143AC0E3803 /* ReceiptAlerts.swift */,
+				30690D7C01AF4143AC0E3806 /* ReceiptTap.swift */,
 				B7CF183814AC886BCAD50B13 /* IrohModule.m */,
+				30690D7C01AF4143AC0E3804 /* ReceiptAlerts.m */,
 				E5A7C9B1D3F5E7A9C1B3D5F7 /* ProcessModule.swift */,
 				F8B0D2C4E6A8F0B2D4C6E8A0 /* ProcessModule.m */,
 				EF23ACBD56897123049567A2 /* QrImageModule.m */,
@@ -289,7 +298,10 @@
 			files = (
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				B6E9072FA594939FD06EC0B2 /* IrohModule.swift in Sources */,
+				30690D7C01AF4143AC0E3801 /* ReceiptAlerts.swift in Sources */,
+				30690D7C01AF4143AC0E3805 /* ReceiptTap.swift in Sources */,
 				D52F95E42868AE9D6E1A6738 /* IrohModule.m in Sources */,
+				30690D7C01AF4143AC0E3802 /* ReceiptAlerts.m in Sources */,
 				A7D3E1F2C4B5A6978D0E1F23 /* ProcessModule.swift in Sources */,
 				C2E4F6A8B0D1C3E5F7A9B1D3 /* ProcessModule.m in Sources */,
 				EF23ACBD56897123049567A1 /* QrImageModule.m in Sources */,
@@ -310,6 +322,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = chicory/chicory.entitlements;
+				CHICORY_APS_ENVIRONMENT = development;
 				CURRENT_PROJECT_VERSION = 39;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = chicory/Info.plist;
@@ -341,6 +354,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = chicory/chicory.entitlements;
+				CHICORY_APS_ENVIRONMENT = production;
 				CURRENT_PROJECT_VERSION = 39;
 				INFOPLIST_FILE = chicory/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.5;

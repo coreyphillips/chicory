@@ -478,7 +478,7 @@ function PrimaryPanel({
  * It draws nothing in its row until the phone has said what it offers, so
  * a phone with Face ID never flashes the line for a phone with none.
  */
-const AppLockRow = memo(function AppLockLine({
+export const AppLockRow = memo(function AppLockLine({
   edge,
   step,
 }: {
@@ -1064,6 +1064,41 @@ function About({ engine, step }: { engine: string | null; step: number }) {
   );
 }
 
+function UmbrelRow({
+  edge,
+  step,
+  resume,
+  scan,
+  disabled,
+}: {
+  edge: HubEdge;
+  step: number;
+  resume?: () => void;
+  scan?: () => void;
+  disabled: boolean;
+}) {
+  const active = usePaneActive();
+  const { accent, soft } = useAccent();
+  const size = useGlyphSize(ROW_GLYPH);
+  const label = resume ? words.resumeUmbrel : words.scanUmbrel;
+  return (
+    <HubItem edge={edge} step={step}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        disabled={!active || disabled}
+        onPress={resume ?? scan}
+        style={({ pressed }) => [hubStyles.row, pressed && hubStyles.pressed]}
+      >
+        <GlyphDisc fill={soft}>
+          <Glyph name={resume ? 'wallet' : 'qr'} size={size} color={accent} />
+        </GlyphDisc>
+        <Text style={hubStyles.label}>{label}</Text>
+      </Pressable>
+    </HubItem>
+  );
+}
+
 /**
  * Settings, the one scene that keeps words (REDESIGN.md rule 2), as a
  * grouped hub (REDESIGN.md 6, Settings): the wallet's card on top, then
@@ -1098,6 +1133,8 @@ function About({ engine, step }: { engine: string | null; step: number }) {
  * On a test network the page draws in slate wherever it would draw bloom.
  */
 export function SettingsScreen({
+  onScanUmbrel,
+  onResumeUmbrel,
   snapshot,
   client,
   switchError,
@@ -1113,6 +1150,8 @@ export function SettingsScreen({
   refreshing = false,
   stale = false,
 }: {
+  onScanUmbrel?: () => void;
+  onResumeUmbrel?: () => void;
   snapshot: WalletSnapshot;
   client: WalletAdapter;
   /** Why the last network switch failed. It outlives the screen that ran it. */
@@ -1269,7 +1308,9 @@ export function SettingsScreen({
       }
       done();
       onRefresh();
-      const added = policy.primaries.find(entry => uri.startsWith(entry.pubkey));
+      const added = policy.primaries.find(entry =>
+        uri.startsWith(entry.pubkey),
+      );
       return added?.connected
         ? { phase: 'success' as const, message: words.primaries.added }
         : {
@@ -1311,9 +1352,10 @@ export function SettingsScreen({
 
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
+  const umbrel = !!(onResumeUmbrel || onScanUmbrel);
   const items = useMemo(
-    () => hubItems({ lead, drain: drainAvailable, erase: erasable }),
-    [lead, drainAvailable, erasable],
+    () => hubItems({ lead, drain: drainAvailable, erase: erasable, umbrel }),
+    [lead, drainAvailable, erasable, umbrel],
   );
   const live = answering({ snapshot, connecting, stale });
   const bloom = cardBloom({
@@ -1339,6 +1381,16 @@ export function SettingsScreen({
   const drawRow = (item: HubEntry): ReactNode => {
     const at = { edge: item.edge, step: item.step };
     switch (item.row) {
+      case 'umbrel':
+        return (
+          <UmbrelRow
+            key="umbrel"
+            {...at}
+            resume={onResumeUmbrel}
+            scan={onScanUmbrel}
+            disabled={busy}
+          />
+        );
       case 'recovery':
         return (
           <RecoveryItem

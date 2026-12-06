@@ -11,7 +11,7 @@ export type Point = { x: number; y: number };
  * follow: a payment request, a primary node's address, or the Bitcoin
  * address Settings empties the wallet to.
  */
-export type ScanPurpose = 'payment' | 'primary' | 'address';
+export type ScanPurpose = 'payment' | 'primary' | 'address' | 'controller';
 
 /** How a payment or settings scan received its request. */
 export type ScanSource = 'camera' | 'clipboard' | 'photo' | 'tap';
@@ -95,6 +95,7 @@ export type StageAction =
   | { type: 'home' }
   | { type: 'reset' }
   | { type: 'tab'; tab: Tab }
+  | { type: 'receipt' }
   | { type: 'link'; request: string; source?: 'tap' }
   | { type: 'overlay'; overlay: Unkeyed<NonNullable<Overlay>> }
   | { type: 'scanned'; value: string; source: ScanSource }
@@ -278,6 +279,8 @@ export function stageReducer(
       };
     case 'tab':
       return switchTab(state, action.tab);
+    case 'receipt':
+      return state.busy || state.overlay ? state : switchTab(state, 'Activity');
     case 'link':
       // A link that lands mid-payment is dropped rather than queued, so it
       // can never take the place of the payment on screen.

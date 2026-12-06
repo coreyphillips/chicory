@@ -69,7 +69,7 @@ export function ReceiveScene({
                 client={client}
                 receivableSats={snapshot.balance.receivableSats}
                 offlineReceivableSats={snapshot.balance.offlineReceivableSats}
-                walletId={snapshot.wallet.id}
+                walletId={client.controllerScope ?? snapshot.wallet.id}
                 primaryOfflineAvailable={
                   receiveTargetOfflineAvailable(snapshot)
                 }

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useContext } from 'react';
+import { WalletLocationContext } from '../components/WalletLocationContext';
 import { StyleSheet, View } from 'react-native';
 import { copy } from '../design/copy';
-import { Note, Section, Title } from '../scenes/settings/ui';
+import { Action, Note, Section, Title } from '../scenes/settings/ui';
 import { space } from '../theme';
 import { NetworkSettings } from './NetworkSettings';
 import type { DeviceSettings } from '../embedded/client';
@@ -23,10 +24,24 @@ export function DeviceSetup({
   error: string;
   onOpen: (settings: DeviceSettings) => Promise<void>;
 }) {
+  const location = useContext(WalletLocationContext);
   return (
     <View style={styles.root}>
       <Title>{copy.settings.network.title}</Title>
       {error ? <Note tone="error">{error}</Note> : null}
+      {location && (
+        <Action
+          label={
+            location.resumeUmbrel
+              ? copy.settings.resumeUmbrel
+              : copy.settings.scanUmbrel
+          }
+          glyph={location.resumeUmbrel ? 'wallet' : 'qr'}
+          tone="quiet"
+          disabled={busy}
+          onPress={location.resumeUmbrel ?? location.choose}
+        />
+      )}
       <Section>
         <NetworkSettings busy={busy} onApply={onOpen} />
       </Section>

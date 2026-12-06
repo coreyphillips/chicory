@@ -607,3 +607,16 @@ test('every stack rests on home', () => {
     expect(root.name).toBe('home');
   }
 });
+
+test('a notification opens Activity from paired Settings and leaves an active payment or overlay alone', () => {
+  const receipt: StageAction = { type: 'receipt' };
+  const opened = run(openSettings, receipt);
+  expect(opened.scene.name).toBe('activity');
+  expect(from(opened, { type: 'back' }).scene.name).toBe('home');
+  for (const protectedState of [
+    run(openSend(), { type: 'busy', busy: true }),
+    run(openSettings, fieldScan),
+  ]) {
+    expect(from(protectedState, receipt)).toBe(protectedState);
+  }
+});

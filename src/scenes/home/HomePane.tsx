@@ -1,3 +1,4 @@
+import { WalletLocationContext } from '../../components/WalletLocationContext';
 import React, {
   useCallback,
   useEffect,
@@ -75,6 +76,7 @@ export function HomePane({
   home: boolean;
 }) {
   const { state, actions } = useStage();
+  const location = React.useContext(WalletLocationContext);
   const panes = usePanes();
   const { hidden, setHidden, unit, symbol, setFace } = view;
   const network = snapshot.wallet.network;
@@ -235,9 +237,9 @@ export function HomePane({
         lands={lands}
         landless={landless}
         arrived={arrived}
-        onSend={openSend}
+        onSend={location?.readOnly ? actions.openSettings : openSend}
         onReceive={actions.openReceive}
-        onScan={openScan}
+        onScan={location?.readOnly ? actions.openSettings : openScan}
         onActivity={actions.openActivity}
         onDetail={actions.openDetail}
         onToggleUnit={toggleUnit}

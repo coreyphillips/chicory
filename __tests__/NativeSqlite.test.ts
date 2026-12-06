@@ -1,3 +1,7 @@
+import * as Sqlite from '@op-engineering/op-sqlite';
+import { controllerNotes } from '../src/services/controllerNotes';
+import type { ControllerProfile } from '../src/services/controllerSelection';
+import { controllerScope } from '../src/services/controllerWallet';
 import { openPaymentNotes } from '../src/embedded/paymentNotes';
 import {
   NativeSqliteDatabase,
@@ -311,5 +315,62 @@ test('private payment notes reopen in their wallet scope and a closed vault cann
   } finally {
     db.close();
     rmSync(path, { force: true });
+  }
+});
+
+test('two controllers for the same wallet id keep private notes in separately keyed files', () => {
+  const base = {
+    walletId: 'same',
+    network: 'regtest' as const,
+    name: 'wallet',
+    deviceSecret: 'secret',
+    relay: 'https://relay.example',
+  };
+  const first: ControllerProfile = {
+    ...base,
+    host: '1'.repeat(64),
+    notes: { file: 'first', key: 'first-key' },
+  };
+  const second: ControllerProfile = {
+    ...base,
+    host: '2'.repeat(64),
+    notes: { file: 'second', key: 'second-key' },
+  };
+  const calls: { name: string; encryptionKey?: string }[] = [];
+  const sqlite = jest.mocked(Sqlite.open).mockImplementation(options => {
+    calls.push(options);
+    const db = nativeDatabase(':memory:');
+    return {
+      ...db,
+      executeSync(sql: string, params?: Scalar[]) {
+        if (sql === 'PRAGMA cipher_version')
+          return { rows: [{ version: 'test' }] };
+        return db.executeSync(sql, params);
+      },
+    } as never;
+  });
+  const a = controllerNotes(first),
+    b = controllerNotes(second);
+  try {
+    a.open!().save(controllerScope(first), 'payment', { text: 'Groceries' });
+    expect(b.open!().read(controllerScope(second)).has('payment')).toBe(false);
+    expect(a.open!().read(controllerScope(first)).get('payment')?.text).toBe(
+      'Groceries',
+    );
+    expect(calls).toEqual([
+      {
+        name: 'chicory-controller-notes-first.sqlite',
+        encryptionKey: 'first-key',
+      },
+      {
+        name: 'chicory-controller-notes-second.sqlite',
+        encryptionKey: 'second-key',
+      },
+    ]);
+    expect(controllerScope(first)).not.toBe(controllerScope(second));
+  } finally {
+    a.close();
+    b.close();
+    sqlite.mockReset();
   }
 });

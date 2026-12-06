@@ -51,12 +51,18 @@ class IrohModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(
         }
     }
     @ReactMethod fun connect(owner: String, id: String, peer: String, relay: String, addresses: String, promise: Promise) {
+        dial(owner, id, peer, relay, addresses, "beignet/bolt8/1", promise)
+    }
+    @ReactMethod fun connectController(owner: String, id: String, peer: String, relay: String, addresses: String, promise: Promise) {
+        dial(owner, id, peer, relay, addresses, "chicory/wallet-control/1", promise)
+    }
+    private fun dial(owner: String, id: String, peer: String, relay: String, addresses: String, alpn: String, promise: Promise) {
         run(promise) {
             val job = currentCoroutineContext().job
             dialing[id] = owner to job
             try {
                 val endpoint = endpoints[owner] ?: error("Iroh endpoint is closed")
-                val conn = endpoint.connect(EndpointAddr(EndpointId.fromString(peer), relay.ifEmpty { null }, strings(addresses)), "beignet/bolt8/1".toByteArray())
+                val conn = endpoint.connect(EndpointAddr(EndpointId.fromString(peer), relay.ifEmpty { null }, strings(addresses)), alpn.toByteArray())
                 try {
                     conn.setMaxConcurrentBiStreams(0u)
                     conn.setMaxConcurrentUniStreams(0u)

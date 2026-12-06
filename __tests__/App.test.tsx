@@ -16,7 +16,7 @@ function label(tree: ReactTestRenderer, value: string) {
     .find(item => typeof item.props.onPress === 'function')!;
 }
 
-test('a first launch offers no choice at all: no host, no preview, no chooser', async () => {
+test('a first launch follows the original on-device onboarding flow', async () => {
   jest.mocked(Keychain.getGenericPassword).mockResolvedValue(false);
   let tree!: ReactTestRenderer;
   await act(async () => {
@@ -28,6 +28,9 @@ test('a first launch offers no choice at all: no host, no preview, no chooser', 
   const first = JSON.stringify(tree.toJSON());
   expect(first).not.toContain('On this device');
   expect(first).not.toContain('Connect a host');
+  expect(first).not.toContain('Choose your wallet');
+  expect(label(tree, 'Scan Umbrel pairing code')).toBeUndefined();
+  expect(label(tree, 'Choose wallet')).toBeUndefined();
   expect(first).not.toContain('preview');
   expect(first).not.toContain('SAMPLE FUNDS');
   expect(label(tree, 'Explore a preview')).toBeUndefined();

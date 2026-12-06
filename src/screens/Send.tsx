@@ -1130,7 +1130,7 @@ export function SendScreen({
     unpark();
     letAutoGo();
     dropLookup();
-    const eligibleSource = autoPaySource(scanSource, autoPayNow());
+    const eligibleSource = !client.controllerScope && autoPaySource(scanSource, autoPayNow());
     if (eligibleSource && autoPayCandidate(code)) {
       autoFor.current = {
         request: code,

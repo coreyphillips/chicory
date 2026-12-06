@@ -583,6 +583,7 @@ export function Canvas({
     setDrawnSettings(settingsScene);
   }
   const settingsLeaving = !settingsScene && !!drawnSettings;
+  const settingsActive = !!settingsScene && !overlay;
   const settingsGone = useCallback(
     (key: number) =>
       setDrawnSettings(drawn => (drawn?.key === key ? null : drawn)),
@@ -688,6 +689,7 @@ export function Canvas({
               testID="slot-settings"
               style={styles.fill}
               pointerEvents={blocking ? 'none' : 'box-none'}
+              accessibilityViewIsModal={settingsActive}
             >
               {drawnSettings ? (
                 <SettingsSlide
@@ -702,7 +704,7 @@ export function Canvas({
                   scan and leave Settings drawn where the finger let go.
                   Out of use as it leaves, too. */}
                   <Pane
-                    active={!overlay && !settingsLeaving}
+                    active={settingsActive}
                     style={[styles.flex, settingsScanned]}
                   >
                     {/* A swipe in from the left edge takes Settings back, the
