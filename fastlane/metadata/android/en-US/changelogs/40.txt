@@ -1,0 +1,5 @@
+Chicory 0.7.27
+* Scan a pairing code in Settings to use your Chicory wallet on Umbrel. You decide whether the phone can send.
+* See your last balance and recent Activity while the paired wallet reconnects.
+* Get optional incoming payment alerts while Chicory is closed. Amounts follow the display format on Umbrel.
+* Improved payment tracking after a restart and protection against paying the same request twice.

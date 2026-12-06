@@ -1,4 +1,6 @@
-Chicory is a Bitcoin wallet that puts Lightning first. It runs a Lightning node, the Beignet engine, on the phone itself. Your keys, channels, invoices and history stay on the device, encrypted with a key held in Android's secure storage.
+Chicory is a Bitcoin wallet that puts Lightning first. By default it runs a Lightning node on your phone. Your keys, channels, invoices and history stay on the device, encrypted with a key held in Android's secure storage.
+
+You can also control your own Chicory wallet on Umbrel. Scan the pairing code in Settings, compare the six digits and approve the phone on Umbrel. The phone connects over iroh. Your Umbrel wallet keeps its keys and channels on Umbrel, and you choose whether the phone can send. Switching wallets leaves each balance where it is.
 
 There is one balance, with Send, Receive and Activity. Scan a code, see the amount and the most it can cost, then hold to send. Receive shows what receiving will cost first, then one code that takes both Lightning and on-chain payments.
 
@@ -16,7 +18,7 @@ What it does:
 
 What it connects to:
 
-Chicory has no account, no analytics and no Google Play services. A new mainnet wallet uses, by default:
+Chicory has no account, no analytics and no Google Play services. A new mainnet wallet on your phone uses, by default:
 
 * the Electrum server at bitkit.to, to follow the blockchain;
 * a primary Lightning node supplied with the app, reached through n0's public Iroh relay, which opens the wallet's channel when it first receives;
@@ -26,8 +28,9 @@ The Electrum server and the primary node can be changed in Settings. Paying a pu
 
 Good to know:
 
-* Keep the app open to receive, unless a request uses Receive offline: then a fixed amount can be paid while the app is closed, through a channel you already have. The app does not run in the background.
-* Save your recovery phrase. It restores your on-chain funds, but not open Lightning channels, which live only on this phone. Empty the wallet before you uninstall the app.
+* Keep the phone wallet open to receive. With Receive offline, you can receive a fixed amount through an existing channel while the app is closed.
+* A paired Umbrel wallet can notify you of incoming payments while Chicory is closed. Enable alerts in Settings with a compatible UnifiedPush distributor. Showing amounts and payment types is optional.
+* Save your recovery phrase. It restores your on-chain funds. Open Lightning channels also need the state held on the device running the wallet. Empty your phone wallet before you uninstall the app.
 * There is no LNURL, Lightning address, BOLT 12 payment or fiat price yet.
 
 Chicory is open source under the MIT license.
