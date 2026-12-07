@@ -26,12 +26,12 @@ test.each([false, true])(
     expect(open).toHaveBeenCalledWith({ name: 'beignet-runtime-lease.sqlite' });
   },
 );
-test('restoring missing database data uses read-only probing and never opens a replacement volume', async () => {
+test('restoring missing database data uses failOnCreate and never opens a replacement volume', async () => {
   jest
     .mocked(Keychain.getGenericPassword)
     .mockResolvedValue({ password: 'a'.repeat(64) } as never);
   jest.mocked(open).mockImplementation(options => {
-    if (options.readOnly) throw new Error('Existing database missing');
+    if (options.failOnCreate) throw new Error('Existing database missing');
     return { executeSync: jest.fn(), close: jest.fn() } as never;
   });
   await expect(openEncryptedDeviceStorage('mainnet', true)).rejects.toThrow(
@@ -40,11 +40,97 @@ test('restoring missing database data uses read-only probing and never opens a r
   expect(open).toHaveBeenLastCalledWith({
     name: 'engine-mainnet-device-volume.sqlite',
     encryptionKey: 'a'.repeat(64),
-    readOnly: true,
+    failOnCreate: true,
   });
   expect(open).toHaveBeenCalledTimes(2);
   expect(secureRandomBytes).not.toHaveBeenCalled();
   expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
+});
+
+test('restoring an existing vault opens device-volume once with failOnCreate and checks registry before any write', async () => {
+  const lease = {
+    executeSync: jest.fn(() => ({ rows: [] })),
+    close: jest.fn(),
+  };
+  const volumeDb = {
+    executeSync: jest.fn((sql: string) => ({
+      rows:
+        sql === 'PRAGMA cipher_version'
+          ? [{ value: 'fixture' }]
+          : sql === 'PRAGMA synchronous'
+          ? [{ value: 2 }]
+          : sql === 'SELECT content FROM files WHERE path = ?'
+          ? [{ content: new Uint8Array([1, 2, 3]) }]
+          : [],
+    })),
+    close: jest.fn(),
+  };
+  jest.mocked(Keychain.getGenericPassword).mockResolvedValue({
+    password: 'a'.repeat(64),
+  } as never);
+  jest.mocked(open).mockImplementation(options => {
+    if (options.name === 'beignet-runtime-lease.sqlite') return lease as never;
+    if (options.name === 'engine-mainnet-device-volume.sqlite')
+      return volumeDb as never;
+    throw new Error(`Unexpected open: ${options.name}`);
+  });
+  const storage = await openEncryptedDeviceStorage('mainnet', true);
+  try {
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith({
+      name: 'engine-mainnet-device-volume.sqlite',
+      encryptionKey: 'a'.repeat(64),
+      failOnCreate: true,
+    });
+    expect(volumeDb.executeSync).toHaveBeenCalledWith(
+      'SELECT content FROM files WHERE path = ?',
+      ['/wallet/registry.json'],
+    );
+    expect(
+      volumeDb.executeSync.mock.calls.some(call =>
+        String(call[0]).includes('CREATE TABLE'),
+      ),
+    ).toBe(false);
+  } finally {
+    storage.close();
+  }
+  expect(volumeDb.close).toHaveBeenCalledTimes(1);
+  expect(lease.close).toHaveBeenCalledTimes(1);
+});
+
+test('restoring an existing vault without a saved registry record rejects without creating tables', async () => {
+  const lease = {
+    executeSync: jest.fn(() => ({ rows: [] })),
+    close: jest.fn(),
+  };
+  const volumeDb = {
+    executeSync: jest.fn((sql: string) => ({
+      rows:
+        sql === 'PRAGMA cipher_version'
+          ? [{ value: 'fixture' }]
+          : sql === 'PRAGMA synchronous'
+          ? [{ value: 2 }]
+          : [],
+    })),
+    close: jest.fn(),
+  };
+  jest.mocked(Keychain.getGenericPassword).mockResolvedValue({
+    password: 'a'.repeat(64),
+  } as never);
+  jest.mocked(open).mockImplementation(options => {
+    if (options.name === 'beignet-runtime-lease.sqlite') return lease as never;
+    return volumeDb as never;
+  });
+  await expect(openEncryptedDeviceStorage('mainnet', true)).rejects.toThrow(
+    'No replacement wallet was created',
+  );
+  expect(
+    volumeDb.executeSync.mock.calls.some(call =>
+      String(call[0]).includes('CREATE TABLE'),
+    ),
+  ).toBe(false);
+  expect(volumeDb.close).toHaveBeenCalledTimes(1);
+  expect(lease.close).toHaveBeenCalledTimes(1);
 });
 
 function availableStorage() {

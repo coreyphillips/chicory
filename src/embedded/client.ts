@@ -221,6 +221,20 @@ function addedHost(body: unknown): string {
   return uriHost(named?.uri);
 }
 
+function sameProfile(a: NetworkProfile | undefined, b: NetworkProfile) {
+  return (
+    !!a &&
+    a.network === b.network &&
+    a.primaryUri === b.primaryUri &&
+    a.transport === b.transport &&
+    a.relayUrl === b.relayUrl &&
+    a.relayToken === b.relayToken &&
+    a.electrum.host === b.electrum.host &&
+    a.electrum.port === b.electrum.port &&
+    a.electrum.tls === b.electrum.tls
+  );
+}
+
 /** Open a real in-process Beignet node. No host API or wallet secrets cross the transport. */
 export async function openDeviceWallet(
   settings: DeviceSettings,
@@ -240,17 +254,18 @@ export async function openDeviceWallet(
     { openEncryptedDeviceStorage },
     { nativeSocketFactory, openOnionCircuit },
     { createNativeIrohEndpoint },
+    preferences,
   ] = await Promise.all([
     import('@beignet/portable-engine'),
     import('./storage'),
     import('./network'),
     import('./iroh'),
+    loadDevicePreferences(),
   ]);
   // Steps of the boot report (services/perf): the engine's code evaluated,
   // which on Hermes is a cost of its own, then the vault open, then the
   // runtime made.
   markBoot('engine-loaded');
-  const preferences = await loadDevicePreferences();
   const storage = await openEncryptedDeviceStorage(
     storageNamespace(settings.network, preferences.legacyNetwork),
     options?.existingOnly ?? false,
@@ -301,9 +316,14 @@ export async function openDeviceWallet(
         'A Porch link requires Native networking. Select Native in Network settings before opening this wallet.',
       );
     }
-    preferences.profiles[settings.network] = settings;
-    preferences.selectedNetwork = settings.network;
-    await saveNetworkPreferences(preferences);
+    if (
+      preferences.selectedNetwork !== settings.network ||
+      !sameProfile(preferences.profiles[settings.network], settings)
+    ) {
+      preferences.profiles[settings.network] = settings;
+      preferences.selectedNetwork = settings.network;
+      await saveNetworkPreferences(preferences);
+    }
 
     const socketFactory =
       settings.transport === 'relay'

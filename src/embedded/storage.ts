@@ -175,34 +175,15 @@ async function initializeStorage(
   let encryptionKey: string;
   try {
     encryptionKey = await getDatabaseKey(namespace, existingOnly);
-    if (existingOnly) {
-      // SQLITE_OPEN_READONLY cannot create a missing vault. Check before any writable open.
-      const opened = Date.now();
-      const probe = open({
-        name: safeDatabaseName('device-volume', namespace),
-        encryptionKey,
-        readOnly: true,
-      });
-      try {
-        const row = probe.executeSync(
-          'SELECT content FROM files WHERE path = ?',
-          ['/wallet/registry.json'],
-        ).rows[0];
-        markBoot('open:probe', `${Date.now() - opened}ms`);
-        if (!row?.content && !allowEmpty)
-          throw new Error(
-            'The saved wallet record is unavailable. No replacement wallet was created.',
-          );
-      } finally {
-        probe.close();
-      }
-    }
   } catch (error) {
     releaseLease();
     throw error;
   }
   const databases = new Map<string, NativeSqliteDatabase>();
-  function databaseFactory(path: string): NativeSqliteDatabase {
+  function openDatabase(
+    path: string,
+    openOptions?: { failOnCreate?: boolean },
+  ): NativeSqliteDatabase {
     const name = safeDatabaseName(path, namespace);
     if (activeDatabases.has(name)) {
       throw new Error('This device wallet is already open.');
@@ -211,7 +192,11 @@ async function initializeStorage(
     // to the first statement that reads the file, which is where SQLCipher
     // has to derive the key.
     const opened = Date.now();
-    const native = open({ name, encryptionKey });
+    const native = open(
+      openOptions?.failOnCreate
+        ? { name, encryptionKey, failOnCreate: true }
+        : { name, encryptionKey },
+    );
     let database: NativeSqliteDatabase;
     try {
       const cipher = native.executeSync('PRAGMA cipher_version').rows[0];
@@ -238,12 +223,27 @@ async function initializeStorage(
     databases.set(name, database);
     return database;
   }
+  function databaseFactory(path: string): NativeSqliteDatabase {
+    return openDatabase(path);
+  }
   let files: NativeSqliteDatabase;
   try {
-    files = databaseFactory('device-volume');
-    files.exec(
-      'CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, content BLOB NOT NULL)',
-    );
+    // Open with failOnCreate on existingOnly restores so a missing vault fails
+    // without creating a file and a valid vault runs SQLCipher KDF only once.
+    files = openDatabase('device-volume', { failOnCreate: existingOnly });
+    if (existingOnly) {
+      const row = files
+        .prepare('SELECT content FROM files WHERE path = ?')
+        .get('/wallet/registry.json');
+      if (!row?.content && !allowEmpty)
+        throw new Error(
+          'The saved wallet record is unavailable. No replacement wallet was created.',
+        );
+    } else {
+      files.exec(
+        'CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, content BLOB NOT NULL)',
+      );
+    }
   } catch (error) {
     for (const database of [...databases.values()]) database.close();
     releaseLease();

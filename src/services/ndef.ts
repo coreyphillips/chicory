@@ -1,6 +1,17 @@
 import { fromBase64 } from '../embedded/base64';
 
-const { TextDecoder, TextEncoder } = require('text-encoding');
+type TextEncodingModule = {
+  TextDecoder: new (
+    label?: string,
+    options?: { fatal?: boolean },
+  ) => { decode(input: Uint8Array): string };
+  TextEncoder: new () => { encode(input: string): Uint8Array };
+};
+let cachedEncoding: TextEncodingModule | undefined;
+function textEncoding(): TextEncodingModule {
+  cachedEncoding ??= require('text-encoding') as TextEncodingModule;
+  return cachedEncoding;
+}
 
 /**
  * What an NFC tag's records say (docs/TAP-TO-PAY.md).
@@ -81,6 +92,7 @@ const URI_PREFIX = [
 /** Bytes as text, or null when they are not UTF-8. */
 function text(bytes: Uint8Array): string | null {
   try {
+    const { TextDecoder } = textEncoding();
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
     return null;
@@ -149,6 +161,7 @@ export function presentedUri(request: string): string {
  */
 export function uriMessage(uri: string): Uint8Array | null {
   if (!uri) return null;
+  const { TextEncoder } = textEncoding();
   const written: Uint8Array = new TextEncoder().encode(uri);
   const length = written.length + 1;
   const short = length <= 0xff;
