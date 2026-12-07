@@ -337,3 +337,15 @@ test('a phrase the owner supplies is the wallet that is created, and becomes the
   });
   expect(registry('testnet').mnemonic).toBe(DISTINCT);
 });
+
+test('importing seed does not load text-encoding during cold start', () => {
+  let loaded = false;
+  jest.isolateModules(() => {
+    jest.doMock('text-encoding', () => {
+      loaded = true;
+      return jest.requireActual('text-encoding');
+    });
+    require('../src/embedded/seed');
+  });
+  expect(loaded).toBe(false);
+});

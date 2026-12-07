@@ -284,4 +284,16 @@ describe('the message a request is presented as', () => {
       },
     );
   });
+
+  test('importing ndef does not load text-encoding until a record is decoded or encoded', () => {
+    let loaded = false;
+    jest.isolateModules(() => {
+      jest.doMock('text-encoding', () => {
+        loaded = true;
+        return jest.requireActual('text-encoding');
+      });
+      require('../src/services/ndef');
+    });
+    expect(loaded).toBe(false);
+  });
 });

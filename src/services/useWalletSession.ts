@@ -395,15 +395,23 @@ export function useWalletSession(view: WalletSessionView) {
    * the rows the cache knew and that read did not are kept beside it. It
    * answers whether the cache had anything to put there.
    */
-  const hydrate = useCallback(async (id: string, current: number) => {
-    const cached = await loadCachedSnapshot(id);
-    if (!cached || generation.current !== current) return false;
-    const live = known.current?.walletId === id ? known.current.snapshot : null;
-    const next = live ? mergeSnapshot(cached, live) : cached;
-    known.current = { walletId: id, snapshot: next };
-    setSnapshot(next);
-    return true;
-  }, []);
+  const hydrate = useCallback(
+    async (
+      id: string,
+      current: number,
+      preloaded?: Promise<WalletSnapshot | null>,
+    ) => {
+      const cached = await (preloaded ?? loadCachedSnapshot(id));
+      if (!cached || generation.current !== current) return false;
+      const live =
+        known.current?.walletId === id ? known.current.snapshot : null;
+      const next = live ? mergeSnapshot(cached, live) : cached;
+      known.current = { walletId: id, snapshot: next };
+      setSnapshot(next);
+      return true;
+    },
+    [],
+  );
 
   /**
    * The wallet's reads under way, for the boot report's count of reads that
@@ -853,6 +861,9 @@ export function useWalletSession(view: WalletSessionView) {
         if (generation.current !== current) return;
         const allowEmpty =
           !options?.walletId && (options?.prepared || options?.allowEmpty);
+        const preloadedSnapshot = options?.walletId
+          ? loadCachedSnapshot(options.walletId).catch(() => null)
+          : undefined;
         next = await openDeviceWallet(settings, onDeviceDiagnostic, {
           existingOnly: options?.existingOnly ?? false,
           ...(allowEmpty ? { allowEmpty: true } : {}),
@@ -953,7 +964,11 @@ export function useWalletSession(view: WalletSessionView) {
           // The wallet page opens now, on the last state this wallet was seen
           // in, and the live figures replace it when the engine is up. Each
           // step is a mark in the boot report (services/perf).
-          const cached = await hydrate(selected.id, current);
+          const cached = await hydrate(
+            selected.id,
+            current,
+            selected.id === options?.walletId ? preloadedSnapshot : undefined,
+          );
           markBoot('page-hydrated', cached ? undefined : 'nothing cached');
           try {
             await next.startWallet();
@@ -1015,13 +1030,19 @@ export function useWalletSession(view: WalletSessionView) {
     restoreStarted.current = true;
     const active = restoreActive;
     const restore = async () => {
+      const preferencesPromise = loadNetworkPreferences().then(
+        value => ({ ok: true as const, value }),
+        err => ({ ok: false as const, error: err }),
+      );
       const saved = await loadWalletSession();
       if (!active.current) return;
       setRememberedSession(saved);
       if (saved) {
         setDeviceHint(!saved.prepared);
-        const preferences = await loadNetworkPreferences();
+        const loaded = await preferencesPromise;
         if (!active.current) return;
+        if (!loaded.ok) throw loaded.error;
+        const preferences = loaded.value;
         setActiveProfile(preferences.profiles[saved.network]);
         if (!saved.locked && !saved.prepared)
           // The error is already on the page; a rejection here would replace

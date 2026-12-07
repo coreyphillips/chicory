@@ -4,7 +4,15 @@ import type { Network } from '@beignet/wallet-core';
 import type { StorageNamespace } from './storage';
 import { isNetwork } from '../services/networks';
 
-const { TextDecoder } = require('text-encoding');
+type FatalUtf8Decoder = new (
+  label?: string,
+  options?: { fatal?: boolean },
+) => { decode(input: Uint8Array): string };
+let cachedDecoder: FatalUtf8Decoder | undefined;
+function utf8Decoder(): FatalUtf8Decoder {
+  cachedDecoder ??= require('text-encoding').TextDecoder as FatalUtf8Decoder;
+  return cachedDecoder;
+}
 const SERVICE = 'com.beignet.wallet.device-seed-source';
 const REGISTRY = '/wallet/registry.json';
 
@@ -37,8 +45,9 @@ function validReference(value: SeedSource): boolean {
 function readRegistry(bytes: Uint8Array | null, namespace: StorageNamespace) {
   if (!bytes) return null;
   try {
+    const Decoder = utf8Decoder();
     const registry = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+      new Decoder('utf-8', { fatal: true }).decode(bytes),
     );
     const reference: SeedSource = {
       version: 1,
