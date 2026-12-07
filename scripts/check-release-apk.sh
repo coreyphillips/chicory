@@ -4,6 +4,7 @@
 # signed by the release key alone, with APK Signature Scheme v2 and v3, and its
 # signing block must hold nothing but those signatures and padding. It must
 # carry no Google Play services, ML Kit, Firebase or Google data transport code.
+# Check the merged APK for legacy storage permissions contributed by libraries.
 # Usage: scripts/check-release-apk.sh path/to/chicory-X.Y.Z-arm64.apk
 # Needs the Android build tools the app builds with, a JDK on JAVA_HOME or PATH,
 # and Node.
@@ -45,6 +46,15 @@ if [ "$package" = "com.chicory" ]; then
 else
   fail "application id is '$package', not com.chicory"
 fi
+
+permissions="$("$tools/aapt2" dump permissions "$apk")"
+for permission in READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE; do
+  if printf '%s\n' "$permissions" | grep -Fq "name='android.permission.$permission'"; then
+    fail "declares android.permission.$permission"
+  else
+    pass "no android.permission.$permission"
+  fi
+done
 
 if ! signing="$("$tools/apksigner" verify --verbose --print-certs "$apk" 2>&1)"; then
   echo "$signing"
