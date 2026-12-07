@@ -1,0 +1,4 @@
+Chicory 0.7.28
+* Saved phone wallets open faster and reconnect more reliably.
+* The six digits shown after scanning an Umbrel pairing code have more room to fit at larger text sizes.
+* Chicory no longer requests legacy Android storage permissions when you install it. You can still pick a QR image to scan.

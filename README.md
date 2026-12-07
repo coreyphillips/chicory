@@ -78,8 +78,8 @@ Android installs an update only when it is signed with the same key as the insta
 A release built in the reproducible image can be built again from its tag and compared byte for byte. `scripts/build-reproducible-apk.sh <tag> <dir>` builds the APK unsigned in a pinned Linux x86_64 image (`reproducible/Dockerfile`: Node, the Android SDK and both NDKs, CMake, Rust and cargo-ndk at fixed versions) from a clean clone of the tag. [apksigcopier](https://github.com/obfusk/apksigcopier) then copies the release's signature onto that build and checks that the two match:
 
 ```sh
-scripts/build-reproducible-apk.sh v0.7.27 rebuild
-apksigcopier compare chicory-0.7.27-arm64.apk --unsigned rebuild/chicory-v0.7.27-arm64-unsigned.apk
+scripts/build-reproducible-apk.sh v0.7.28 rebuild
+apksigcopier compare chicory-0.7.28-arm64.apk --unsigned rebuild/chicory-v0.7.28-arm64-unsigned.apk
 ```
 
 It needs Docker. On Apple silicon the image runs under emulation, and a build takes about half an hour in Docker Desktop's default 8 GB. A build made directly on macOS does not match: its Rust library differs (see [The reproducible build](docs/DEVELOPMENT.md#the-reproducible-build)).
