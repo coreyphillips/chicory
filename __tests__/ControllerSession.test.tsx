@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { Pairing } from '../src/scenes/settings/WalletLocation';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import * as Keychain from 'react-native-keychain';
@@ -140,7 +140,7 @@ test('Settings pairs directly, resumes Umbrel on launch and returns to the exist
   let reachable = true;
   const request = jest.fn(async (p: { op: string; action?: string }) => {
     if (!reachable) throw new Error('Umbrel is offline.');
-    if (p.op === 'claim') return { pending: true, code: '123456' };
+    if (p.op === 'claim') return { pending: true, code: '086429' };
     if (p.op === 'status')
       return confirmed
         ? grant
@@ -189,11 +189,18 @@ test('Settings pairs directly, resumes Umbrel on launch and returns to the exist
         .findByType(Scanner)
         .props.onDetected(scan + (Date.now() + 60000), 'camera');
     });
-    expect(
-      tree.root
-        .findAllByType(Text)
-        .some(item => item.props.children === '123456'),
-    ).toBe(true);
+    const code = tree.root
+      .findAllByType(Text)
+      .find(item => item.props.accessibilityLabel === 'Pairing code 0 8 6 4 2 9');
+    expect(code?.props).toMatchObject({
+      children: '086429',
+      numberOfLines: 1,
+      adjustsFontSizeToFit: true,
+      selectable: true,
+    });
+    const style = StyleSheet.flatten(code!.props.style);
+    expect(style.lineHeight).toBeUndefined();
+    expect(style.paddingVertical).toBeGreaterThan(0);
     expect(records.has(location)).toBe(false);
     await act(async () => {
       confirmed = true;
