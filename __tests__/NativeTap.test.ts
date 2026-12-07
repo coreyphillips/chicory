@@ -630,9 +630,14 @@ describe('the tag Receive presents on Android', () => {
   });
 
   test('asks for no permission of its own, and is not required of the phone', () => {
+    // The manifest also removes permissions contributed by camera libraries.
+    // Only declarations that survive the merge count as permission requests.
+    const permissions = [...MANIFEST_CODE.matchAll(/<uses-permission\b[^>]*>/g)]
+      .map(([tag]) => tag)
+      .filter(tag => !/\btools:node="remove"/.test(tag));
     expect(
-      [...MANIFEST_CODE.matchAll(/<uses-permission\s+android:name="([^"]+)"/g)]
-        .map(match => match[1])
+      permissions
+        .map(tag => /\bandroid:name="([^"]+)"/.exec(tag)?.[1])
         .sort(),
     ).toEqual([
       'android.permission.CAMERA',
