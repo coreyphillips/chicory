@@ -505,13 +505,18 @@ const styles = StyleSheet.create({
   },
   title: { ...type.title, color: colors.text },
   codePanel: {
-    alignItems: 'center',
     backgroundColor: colors.surface,
     borderRadius: 16,
-    padding: space.md,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
   },
   pairingCode: {
-    ...type.amountDetail,
+    // Let the fitted font set its own line height. Keep some breathing room
+    // inside the selectable text so the native view cannot crop the digits.
+    fontSize: type.amountDetail.fontSize,
+    fontWeight: type.amountDetail.fontWeight,
+    fontVariant: type.amountDetail.fontVariant,
+    paddingVertical: space.xxs,
     color: colors.text,
     letterSpacing: 2,
     textAlign: 'center',
