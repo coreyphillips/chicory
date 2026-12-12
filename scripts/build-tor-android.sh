@@ -69,8 +69,11 @@ export ac_cv_func_pipe2=no
 SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)"
 export SOURCE_DATE_EPOCH
 # Upstream pins its Rust in rust-toolchain.toml; install it if it is missing.
+# The install names it, since rustup before 1.28 (Debian's, which F-Droid's
+# build uses, is 1.27) can't read the name from that file.
 if command -v rustup >/dev/null 2>&1; then
-  (cd "$src" && rustup toolchain install >/dev/null)
+  toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$src/rust-toolchain.toml")"
+  (cd "$src" && rustup toolchain install "$toolchain" >/dev/null)
 fi
 # Rust records source paths in panic messages: Cargo's home and the
 # standard library's local sources become fixed names, as in
