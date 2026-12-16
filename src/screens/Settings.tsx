@@ -1371,12 +1371,13 @@ export function SettingsScreen({
     : primaryWords(snapshot, live);
   const network = networkWords(snapshot.wallet.network);
   const draining = drainWords(drain);
-  // Emptying needs a primary node connected, so the row waits for one,
-  // unless a drain is already shown in it or it is open to be closed.
+  // Only the engine can identify an eligible offline channel. Another
+  // connected primary cannot cooperate in closing that channel.
   const primaryUp = primariesAvailable
     ? anyPrimaryConnected(snapshot)
     : snapshot.primary.connected;
-  const emptyHeld = (busy || !primaryUp) && !drain && open !== 'empty';
+  const emptyDisabled = busy || (!primaryUp && !snapshot.forceCloseChannelId);
+  const emptyHeld = emptyDisabled && !drain && open !== 'empty';
 
   const drawRow = (item: HubEntry): ReactNode => {
     const at = { edge: item.edge, step: item.step };
@@ -1515,7 +1516,7 @@ export function SettingsScreen({
                 key={snapshot.wallet.id}
                 client={client}
                 snapshot={snapshot}
-                disabled={busy || !primaryUp}
+                disabled={emptyDisabled}
                 onRead={onRead ?? onRefresh}
                 unit={unit}
                 symbol={symbol}

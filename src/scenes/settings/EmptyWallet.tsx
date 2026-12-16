@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import Reanimated, {
   useAnimatedStyle,
@@ -80,10 +80,21 @@ export function amountText(sats: number, unit: Unit, symbol = false): string {
  * review after the hold is one whose start the wallet has not confirmed: a
  * safety state, in honey. Completed is sage, and cancelled only says so.
  */
-export function progressNote(phase: DrainProgress['phase']): {
+export function progressNote(
+  phase: DrainProgress['phase'],
+  force?: DrainProgress['forceClose'],
+): {
   tone: NoteTone;
   message: string;
 } {
+  if (force && ['closing', 'sweeping', 'pending'].includes(phase)) {
+    const message = force.claimConfirmed
+      ? words.forcePaying
+      : force.confirmationHeight
+      ? words.forceLocked(force.confirmationHeight + force.delayBlocks)
+      : words.forceWaiting;
+    return { tone: 'pending', message };
+  }
   switch (phase) {
     case 'completed':
       return { tone: 'success', message: words.completed };
@@ -166,6 +177,8 @@ function DrainReview({
   }));
   const arrives = copy.amount.spoken(review.amountSats);
   const fees = copy.amount.spoken(review.feeSats);
+  const force = review.drain?.forceClose;
+  const send = force ? words.forceSend : words.send;
   return (
     <Reanimated.View
       entering={riseIn(overlap.rise, overlap.enterDelay)}
@@ -174,7 +187,7 @@ function DrainReview({
     >
       <Reanimated.View style={[styles.stack, spent]}>
         <Line
-          label={words.arrives}
+          label={force ? words.forceEstimate : words.arrives}
           value={amountText(review.amountSats, unit, symbol)}
           said={arrives}
           focus
@@ -192,11 +205,14 @@ function DrainReview({
         copyLabel={words.copy}
         copiedLabel={words.copied}
       />
+      {force ? (
+        <Note tone="warning">{words.forceWarning(force.delayBlocks)}</Note>
+      ) : null}
       <Note>{words.estimate}</Note>
       <View style={styles.hold}>
         <HoldButton
-          accessibilityLabel={words.send}
-          accessibilityHint={words.hold}
+          accessibilityLabel={send}
+          accessibilityHint={force ? words.forceHold : words.hold}
           accessibilityValue={{ text: words.said(arrives, fees) }}
           onCommit={onCommit}
           warning
@@ -206,12 +222,12 @@ function DrainReview({
           commit={commit}
         />
         <Text
-          {...wholeWords(words.send)}
+          {...wholeWords(send)}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           style={[styles.holdLabel, disabled && styles.holdLabelOff]}
         >
-          {words.send}
+          {send}
         </Text>
       </View>
     </Reanimated.View>
@@ -284,6 +300,9 @@ export function EmptyWallet({
   const test = testNetwork(snapshot.wallet.network);
   const [open, setOpen] = useState(() => !!onClose);
   const [address, setAddress] = useState('');
+  const offlineId = snapshot.forceCloseChannelId;
+  const [selected, setSelected] = useState<string>();
+  const checked = !!offlineId && selected === offlineId;
   const [review, setReview] = useState<SendReview | null>(null);
   const [progress, setProgress] = useState<DrainProgress | undefined>(() =>
     inProgress(snapshot),
@@ -297,6 +316,19 @@ export function EmptyWallet({
   const alive = useRef(true);
   const operation = useRef(0);
   const locked = useRef(false);
+  useEffect(() => {
+    setSelected(undefined);
+  }, [offlineId]);
+  useEffect(() => {
+    if (
+      review &&
+      !working &&
+      review.drain?.forceClose?.channelId !== offlineId
+    ) {
+      setReview(null);
+      setError(words.changed);
+    }
+  }, [offlineId, review, working]);
   const known = useRef(new Map<string, DrainProgress>());
   // What the engine said of a send whose start it has not confirmed, for
   // the log to keep its words.
@@ -404,7 +436,16 @@ export function EmptyWallet({
     run('review', async revision => {
       // An address refused here never reached the engine: said, not logged.
       const target = validate(address);
-      const next = await logged(client.prepareDrain({ address: target }));
+      if (offlineId && !checked) return;
+      setSelected(undefined);
+      const next = await logged(
+        client.prepareDrain({
+          address: target,
+          ...(checked ? { forceCloseChannelId: offlineId } : {}),
+        }),
+      );
+      if (next.drain?.forceClose?.channelId !== offlineId)
+        throw new Error(words.changed);
       if (!alive.current || revision !== operation.current) return;
       scan.land(null);
       setReview(next);
@@ -430,7 +471,7 @@ export function EmptyWallet({
     });
   const submit = () =>
     run('send', async revision => {
-      if (!review) return;
+      if (!review || review.drain?.forceClose?.channelId !== offlineId) return;
       let result: SendResult;
       try {
         result = await logged(client.send(review));
@@ -458,7 +499,11 @@ export function EmptyWallet({
           engineSaid.current.set(next.requestId, result.message);
         }
         setProgress(old => mergeProgress(old, next));
-        setLanding(`${next.requestId}:${progressNote(next.phase).message}`);
+        setLanding(
+          `${next.requestId}:${
+            progressNote(next.phase, next.forceClose).message
+          }`,
+        );
         if (result.status === 'pending') haptics.soft();
         if (result.status === 'completed') haptics.success();
       }
@@ -519,7 +564,9 @@ export function EmptyWallet({
   // focus: completed is a success, the rest a soft tap. An unknown start is
   // felt and said as its own safety state, above. What the page first shows
   // of a drain, and what the person's own hold brought, are not news.
-  const note = progress ? progressNote(progress.phase) : null;
+  const note = progress
+    ? progressNote(progress.phase, progress.forceClose)
+    : null;
   const message = note?.message ?? '';
   const tone = note?.tone;
   const followed = progress?.requestId ?? '';
@@ -597,7 +644,7 @@ export function EmptyWallet({
       style={styles.stack}
     >
       <Note tone="warning" focus>
-        {words.warning}
+        {offlineId ? words.offline : words.warning}
       </Note>
       {error ? <Note tone="error">{error}</Note> : null}
       {review ? (
@@ -651,10 +698,35 @@ export function EmptyWallet({
             busy={working === 'paste'}
             onPress={paste}
           />
+          {offlineId ? (
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityLabel={words.force}
+              accessibilityState={{ checked, disabled: !!working || disabled }}
+              disabled={!!working || disabled || !live}
+              onPress={() => {
+                haptics.tick();
+                setSelected(checked ? undefined : offlineId);
+              }}
+              style={styles.forceRow}
+            >
+              <View style={styles.checkbox}>
+                {checked ? <Text style={styles.check}>✓</Text> : null}
+              </View>
+              <Text {...wholeWords(words.force)} style={styles.forceLabel}>
+                {words.force}
+              </Text>
+            </Pressable>
+          ) : null}
           <Action
             label={words.review}
             glyph="check"
-            disabled={!!working || disabled || !address.trim()}
+            disabled={
+              !!working ||
+              disabled ||
+              !address.trim() ||
+              (!!offlineId && !checked)
+            }
             busy={working === 'review'}
             onPress={prepare}
           />
@@ -673,6 +745,23 @@ export function EmptyWallet({
 
 const styles = StyleSheet.create({
   stack: { gap: space.md },
+  forceRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+  },
+  forceLabel: { ...type.body, color: palette.honey, flex: 1 },
+  checkbox: {
+    height: 24,
+    width: 24,
+    borderRadius: 6,
+    borderColor: palette.honey,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  check: { color: palette.honey, fontSize: 16, lineHeight: 20 },
   // The hold, centred, with its name under it.
   hold: {
     alignItems: 'center',

@@ -1,8 +1,8 @@
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
-index 6949bc7..3bc8849 100644
+index 58266c2..ea32991 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.cjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
-@@ -212222,6 +212222,15 @@ async function createPortableRuntime(options) {
+@@ -212523,6 +212523,15 @@ async function createPortableRuntime(options) {
      return known === void 0 ? channel : { ...channel, fundingConfirmed: known };
    });
    const directFundingStatus = (status) => status === "CONFIRMED" ? "completed" : status === "SIGNED_PENDING" || status === "MEMPOOL_SEEN" ? "pending" : status === "FAILED" || status === "ABORTED" || status === "CREATED" || status === "OFFERED" ? "failed" : null;
@@ -18,7 +18,7 @@ index 6949bc7..3bc8849 100644
    const reconcileActivity = async () => {
      if (!node || reconciling || durabilityFailed || recoveryHold()) return;
      reconciling = true;
-@@ -212232,9 +212241,14 @@ async function createPortableRuntime(options) {
+@@ -212533,9 +212542,14 @@ async function createPortableRuntime(options) {
        for (const row of activity) {
          if (!["pending", "uncertain"].includes(row.status)) continue;
          if (row.method === "direct-funding") {
@@ -34,7 +34,7 @@ index 6949bc7..3bc8849 100644
            const next = directFundingStatus(rec.status);
            if (rec.fundingTxid && !row.txid) {
              row.txid = rec.fundingTxid;
-@@ -212583,6 +212597,12 @@ async function createPortableRuntime(options) {
+@@ -212884,6 +212898,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -47,7 +47,7 @@ index 6949bc7..3bc8849 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
-@@ -212611,15 +212631,17 @@ async function createPortableRuntime(options) {
+@@ -212912,15 +212932,17 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
          } catch (error) {
            activity.pop();
@@ -66,7 +66,7 @@ index 6949bc7..3bc8849 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -212630,9 +212652,16 @@ async function createPortableRuntime(options) {
+@@ -212931,9 +212953,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
@@ -87,10 +87,10 @@ index 6949bc7..3bc8849 100644
          } finally {
            directFundingInFlight -= 1;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
-index c1f5dd7..dd3853f 100644
+index 7258e9c..d5e54a9 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.mjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
-@@ -212210,6 +212210,15 @@ async function createPortableRuntime(options) {
+@@ -212511,6 +212511,15 @@ async function createPortableRuntime(options) {
      return known === void 0 ? channel : { ...channel, fundingConfirmed: known };
    });
    const directFundingStatus = (status) => status === "CONFIRMED" ? "completed" : status === "SIGNED_PENDING" || status === "MEMPOOL_SEEN" ? "pending" : status === "FAILED" || status === "ABORTED" || status === "CREATED" || status === "OFFERED" ? "failed" : null;
@@ -106,7 +106,7 @@ index c1f5dd7..dd3853f 100644
    const reconcileActivity = async () => {
      if (!node || reconciling || durabilityFailed || recoveryHold()) return;
      reconciling = true;
-@@ -212220,9 +212229,14 @@ async function createPortableRuntime(options) {
+@@ -212521,9 +212530,14 @@ async function createPortableRuntime(options) {
        for (const row of activity) {
          if (!["pending", "uncertain"].includes(row.status)) continue;
          if (row.method === "direct-funding") {
@@ -122,7 +122,7 @@ index c1f5dd7..dd3853f 100644
            const next = directFundingStatus(rec.status);
            if (rec.fundingTxid && !row.txid) {
              row.txid = rec.fundingTxid;
-@@ -212571,6 +212585,12 @@ async function createPortableRuntime(options) {
+@@ -212872,6 +212886,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -135,7 +135,7 @@ index c1f5dd7..dd3853f 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
-@@ -212599,15 +212619,17 @@ async function createPortableRuntime(options) {
+@@ -212900,15 +212920,17 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
          } catch (error) {
            activity.pop();
@@ -154,7 +154,7 @@ index c1f5dd7..dd3853f 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -212618,9 +212640,16 @@ async function createPortableRuntime(options) {
+@@ -212919,9 +212941,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
@@ -175,7 +175,7 @@ index c1f5dd7..dd3853f 100644
          } finally {
            directFundingInFlight -= 1;
 diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
-index 189c337..3e0128a 100644
+index 78951ab..19a3a1e 100644
 --- a/node_modules/@beignet/portable-engine/portable/runtime.ts
 +++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
 @@ -1,6 +1,7 @@
@@ -186,7 +186,7 @@ index 189c337..3e0128a 100644
  import { generateMnemonic, validateMnemonic } from 'bip39';
  import { Buffer } from 'buffer';
  import { configure, release } from './state';
-@@ -1344,6 +1345,20 @@ export async function createPortableRuntime(options: any) {
+@@ -1353,6 +1354,20 @@ export async function createPortableRuntime(options: any) {
  					  status === 'OFFERED'
  					? 'failed'
  					: null;
@@ -207,7 +207,7 @@ index 189c337..3e0128a 100644
  	const reconcileActivity = async () => {
  		if (!node || reconciling || durabilityFailed || recoveryHold()) return;
  		reconciling = true;
-@@ -1357,9 +1372,16 @@ export async function createPortableRuntime(options: any) {
+@@ -1366,9 +1381,16 @@ export async function createPortableRuntime(options: any) {
  					// A direct funding pays into the recipient's channel, so there
  					// is no output at an address to look for. The engine keeps its
  					// own durable record of the attempt; its state is the truth.
@@ -225,7 +225,7 @@ index 189c337..3e0128a 100644
  					const next = directFundingStatus(rec.status);
  					if (rec.fundingTxid && !row.txid) {
  						row.txid = rec.fundingTxid;
-@@ -1778,6 +1800,15 @@ export async function createPortableRuntime(options: any) {
+@@ -1787,6 +1809,15 @@ export async function createPortableRuntime(options: any) {
  						fundingTxid: existing.txid
  					};
  				}
@@ -241,7 +241,7 @@ index 189c337..3e0128a 100644
  				const headroom = Number.isSafeInteger(b.feeHeadroomSats)
  					? b.feeHeadroomSats
  					: 1000;
-@@ -1808,15 +1839,19 @@ export async function createPortableRuntime(options: any) {
+@@ -1817,15 +1848,19 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  				} catch (error) {
  					activity.pop();
@@ -262,7 +262,7 @@ index 189c337..3e0128a 100644
  					row.offerId = result.offerId;
  					if (result.fundingTxid) {
  						row.txid = result.fundingTxid;
-@@ -1835,12 +1870,24 @@ export async function createPortableRuntime(options: any) {
+@@ -1844,12 +1879,24 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  					return { ...result, operationId: row.id, status: row.status };
  				} catch (error: any) {

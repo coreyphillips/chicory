@@ -150,6 +150,23 @@ swiftc ios/chicory/ReceiptTap.swift native-tests/receipt-alerts/main.swift -o /t
 
 ## Testing
 
+### Force close recovery on regtest
+
+Use a **disposable** regtest stack. The tests mine blocks and spend its test coins. The Bitcoin Core container needs a funded `default` wallet, transaction indexing and the Polar test RPC defaults on port 43782. Run electrs on the same chain with a local TCP port. Point `BEIGNET_SOURCE_DIR` at an installed Beignet peer with `dist/cli/beignet-node.js` and its dependencies. The phone runs Chicory’s pinned packages from `npm ci`.
+
+```sh
+export BEIGNET_REGTEST_BITCOIN=your-disposable-container
+export BEIGNET_ELECTRUM_PORT=60001
+export BEIGNET_SOURCE_DIR=/path/to/beignet
+node scripts/regtest-force-close.cjs phone
+node scripts/regtest-force-close.cjs jit
+node scripts/regtest-force-close.cjs cooperative
+```
+
+Run the cases in sequence. The first two stop the primary and reopen the portable wallet from disk in fresh processes before confirmation, during the delay, after maturity, during payout and after completion. The tests inspect Bitcoin Core’s transactions, verify a later deposit stays in the wallet and check Activity for duplicate payments. The third case keeps the primary online and verifies the ordinary cooperative close.
+
+The December 2026 run used Bitcoin Core 27.0, electrs 0.11.0 and a Beignet 0.46.2 peer. Before moving this code into the pinned packages, a separate test-key Android build exercised the phone wallet’s native database and networking on a disposable emulator. The test entry called the wallet client directly. It stopped and relaunched the app at all five checkpoints, advanced the chain through the 144-block delay while the app was stopped, and verified the final 97,035 sat payment in Bitcoin Core. The Settings tests cover the checkbox, review and hold.
+
 ### Unit tests
 
 Jest covers:

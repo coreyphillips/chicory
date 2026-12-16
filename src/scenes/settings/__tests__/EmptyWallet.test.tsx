@@ -921,3 +921,108 @@ test('drain Activity detail shows both transaction references and the address on
   for (const value of [...drain.txids, ADDRESS])
     expect(values.filter(item => item === value)).toHaveLength(1);
 });
+
+const force = {
+  channelId: 'ab'.repeat(32),
+  delayBlocks: 144,
+  confirmationHeight: 0,
+  claimConfirmed: false,
+};
+const offlineHome = () => ({
+  ...onMainnet({ primary: { connected: false } }),
+  forceCloseChannelId: force.channelId,
+});
+const forceReview = () => {
+  const review = drainReviewOf();
+  return { ...review, drain: { ...review.drain!, forceClose: force } };
+};
+
+test('the offline home opens from Settings and requires explicit consent for this channel', async () => {
+  const review = forceReview();
+  const prepareDrain = jest.fn().mockResolvedValue(review);
+  const client = clientOf({
+    getConfig: jest.fn().mockResolvedValue({ drainAvailable: true }),
+    prepareDrain,
+  });
+  const tree = await hub(client, offlineHome());
+  await press(tree, w.link);
+  await act(async () => field(tree, w.address).props.onChangeText(ADDRESS));
+  expect(control(tree, w.force).props.accessibilityRole).toBe('checkbox');
+  expect(control(tree, w.force).props.accessibilityState.checked).toBe(false);
+  expect(control(tree, w.review).props.accessibilityState.disabled).toBe(true);
+  expect(visibleText(tree)).toContain(w.offline);
+  await press(tree, w.force);
+  expect(control(tree, w.force).props.accessibilityState.checked).toBe(true);
+  await press(tree, w.review);
+  expect(prepareDrain).toHaveBeenCalledWith({
+    address: ADDRESS,
+    forceCloseChannelId: force.channelId,
+  });
+  expect(visibleText(tree)).toContain(w.forceWarning(144));
+  expect(tree.root.findByType(CopyLine).props.value).toBe(ADDRESS);
+  expect(holdMs(tree, w.forceSend)).toBe(1000);
+  expect(holds(tree, w.send)).toHaveLength(0);
+  expect(holds(tree, w.forceSend)[0].props.accessibilityHint).toBe(w.forceHold);
+});
+
+test('a primary reconnect invalidates the force review and a later outage starts unchecked', async () => {
+  const f = await draw({
+    snapshot: offlineHome(),
+    over: { prepareDrain: jest.fn().mockResolvedValue(forceReview()) },
+  });
+  await press(f.tree, w.link);
+  await act(async () => field(f.tree, w.address).props.onChangeText(ADDRESS));
+  await press(f.tree, w.force);
+  await press(f.tree, w.review);
+  expect(holds(f.tree, w.forceSend)).toHaveLength(1);
+  await f.update(onMainnet());
+  expect(holds(f.tree, w.forceSend)).toHaveLength(0);
+  expect(find(f.tree, w.force)).toBeUndefined();
+  expect(visibleText(f.tree)).toContain(w.changed);
+  await f.update(offlineHome());
+  expect(control(f.tree, w.force).props.accessibilityState.checked).toBe(false);
+  expect(f.client.send).not.toHaveBeenCalled();
+});
+
+test('the force hold starts once and recovery follows the commitment through maturity and payout', async () => {
+  const review = forceReview();
+  const closing = { ...review.drain, revision: 2, phase: 'closing' as const };
+  const send = jest
+    .fn()
+    .mockResolvedValue({ status: 'pending', drain: closing });
+  const f = await draw({
+    snapshot: offlineHome(),
+    over: { send, prepareDrain: jest.fn().mockResolvedValue(review) },
+  });
+  await press(f.tree, w.link);
+  await act(async () => field(f.tree, w.address).props.onChangeText(ADDRESS));
+  await press(f.tree, w.force);
+  await press(f.tree, w.review);
+  await activate(f.tree, w.forceSend);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith(review);
+  expect(visibleText(f.tree)).toContain(w.forceWaiting);
+  expect(find(f.tree, w.keep)).toBeUndefined();
+  const locked = {
+    ...closing,
+    revision: 3,
+    forceClose: { ...force, confirmationHeight: 104 },
+  };
+  const restored = await draw({ snapshot: snapshotWith(locked) });
+  expect(visibleText(restored.tree)).toContain(w.forceLocked(248));
+  expect(holds(restored.tree, w.forceSend)).toHaveLength(0);
+  await restored.update(
+    snapshotWith({
+      ...locked,
+      revision: 4,
+      phase: 'pending',
+      forceClose: { ...locked.forceClose, claimConfirmed: true },
+    }),
+  );
+  expect(visibleText(restored.tree)).toContain(w.forcePaying);
+  await restored.update(
+    snapshotWith({ ...locked, revision: 5, phase: 'completed' }),
+  );
+  expect(visibleText(restored.tree)).toContain(w.completed);
+  expect(restored.client.send).not.toHaveBeenCalled();
+});
