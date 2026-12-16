@@ -30,7 +30,8 @@ Good to know:
 
 * Keep the phone wallet open to receive. With Receive offline, you can receive a fixed amount through an existing channel while the app is closed.
 * A paired Umbrel wallet can notify you of incoming payments while Chicory is closed. Enable alerts in Settings with a compatible UnifiedPush distributor. Showing amounts and payment types is optional.
-* Save your recovery phrase. It restores your on-chain funds. Open Lightning channels also need the state held on the device running the wallet. Empty your phone wallet before you uninstall the app.
+* Save your recovery phrase. It restores your keys and on-chain funds. Open Lightning channels also need the current data on the device running the wallet. Move your funds and wait for confirmation before you erase that data or uninstall the app.
+* If the primary stays offline, you can force close an eligible channel in Empty wallet. This costs extra fees and takes time. Keep the original app and its data until the payment confirms. Read the conditions and limits at https://github.com/coreyphillips/chicory/blob/main/docs/RECOVERY.md
 * There is no LNURL, Lightning address, BOLT 12 payment or fiat price yet.
 
 Chicory is open source under the MIT license.

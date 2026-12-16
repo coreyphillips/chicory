@@ -39,7 +39,8 @@ The engine runs inside the app. It follows the blockchain through an Electrum se
 When using the phone wallet:
 
 - **Keep the app open to receive**, unless a request uses Receive offline. The app does not run in the background.
-- **Save your recovery phrase.** It restores your on-chain funds, but not open Lightning channels, which live only on this phone. Empty the wallet before you uninstall the app.
+- **Save your recovery phrase.** It restores your keys and on-chain funds. Open Lightning channels also need the current data on this phone. Keep the app and its data until you have [moved your funds](docs/RECOVERY.md#before-you-change-phones-or-uninstall-chicory).
+- **If your primary node goes offline**, keep the original phone wallet and its data. If an eligible channel cannot reconnect, **Empty wallet to an address** offers a manual force close. Check the fees and block delay, then reopen the same wallet until the payment confirms. [What happens if the primary stays offline](docs/RECOVERY.md#if-your-primary-node-goes-offline)
 
 ## What it connects to
 

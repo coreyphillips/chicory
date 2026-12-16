@@ -1,8 +1,8 @@
 diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
-index 0d9da2a..e93bb29 100644
+index c1188a4..6682f65 100644
 --- a/node_modules/@beignet/wallet-core/src/index.js
 +++ b/node_modules/@beignet/wallet-core/src/index.js
-@@ -926,7 +926,9 @@ function restoreActivity(known, read) {
+@@ -942,7 +942,9 @@ function restoreActivity(known, read) {
      const previous = known.get(row.id) ?? byReference.get(row.reference);
      // Drain progress comes from the durable coordinator, including a shallow
      // reorg or completed cancellation. Its current settlement state wins.
@@ -13,7 +13,7 @@ index 0d9da2a..e93bb29 100644
      return keepPayAll(keepDrain(row, previous), previous);
    });
    const kept = [...known.values()]
-@@ -1143,20 +1145,32 @@ const channelSendStatus = (stage) =>
+@@ -1159,20 +1161,32 @@ const channelSendStatus = (stage) =>
      : stage === "ABORTED" || stage === "CONFLICTED" ? "failed"
      : typeof stage === "string" && stage ? "pending"
      : "uncertain";
@@ -51,7 +51,7 @@ index 0d9da2a..e93bb29 100644
          kind: "sent",
          title:
            status === "completed" ? "Bitcoin sent"
-@@ -1164,7 +1178,8 @@ function channelSendRows(sends, now) {
+@@ -1180,7 +1194,8 @@ function channelSendRows(sends, now) {
              : status === "pending" ? "Bitcoin payment pending"
              : "Payment result unknown",
          description:
@@ -61,7 +61,7 @@ index 0d9da2a..e93bb29 100644
              : text(s.address) ? `Paid out of several channels in one transaction.` : "",
          amountSats: Number.isSafeInteger(s.amountSats) && s.amountSats >= 0 ? s.amountSats : 0,
          feeSats: Number.isSafeInteger(s.feeSats) && s.feeSats >= 0 ? s.feeSats : 0,
-@@ -1172,10 +1187,11 @@ function channelSendRows(sends, now) {
+@@ -1188,10 +1203,11 @@ function channelSendRows(sends, now) {
          feeEstimated: status !== "completed",
          status,
          timestamp: Number.isFinite(s.startedAt) ? s.startedAt : now,
@@ -75,7 +75,7 @@ index 0d9da2a..e93bb29 100644
        };
      });
  }
-@@ -1382,6 +1398,16 @@ export class WalletClient {
+@@ -1398,6 +1414,16 @@ export class WalletClient {
      if (!ledger) return;
      let changed = false;
      for (const row of rows) {
@@ -92,7 +92,7 @@ index 0d9da2a..e93bb29 100644
        if (row.status !== "completed" && !row.drain) continue;
        const { receiveStatusUnavailable, ...read } = row;
        let final = keepPayAll(keepDrain(read, ledger.get(row.id)), ledger.get(row.id));
-@@ -2115,13 +2141,25 @@ export class WalletClient {
+@@ -2130,13 +2156,25 @@ export class WalletClient {
      // A composite channel send is one sent payment; the transaction it made
      // also funds the participating channels, which the merge above would
      // otherwise read as an internal transfer.
@@ -119,7 +119,7 @@ index 0d9da2a..e93bb29 100644
      }
      // What the wallet already knew joins the read before the saved requests
      // are reconciled, so a remembered receipt marks its request paid and a
-@@ -2368,6 +2406,21 @@ export class WalletClient {
+@@ -2391,6 +2429,21 @@ export class WalletClient {
          status === "failed" ? problem?.message || "The wallet drain was cancelled." :
          "The wallet drain is pending. Follow its progress in Activity before sending again." };
    }
@@ -141,7 +141,7 @@ index 0d9da2a..e93bb29 100644
    async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
      const epoch = this._epoch;
      const rec = await this._record();
-@@ -2579,6 +2632,21 @@ export class WalletClient {
+@@ -2602,6 +2655,21 @@ export class WalletClient {
          this._get("/fees/estimates"),
        ]);
        if (fundingCoin) {
@@ -163,7 +163,7 @@ index 0d9da2a..e93bb29 100644
          feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
          expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
          path = "/direct-funding/send";
-@@ -2587,6 +2655,9 @@ export class WalletClient {
+@@ -2610,6 +2678,9 @@ export class WalletClient {
            amountSats: amount,
            feeHeadroomSats: feeSats,
            address: destination,
@@ -173,7 +173,7 @@ index 0d9da2a..e93bb29 100644
          };
          warnings.push(
            "Paid as direct funding. Your coin becomes the recipient's channel funding in one transaction.",
-@@ -2611,6 +2682,7 @@ export class WalletClient {
+@@ -2634,6 +2705,7 @@ export class WalletClient {
            path,
            body,
            envelope: parsed.funding.envelope,
@@ -181,7 +181,7 @@ index 0d9da2a..e93bb29 100644
          });
          return review;
        }
-@@ -2806,6 +2878,14 @@ export class WalletClient {
+@@ -2829,6 +2901,14 @@ export class WalletClient {
        "This fee quote expired. Review the payment again.",
        "QUOTE_EXPIRED",
      );
@@ -196,7 +196,7 @@ index 0d9da2a..e93bb29 100644
      if (held.paymentHash)
        requires(
          !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
-@@ -2848,7 +2928,10 @@ export class WalletClient {
+@@ -2871,7 +2951,10 @@ export class WalletClient {
        this._assertEpoch(epoch);
        return result;
      }
@@ -208,7 +208,7 @@ index 0d9da2a..e93bb29 100644
        this._paymentLocks.add(`${held.walletId}:${held.paymentHash}`);
      if (held.envelope)
        this._paymentLocks.add(`${held.walletId}:df:${held.envelope}`);
-@@ -2887,7 +2970,7 @@ export class WalletClient {
+@@ -2910,7 +2993,7 @@ export class WalletClient {
            : "uncertain";
        const composite =
          held.path === "/channel-send/execute" && held.review.channelSend
@@ -217,7 +217,7 @@ index 0d9da2a..e93bb29 100644
            : null;
        const payAll = payAllRecord(response?.payAll);
        if (held.path === "/invoice/pay-all")
-@@ -2946,9 +3029,10 @@ export class WalletClient {
+@@ -2969,9 +3052,10 @@ export class WalletClient {
    }
    /**
     * Pay a direct-funding request once. The engine rejects only before the
@@ -230,7 +230,7 @@ index 0d9da2a..e93bb29 100644
     * The route is never changed inside this call; the user reviews the other
     * one. Anything after the witness is a payment out of our hands and is
     * shown as it stands.
-@@ -2962,10 +3046,23 @@ export class WalletClient {
+@@ -2985,10 +3069,23 @@ export class WalletClient {
          description: boundedDescription(review.description),
        });
      } catch (error) {
@@ -258,7 +258,7 @@ index 0d9da2a..e93bb29 100644
          answer = error instanceof Error ? error : new Error(String(error));
        } else {
          return {
-@@ -2975,8 +3072,9 @@ export class WalletClient {
+@@ -2998,8 +3095,9 @@ export class WalletClient {
            feeSats: review.feeSats,
            feeKnown: true,
            feeEstimated: true,
@@ -270,7 +270,7 @@ index 0d9da2a..e93bb29 100644
          };
        }
      }
-@@ -3013,7 +3111,9 @@ export class WalletClient {
+@@ -3036,7 +3134,9 @@ export class WalletClient {
      };
    }
    async _recordSubmission(review, held, result) {

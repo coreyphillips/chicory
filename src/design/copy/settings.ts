@@ -170,6 +170,22 @@ export const settings = {
     unknown: 'Status unknown',
     warning:
       'This closes your home channel and sends its balance and loose coins to one Bitcoin address. Your primary node must stay connected. Your next receive can open a new channel.',
+    offline:
+      'Your channel’s primary is offline. You can wait for it to reconnect or force close this channel. A force close costs more and delays your payment.',
+    force: 'Force close channel',
+    forceSend: 'Hold to force close',
+    forceWarning: (blocks: number) =>
+      `This cannot be undone. After the close confirms, wait at least ${blocks} blocks. Keep Chicory and its data until the payment confirms. Reopen the app to finish recovery.`,
+    forceHold:
+      'Force close this channel and send the recovered funds and reviewed coins to this address.',
+    forceEstimate: 'Estimated arrival',
+    forceWaiting:
+      'Waiting for the force close to confirm. Keep this wallet and reopen Chicory to finish the payment.',
+    forceLocked: (height: number) =>
+      `The close confirmed. Chicory can claim your funds at block ${height}. Reopen the app then to send them to this address.`,
+    forcePaying:
+      'Channel funds recovered. Waiting for the payment to this address to confirm.',
+    changed: 'The channel changed. Review again before sending.',
     address: 'Bitcoin address',
     addressOnly: 'Enter a Bitcoin address for this wallet network.',
     noAmount: 'Use an address without a requested amount to empty this wallet.',
