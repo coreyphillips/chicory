@@ -366,7 +366,7 @@ export async function openDeviceWallet(
       settings.transport === 'native' &&
       primaries.some(p => isOnionHost(p.host) || isOnionHost(p.fallback))
     ) {
-      void ensureTorReady().catch(() => {});
+      ensureTorReady().catch(() => {});
     }
     // A wallet with only onion primaries waits for Tor before start, including
     // its restored-channel dials. A mixed list can start over its direct peers.
@@ -459,7 +459,7 @@ export async function openDeviceWallet(
               if (closing)
                 throw new Error('The wallet closed before the node was added.');
             } else if (isOnionHost(uriHost(body?.fallbackUri))) {
-              void ensureTorReady().catch(() => {});
+              ensureTorReady().catch(() => {});
             }
           }
           return runtime.request(request);

@@ -97,9 +97,11 @@ async function run(report: (message: string) => void) {
 function Qualification() {
   const [lines, setLines] = useState<string[]>([]);
   useEffect(() => {
-    void run(message => setLines(old => [...old, message])).catch(error => {
+    run(message => setLines(old => [...old, message])).catch(error => {
       setLines(old => [...old, String(error)]);
-      void fetch(host + '/error', { method: 'POST', body: String(error) });
+      fetch(host + '/error', { method: 'POST', body: String(error) }).catch(
+        () => {},
+      );
     });
   }, []);
   return (

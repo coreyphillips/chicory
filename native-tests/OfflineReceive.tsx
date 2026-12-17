@@ -1,7 +1,13 @@
 /** Isolated regtest entry. Never include this entry in a production application bundle. */
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useState } from 'react';
-import { AppRegistry, ScrollView, Text, Platform } from 'react-native';
+import {
+  AppRegistry,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+} from 'react-native';
 import { openDeviceWallet } from '../src/embedded/client';
 import { installNativeCrypto } from '../src/embedded/random';
 
@@ -92,21 +98,27 @@ function OfflineReceive() {
     run(message => setMessages(old => [...old.slice(-20), message])).catch(
       error => {
         setMessages(old => [...old, 'FAIL ' + error.message]);
-        void fetch(endpoint + '/failed', {
+        fetch(endpoint + '/failed', {
           method: 'POST',
           body: JSON.stringify({ message: error.message }),
-        });
+        }).catch(() => {});
       },
     );
   }, []);
   return (
-    <ScrollView contentContainerStyle={{ padding: 32, paddingTop: 90 }}>
+    <ScrollView contentContainerStyle={styles.content}>
       {messages.map((message, index) => (
-        <Text key={index} style={{ marginBottom: 18 }}>
+        <Text key={index} style={styles.message}>
           {message}
         </Text>
       ))}
     </ScrollView>
   );
 }
+
+const styles = StyleSheet.create({
+  content: { padding: 32, paddingTop: 90 },
+  message: { marginBottom: 18 },
+});
+
 AppRegistry.registerComponent('chicory', () => OfflineReceive);
