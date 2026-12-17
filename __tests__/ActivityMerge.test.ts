@@ -220,6 +220,80 @@ describe('an on-chain receive the engine moves onto its request', () => {
   });
 });
 
+describe('a channel send the engine has forgotten', () => {
+  const funding = activityOf('transfer', 'completed', {
+    seed: 22,
+    rail: 'chain',
+  });
+  const send: Activity = {
+    ...activityOf('sent', 'completed', { seed: 23 }),
+    id: 'channel-send:c1',
+    txid: funding.txid,
+    channelSend: { kind: 'composite', id: 'c1', stage: 'LOCKED' },
+  };
+  const fundingRow: Activity = {
+    ...funding,
+    id: `transaction:${funding.txid}`,
+  };
+
+  test('stays the payment, over its transaction read as a transfer', () => {
+    expect(mergeActivity([send], [fundingRow])).toEqual([send]);
+    // A transfer the history already holds yields the same way.
+    expect(mergeActivity([send, fundingRow], [fundingRow])).toEqual([send]);
+  });
+
+  test('stays beside its receipt when it paid the wallet’s own saved address', () => {
+    const receipt: Activity = {
+      ...activityOf('received', 'completed', { seed: 24 }),
+      id: 'payment:own',
+      txid: funding.txid,
+    };
+    expect(mergeActivity([send, receipt], [receipt, fundingRow])).toEqual([
+      send,
+      receipt,
+    ]);
+    expect(mergeActivity([send, receipt], [send])).toEqual([send, receipt]);
+    // The same send cached under an earlier id still shows once.
+    const earlier = { ...send, id: 'channel-send:q1' };
+    expect(mergeActivity([earlier], [send, fundingRow])).toEqual([send]);
+  });
+
+  test('stays beside a credit read on its transaction', () => {
+    const credit: Activity = { ...fundingRow, kind: 'received' };
+    expect(mergeActivity([send], [credit])).toEqual([credit, send]);
+  });
+
+  test('gives way to its transaction once the engine reports it dropped', () => {
+    const droppedRow: Activity = {
+      ...fundingRow,
+      status: 'failed',
+      dropped: true,
+    };
+    expect(mergeActivity([send], [droppedRow])).toEqual([droppedRow]);
+    expect(mergeActivity([send, fundingRow], [droppedRow])).toEqual([
+      droppedRow,
+    ]);
+    expect(mergeActivity([], [send, droppedRow])).toEqual([send, droppedRow]);
+  });
+
+  test('gives way to its transaction once it reads unconfirmed', () => {
+    const unconfirmed: Activity = { ...fundingRow, status: 'pending' };
+    expect(mergeActivity([send], [unconfirmed])).toEqual([unconfirmed]);
+    expect(mergeActivity([send, fundingRow], [unconfirmed])).toEqual([
+      unconfirmed,
+    ]);
+  });
+
+  test('claims nothing until it has settled', () => {
+    const pending = { ...send, status: 'pending' as const };
+    expect(mergeActivity([pending], [fundingRow])).toEqual([fundingRow]);
+    expect(mergeActivity([], [pending, fundingRow])).toEqual([
+      pending,
+      fundingRow,
+    ]);
+  });
+});
+
 describe('a snapshot merged into what the app knew', () => {
   const snapshotOf = (
     activity: Activity[],
