@@ -85,9 +85,10 @@ test('a timed out dial is cancelled through the native bridge', async () => {
   const endpoint = await createNativeIrohEndpoint({ secretKey: key });
   bridge.connect.mockImplementationOnce(pending);
   const attempt = endpoint.connect({ endpointId: peer }, 100);
-  const refused = expect(attempt).rejects.toThrow('timed out');
-  await jest.advanceTimersByTimeAsync(101);
-  await refused;
+  await Promise.all([
+    expect(attempt).rejects.toThrow('timed out'),
+    jest.advanceTimersByTimeAsync(101),
+  ]);
   expect(bridge.closeConnection).toHaveBeenCalled();
   await endpoint.close();
 });

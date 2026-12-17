@@ -240,7 +240,7 @@ export function useControllerReceiptAlerts(options: Options) {
         publish({ busy: false, changingDetails: false });
       }
       // Keep duplicate registrations and removals in order on the host.
-      if (current()) void enqueue(() => sync(false));
+      if (current()) enqueue(() => sync(false));
     };
 
     const receipt = receiptChanges(() => {
