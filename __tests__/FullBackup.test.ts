@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
 import { NativeModules } from 'react-native';
+import * as Keychain from 'react-native-keychain';
 
 jest.mock('../src/embedded/random', () => ({
   secureRandomBytes: (size: number) => {
@@ -20,6 +21,12 @@ import {
   mobileFileBackupAvailable,
   pickAndOpenMobileBackupFile,
 } from '../src/services/fullBackup';
+import {
+  disableMobileCloudBackup,
+  enableFilesCloudBackup,
+  loadMobileCloudBackupStatus,
+  syncMobileCloudBackup,
+} from '../src/services/cloudBackup';
 
 const SAMPLE_PAYLOAD: MobileBackupPayload = {
   kind: 'chicory-full-backup',
@@ -33,7 +40,16 @@ const SAMPLE_PAYLOAD: MobileBackupPayload = {
         id: 'mobile-wallet-1',
         name: 'Phone wallet',
         network: 'mainnet',
-        lfbw: { primaryUri: `02${'11'.repeat(32)}@primary.example:9735` },
+        lfbw: {
+          primaryUri: `02${'11'.repeat(32)}@primary.example:9735`,
+          primaries: [
+            {
+              uri: `02${'11'.repeat(32)}@primary.example:9735`,
+              fallbackUri: `02${'11'.repeat(32)}@fallback.onion:9735`,
+              trusted: true,
+            },
+          ],
+        },
         recovery: {
           mode: 'quorum',
           guardians: [
@@ -46,18 +62,30 @@ const SAMPLE_PAYLOAD: MobileBackupPayload = {
       mnemonic:
         'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
       scb: 'beignet-scb-v1:sample',
+      recoveryGuardianEntries: [
+        {
+          guardianId: 'aa'.repeat(32),
+          url: 'https://g1.example',
+          auth: { type: 'bearer', token: 'secret-tok' },
+        },
+        { guardianId: 'bb'.repeat(32), url: 'https://g2.example' },
+        {
+          guardianId: 'cc'.repeat(32),
+          url: `bolt8://02${'22'.repeat(32)}@g3.example:9735`,
+        },
+      ],
     },
   ],
 };
 
-test('sealMobileBackup and openMobileBackup round-trip CHICORYFULL1 and refuse wrong passphrases or tampering', () => {
-  expect(() =>
+test('sealMobileBackup and openMobileBackup round-trip CHICORYFULL1 asynchronously and refuse wrong passphrases or tampering', async () => {
+  await expect(
     sealMobileBackup(SAMPLE_PAYLOAD, 'too short', {
       kdf: { logN: 14, r: 8, p: 1 },
     }),
-  ).toThrow(/at least 12 characters/);
+  ).rejects.toThrow(/at least 12 characters/);
 
-  const archive = sealMobileBackup(
+  const archive = await sealMobileBackup(
     SAMPLE_PAYLOAD,
     'correct horse battery staple',
     { kdf: { logN: 14, r: 8, p: 1 } },
@@ -66,30 +94,69 @@ test('sealMobileBackup and openMobileBackup round-trip CHICORYFULL1 and refuse w
     true,
   );
 
-  const opened = openMobileBackup(archive, 'correct horse battery staple');
+  const opened = await openMobileBackup(
+    archive,
+    'correct horse battery staple',
+  );
   expect(opened.wallets[0].mnemonic).toBe(SAMPLE_PAYLOAD.wallets[0].mnemonic);
   expect(opened.wallets[0].record.recovery?.mode).toBe('quorum');
   expect(opened.wallets[0].record.recovery?.guardians).toHaveLength(3);
+  expect(opened.wallets[0].recoveryGuardianEntries?.[0].auth?.token).toBe(
+    'secret-tok',
+  );
 
-  expect(() =>
+  await expect(
     openMobileBackup(archive, 'wrong passphrase here'),
-  ).toThrow(/does not open/);
+  ).rejects.toThrow(/does not open/);
 
   const tampered = Buffer.from(archive);
   tampered[tampered.length - 1] = (tampered[tampered.length - 1] + 1) % 256;
-  expect(() =>
+  await expect(
     openMobileBackup(tampered, 'correct horse battery staple'),
-  ).toThrow(/damaged or was modified/);
+  ).rejects.toThrow(/damaged or was modified/);
 });
 
-test('mobile file backup service bridges OS document picker save and pick without cloud SDKs', async () => {
+test('mobile file backup and opt-in OS cloud file sync bridge document picker without cloud SDKs', async () => {
+  const keychainStore = new Map<string, string>();
+  jest
+    .mocked(Keychain.setGenericPassword)
+    .mockImplementation(async (_user, pass, opts) => {
+      const svc = typeof opts === 'object' && opts?.service ? opts.service : 'default';
+      keychainStore.set(svc, pass);
+      return { service: svc, storage: 'Keychain' } as never;
+    });
+  jest
+    .mocked(Keychain.getGenericPassword)
+    .mockImplementation(async opts => {
+      const svc = typeof opts === 'object' && opts?.service ? opts.service : 'default';
+      const val = keychainStore.get(svc);
+      return val ? ({ username: 'cloud-backup', password: val, service: svc } as never) : false;
+    });
+  jest
+    .mocked(Keychain.resetGenericPassword)
+    .mockImplementation(async opts => {
+      const svc = typeof opts === 'object' && opts?.service ? opts.service : 'default';
+      keychainStore.delete(svc);
+      return true;
+    });
+
   const saved: Array<{ filename: string; base64: string }> = [];
+  const persisted = new Map<string, string>();
   (NativeModules as Record<string, unknown>).ChicoryBackupFile = {
     save: jest.fn(async (filename: string, base64: string) => {
       saved.push({ filename, base64 });
       return true;
     }),
     pick: jest.fn(async () => saved[0]?.base64 ?? null),
+    pickCloudDestination: jest.fn(async (filename: string, base64: string) => {
+      const handle = 'content://com.google.android.apps.docs.storage/chicory';
+      persisted.set(handle, base64);
+      return { handle, label: filename };
+    }),
+    writePersisted: jest.fn(async (handle: string, base64: string) => {
+      persisted.set(handle, base64);
+      return true;
+    }),
   };
   try {
     expect(mobileFileBackupAvailable()).toBe(true);
@@ -105,6 +172,26 @@ test('mobile file backup service bridges OS document picker save and pick withou
     );
     expect(picked?.wallets[0].id).toBe('mobile-wallet-1');
     expect(picked?.wallets[0].scb).toBe('beignet-scb-v1:sample');
+
+    // Opt-in OS cloud file sync persists handle and updates silently.
+    const enabled = await enableFilesCloudBackup(
+      SAMPLE_PAYLOAD,
+      'strong cloud passphrase',
+      true,
+    );
+    expect(enabled?.enabled).toBe(true);
+    expect(enabled?.provider).toBe('files');
+    expect(enabled?.fileLabel).toBe('chicory-cloud-backup.chicory');
+
+    const synced = await syncMobileCloudBackup(SAMPLE_PAYLOAD);
+    expect(synced.enabled).toBe(true);
+    expect(synced.lastSyncAt).toBeTruthy();
+
+    const loaded = await loadMobileCloudBackupStatus();
+    expect(loaded.enabled).toBe(true);
+
+    const disabled = await disableMobileCloudBackup();
+    expect(disabled.enabled).toBe(false);
   } finally {
     delete (NativeModules as Record<string, unknown>).ChicoryBackupFile;
   }

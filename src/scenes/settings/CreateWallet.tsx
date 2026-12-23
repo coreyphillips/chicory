@@ -22,6 +22,9 @@ import {
   mobileFileBackupAvailable,
   pickAndOpenMobileBackupFile,
 } from '../../services/fullBackup';
+import { downloadAndOpenWebDavBackup } from '../../services/cloudBackup';
+import type { MobileBackupPayload } from '../../embedded/fullBackup';
+import { recoveryAdapterOf } from '../../services/recovery';
 import { space } from '../../theme';
 import { countWords, phraseBloom } from './motion';
 import { PhraseBloom } from './PhraseBloom';
@@ -94,7 +97,14 @@ export function CreateWalletScreen({
     '',
   ]);
   const [fileRestore, setFileRestore] = useState(false);
+  const [cloudRestoreMode, setCloudRestoreMode] = useState<'file' | 'webdav'>(
+    'file',
+  );
+  const [cloudRestoreUrl, setCloudRestoreUrl] = useState('');
+  const [cloudRestoreUser, setCloudRestoreUser] = useState('');
+  const [cloudRestorePassword, setCloudRestorePassword] = useState('');
   const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [fileRestoreChannels, setFileRestoreChannels] = useState(true);
   // Which existing wallet, if any, will supply this one's recovery phrase.
   // Creating a wallet on another network reuses the original seed, but the flow
   // said nothing about it, so it read as an entirely new wallet.
@@ -218,55 +228,100 @@ export function CreateWalletScreen({
       setBusy(false);
     }
   }
+  async function applyOpenedBackup(payload: MobileBackupPayload) {
+    const matching = payload.wallets.filter(w => w.record.network === network);
+    if (matching.length === 0) {
+      const networks = Array.from(
+        new Set(payload.wallets.map(w => w.record.network)),
+      ).join(', ');
+      throw new Error(
+        `This backup is for ${networks}, not ${network}. Switch networks in Settings first.`,
+      );
+    }
+    const entry = matching[0];
+    const hasQuorum =
+      entry.record.recovery?.mode === 'quorum' &&
+      ((Array.isArray(entry.recoveryGuardianEntries) &&
+        entry.recoveryGuardianEntries.length === 3) ||
+        (Array.isArray(entry.record.recovery.guardians) &&
+          entry.record.recovery.guardians.length === 3));
+    const guardianList =
+      Array.isArray(entry.recoveryGuardianEntries) &&
+      entry.recoveryGuardianEntries.length === 3
+        ? entry.recoveryGuardianEntries
+        : entry.record.recovery?.guardians;
+    const primariesList = Array.isArray(entry.record.lfbw?.primaries)
+      ? entry.record.lfbw.primaries.filter(p => typeof p?.uri === 'string' && p.uri.trim())
+      : undefined;
+    const primaryUri =
+      primariesList?.[0]?.uri || entry.record.lfbw?.primaryUri || primary.trim();
+    const wallet = await client.createWallet({
+      name: entry.record.name || name.trim(),
+      network,
+      primaryUri,
+      ...(primariesList && primariesList.length > 0
+        ? { primaries: primariesList }
+        : {}),
+      ...(profile?.electrum.host.trim()
+        ? { electrum: profile.electrum }
+        : entry.record.electrum
+        ? { electrum: entry.record.electrum }
+        : {}),
+      mnemonic: entry.mnemonic,
+      ...(hasQuorum && guardianList
+        ? {
+            recoveryMode: 'quorum',
+            recoveryGuardians: guardianList,
+          }
+        : fileRestoreChannels && autoApplyAvailable
+        ? { recoveryAutoApply: true }
+        : {}),
+    } as Parameters<WalletAdapter['createWallet']>[0]);
+    if (!hasQuorum && entry.scb) {
+      const recoveryAdapter = recoveryAdapterOf(client);
+      if (recoveryAdapter?.restoreStaticChannelBackup) {
+        await recoveryAdapter
+          .restoreStaticChannelBackup(entry.scb)
+          .catch(() => {});
+      }
+    }
+    setBackupPassphrase('');
+    setCloudRestorePassword('');
+    const record = { ...wallet };
+    delete record.mnemonic;
+    if (matching.length > 1) {
+      record.warnings = [
+        ...(record.warnings ?? []),
+        `This backup contained ${matching.length} ${network} wallets; restored "${entry.record.name || entry.id}".`,
+      ];
+    }
+    haptics.success();
+    if (record.warnings?.length) setCreated(record);
+    else await onCreated(record);
+  }
   async function restoreBackupFile() {
     if (working.current) return;
     working.current = true;
     setBusy(true);
     setError('');
     try {
-      const payload = await pickAndOpenMobileBackupFile(backupPassphrase);
+      const payload =
+        cloudRestoreMode === 'webdav'
+          ? await downloadAndOpenWebDavBackup({
+              url: cloudRestoreUrl,
+              username: cloudRestoreUser,
+              password: cloudRestorePassword,
+              passphrase: backupPassphrase,
+            })
+          : await pickAndOpenMobileBackupFile(backupPassphrase);
       if (!payload) return;
-      const entry =
-        payload.wallets.find(w => w.record.network === network) ??
-        payload.wallets[0];
-      if (!entry) {
-        throw new Error('This backup file contains no wallet.');
-      }
-      const hasQuorum =
-        entry.record.recovery?.mode === 'quorum' &&
-        Array.isArray(entry.record.recovery.guardians) &&
-        entry.record.recovery.guardians.length === 3;
-      const wallet = await client.createWallet({
-        name: entry.record.name || name.trim(),
-        network,
-        primaryUri: entry.record.lfbw?.primaryUri || primary.trim(),
-        ...(profile?.electrum.host.trim()
-          ? { electrum: profile.electrum }
-          : entry.record.electrum
-          ? { electrum: entry.record.electrum }
-          : {}),
-        mnemonic: entry.mnemonic,
-        ...(hasQuorum
-          ? {
-              recoveryMode: 'quorum',
-              recoveryGuardians: entry.record.recovery!.guardians,
-            }
-          : autoApplyAvailable
-          ? { recoveryAutoApply: true }
-          : {}),
-      } as Parameters<WalletAdapter['createWallet']>[0]);
-      setBackupPassphrase('');
-      const record = { ...wallet };
-      delete record.mnemonic;
-      haptics.success();
-      if (record.warnings?.length) setCreated(record);
-      else await onCreated(record);
+      await applyOpenedBackup(payload);
     } catch (e) {
       haptics.error();
       setError(
         e instanceof Error
           ? e.message
-          : 'Could not restore from that backup file.',
+          : 'Could not restore from that backup.',
       );
     } finally {
       working.current = false;
@@ -342,13 +397,54 @@ export function CreateWalletScreen({
     );
   }
   if (fileRestore) {
+    const canRestoreBackup =
+      [...backupPassphrase.normalize('NFKC')].length >= 12 &&
+      (cloudRestoreMode === 'file' || cloudRestoreUrl.trim().length > 0);
     return (
       <View style={styles.stack}>
-        <Title>Restore from backup file</Title>
+        <Title>Restore from encrypted backup</Title>
         <Note tone="info" glyph="shield">
-          Choose a passphrase-encrypted .chicory backup saved in Files, iCloud Drive, Google Drive, or Nextcloud. Your recovery phrase, primary node, and Quorum Guardians (if configured) are restored locally.
+          {`Restoring onto ${network}. Choose your passphrase-encrypted .chicory backup from Files (iCloud Drive, Google Drive, Nextcloud) or enter a WebDAV URL. Your recovery phrase, primaries, Quorum Guardians, and static channel backup are restored locally.`}
         </Note>
         <Section>
+          <Toggle
+            label="Restore from Nextcloud / WebDAV URL instead of Files"
+            accessibilityLabel="Switch between picking a local or cloud file and downloading from a WebDAV URL"
+            value={cloudRestoreMode === 'webdav'}
+            disabled={busy}
+            onValueChange={next => setCloudRestoreMode(next ? 'webdav' : 'file')}
+          />
+          {cloudRestoreMode === 'webdav' ? (
+            <>
+              <Field
+                label="Nextcloud or WebDAV URL"
+                value={cloudRestoreUrl}
+                onChangeText={setCloudRestoreUrl}
+                mono
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!busy}
+                placeholder="https://cloud.example/remote.php/dav/files/user/Chicory/"
+              />
+              <Field
+                label="Username (optional)"
+                value={cloudRestoreUser}
+                onChangeText={setCloudRestoreUser}
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!busy}
+              />
+              <Field
+                label="App password (optional)"
+                value={cloudRestorePassword}
+                onChangeText={setCloudRestorePassword}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!busy}
+              />
+            </>
+          ) : null}
           <Field
             label="Backup passphrase"
             value={backupPassphrase}
@@ -358,13 +454,26 @@ export function CreateWalletScreen({
             autoCorrect={false}
             editable={!busy}
           />
+          {autoApplyAvailable ? (
+            <Toggle
+              label="Previous device is stopped (restore channels from primary node)"
+              accessibilityLabel="Confirm the previous device is stopped and ask the primary node for channel backups if Quorum Guardians are not configured"
+              value={fileRestoreChannels}
+              disabled={busy}
+              onValueChange={setFileRestoreChannels}
+            />
+          ) : null}
         </Section>
         {error ? <Note tone="error">{error}</Note> : null}
         <Action
-          label="Choose backup file"
+          label={
+            cloudRestoreMode === 'webdav'
+              ? 'Download and restore backup'
+              : 'Choose backup file'
+          }
           glyph="restore"
           busy={busy}
-          disabled={[...backupPassphrase.normalize('NFKC')].length < 12}
+          disabled={!canRestoreBackup}
           onPress={restoreBackupFile}
         />
         <Link
@@ -374,6 +483,7 @@ export function CreateWalletScreen({
           onPress={() => {
             setFileRestore(false);
             setBackupPassphrase('');
+            setCloudRestorePassword('');
             setError('');
           }}
         />
@@ -418,8 +528,8 @@ export function CreateWalletScreen({
           {autoApplyAvailable && !useGuardians ? (
             <Section>
               <Toggle
-                label="Restore channels from primary node"
-                accessibilityLabel="Ask the primary node for your encrypted channel backup on restore"
+                label="Previous device is stopped (restore channels from primary node)"
+                accessibilityLabel="Confirm the previous device is stopped and ask the primary node for your encrypted channel backup on restore"
                 value={restoreChannels}
                 disabled={busy}
                 onValueChange={setRestoreChannels}

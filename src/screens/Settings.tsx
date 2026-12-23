@@ -43,7 +43,19 @@ import {
   recoveryNeedsAttention,
 } from '../services/recovery';
 import type { DetailedRecoveryStatus } from '../services/recovery';
-import { mobileFileBackupAvailable } from '../services/fullBackup';
+import {
+  mobileCloudFileSyncAvailable,
+  mobileFileBackupAvailable,
+} from '../services/fullBackup';
+import {
+  disableMobileCloudBackup,
+  enableFilesCloudBackup,
+  enableWebDavCloudBackup,
+  loadMobileCloudBackupStatus,
+  syncMobileCloudBackup,
+} from '../services/cloudBackup';
+import type { MobileCloudBackupStatus } from '../services/cloudBackup';
+import type { MobileBackupPayload } from '../embedded/fullBackup';
 import { PrimariesPanel } from '../scenes/settings/PrimariesPanel';
 import {
   DEFAULT_FILL_TARGET_SATS,
@@ -107,6 +119,7 @@ import {
   NetworkChoice,
   Note,
   Row,
+  Section,
   SettingsNetwork,
   Toggle,
   nodeAddressText,
@@ -1141,16 +1154,52 @@ function UmbrelRow({
  */
 function FileBackupPanel({
   onExport,
+  buildPayload,
+  cloudStatus,
+  onCloudChange,
 }: {
   onExport: (passphrase: string) => Promise<boolean>;
+  buildPayload?: () => Promise<MobileBackupPayload>;
+  cloudStatus: MobileCloudBackupStatus | null;
+  onCloudChange: (status: MobileCloudBackupStatus) => void;
 }) {
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  // Opt-in automatic encrypted cloud sync (OS Files / iCloud Drive / Google Drive OR WebDAV).
+  const [showCloud, setShowCloud] = useState(cloudStatus?.enabled === true);
+  const [cloudProvider, setCloudProvider] = useState<'files' | 'webdav'>(
+    cloudStatus?.provider ?? (mobileCloudFileSyncAvailable() ? 'files' : 'webdav'),
+  );
+  const [cloudUrl, setCloudUrl] = useState(cloudStatus?.webdavUrl ?? '');
+  const [cloudUser, setCloudUser] = useState(cloudStatus?.webdavUsername ?? '');
+  const [cloudPassword, setCloudPassword] = useState('');
+  const [cloudPassphrase, setCloudPassphrase] = useState('');
+  const [cloudConfirm, setCloudConfirm] = useState('');
+  const [cloudAutoSync, setCloudAutoSync] = useState(cloudStatus?.autoSync !== false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudNotice, setCloudNotice] = useState('');
+  const [cloudError, setCloudError] = useState('');
+
   const ready =
     [...passphrase.normalize('NFKC')].length >= 12 && passphrase === confirm;
+  const cloudPassNeeded =
+    cloudProvider === 'files' ||
+    !cloudStatus?.hasPassphrase ||
+    cloudPassphrase.length > 0;
+  const cloudPassValid =
+    !cloudPassNeeded ||
+    ([...cloudPassphrase.normalize('NFKC')].length >= 12 &&
+      cloudPassphrase === cloudConfirm);
+  const cloudReady =
+    Boolean(buildPayload) &&
+    cloudPassValid &&
+    (cloudProvider === 'files'
+      ? mobileCloudFileSyncAvailable()
+      : cloudUrl.trim().length > 0);
 
   const save = async () => {
     if (busy || !ready) return;
@@ -1179,10 +1228,88 @@ function FileBackupPanel({
     }
   };
 
+  const enableCloud = async () => {
+    if (cloudBusy || !buildPayload || !cloudReady) return;
+    setCloudBusy(true);
+    setCloudError('');
+    setCloudNotice('');
+    try {
+      const payload = await buildPayload();
+      const next =
+        cloudProvider === 'files'
+          ? await enableFilesCloudBackup(payload, cloudPassphrase, cloudAutoSync)
+          : await enableWebDavCloudBackup(payload, {
+              url: cloudUrl,
+              username: cloudUser,
+              password: cloudPassword || undefined,
+              passphrase: cloudPassphrase || undefined,
+              autoSync: cloudAutoSync,
+            });
+      if (next) {
+        onCloudChange(next);
+        setCloudPassword('');
+        setCloudPassphrase('');
+        setCloudConfirm('');
+        setCloudNotice(
+          cloudProvider === 'files'
+            ? `Encrypted cloud backup linked to ${next.fileLabel || 'your chosen cloud file'} and synced.`
+            : 'Encrypted WebDAV cloud backup enabled and synced.',
+        );
+        haptics.success();
+      }
+    } catch (e) {
+      haptics.error();
+      setCloudError(
+        e instanceof Error ? e.message : 'Could not enable cloud backup.',
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const syncCloudNow = async () => {
+    if (cloudBusy || !buildPayload) return;
+    setCloudBusy(true);
+    setCloudError('');
+    setCloudNotice('');
+    try {
+      const payload = await buildPayload();
+      const next = await syncMobileCloudBackup(payload);
+      onCloudChange(next);
+      setCloudNotice('Encrypted cloud backup updated.');
+      haptics.success();
+    } catch (e) {
+      haptics.error();
+      setCloudError(
+        e instanceof Error ? e.message : 'Cloud backup sync failed.',
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const disableCloud = async () => {
+    if (cloudBusy) return;
+    setCloudBusy(true);
+    setCloudError('');
+    setCloudNotice('');
+    try {
+      const next = await disableMobileCloudBackup();
+      onCloudChange(next);
+      setCloudNotice('Automatic encrypted cloud backup turned off.');
+    } catch (e) {
+      setCloudError(
+        e instanceof Error ? e.message : 'Could not disable cloud backup.',
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
   return (
     <View style={styles.stack}>
       <Note tone="info" glyph="shield">
-        Saves a passphrase-encrypted .chicory backup containing your recovery phrase, primary node, Quorum Guardians, and static channel backup through your phone's Files picker. No cloud account or SDK is built into Chicory.
+        Saves a passphrase-encrypted .chicory backup containing your recovery phrase, ranked primaries, Quorum Guardians, and static channel backup. Encryption happens on this device before anything is saved or uploaded.
       </Note>
       <Field
         label="New backup passphrase (at least 12 characters)"
@@ -1211,6 +1338,151 @@ function FileBackupPanel({
         disabled={!ready}
         onPress={save}
       />
+
+      {buildPayload ? (
+        <Section>
+          <Link
+            label={
+              showCloud
+                ? 'Hide automatic cloud backup'
+                : cloudStatus?.enabled
+                ? 'Automatic cloud backup (On)'
+                : 'Set up automatic encrypted cloud backup'
+            }
+            disabled={cloudBusy}
+            onPress={() => setShowCloud(v => !v)}
+          />
+          {showCloud ? (
+            <View style={styles.stack}>
+              <Note tone="info" glyph="shield">
+                Automatically keeps an encrypted .chicory copy in your OS cloud drive (iCloud Drive, Google Drive, Nextcloud via Files) or WebDAV server without any third-party cloud SDKs or storage permissions.
+              </Note>
+              {cloudStatus?.enabled ? (
+                <>
+                  <Line
+                    label="Cloud backup"
+                    value={
+                      cloudStatus.lastSyncAt
+                        ? `Synced ${new Date(cloudStatus.lastSyncAt).toLocaleString()}`
+                        : 'Enabled'
+                    }
+                  />
+                  {cloudStatus.provider === 'files' && cloudStatus.fileLabel ? (
+                    <Line label="Cloud file" value={cloudStatus.fileLabel} />
+                  ) : null}
+                  {cloudStatus.lastError ? (
+                    <Note tone="error">{cloudStatus.lastError}</Note>
+                  ) : null}
+                  <Action
+                    label="Back up to cloud now"
+                    glyph="refresh"
+                    tone="quiet"
+                    busy={cloudBusy}
+                    onPress={syncCloudNow}
+                  />
+                  <Link
+                    label="Turn off automatic cloud backup"
+                    disabled={cloudBusy}
+                    onPress={disableCloud}
+                  />
+                </>
+              ) : null}
+              {mobileCloudFileSyncAvailable() ? (
+                <Toggle
+                  label="Use Nextcloud / WebDAV URL instead of cloud Files"
+                  accessibilityLabel="Switch cloud backup destination between OS Files and a WebDAV URL"
+                  value={cloudProvider === 'webdav'}
+                  disabled={cloudBusy}
+                  onValueChange={next =>
+                    setCloudProvider(next ? 'webdav' : 'files')
+                  }
+                />
+              ) : null}
+              {cloudProvider === 'webdav' ? (
+                <>
+                  <Field
+                    label="Nextcloud or WebDAV URL"
+                    value={cloudUrl}
+                    onChangeText={setCloudUrl}
+                    mono
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!cloudBusy}
+                    placeholder="https://cloud.example/remote.php/dav/files/user/Chicory/"
+                  />
+                  <Field
+                    label="Username (optional)"
+                    value={cloudUser}
+                    onChangeText={setCloudUser}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!cloudBusy}
+                  />
+                  <Field
+                    label={
+                      cloudStatus?.hasWebdavPassword
+                        ? 'App password (leave blank to keep saved)'
+                        : 'App password (optional)'
+                    }
+                    value={cloudPassword}
+                    onChangeText={setCloudPassword}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!cloudBusy}
+                  />
+                </>
+              ) : null}
+              <Field
+                label={
+                  cloudProvider === 'webdav' && cloudStatus?.hasPassphrase
+                    ? 'Backup encryption passphrase (leave blank to keep saved)'
+                    : 'Backup encryption passphrase (12+ characters)'
+                }
+                value={cloudPassphrase}
+                onChangeText={setCloudPassphrase}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!cloudBusy}
+              />
+              {cloudPassNeeded ? (
+                <Field
+                  label="Confirm cloud backup passphrase"
+                  value={cloudConfirm}
+                  onChangeText={setCloudConfirm}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!cloudBusy}
+                />
+              ) : null}
+              <Toggle
+                label="Auto-sync when channels or guardians change"
+                accessibilityLabel="Automatically sync encrypted backup when channel or guardian state changes"
+                value={cloudAutoSync}
+                disabled={cloudBusy}
+                onValueChange={setCloudAutoSync}
+              />
+              {cloudNotice ? <Note tone="success">{cloudNotice}</Note> : null}
+              {cloudError ? <Note tone="error">{cloudError}</Note> : null}
+              <Action
+                label={
+                  cloudProvider === 'files'
+                    ? 'Choose cloud file and enable sync'
+                    : cloudStatus?.enabled
+                    ? 'Save and sync cloud backup'
+                    : 'Enable and sync cloud backup'
+                }
+                glyph="shield"
+                busy={cloudBusy}
+                disabled={!cloudReady}
+                onPress={enableCloud}
+              />
+            </View>
+          ) : null}
+        </Section>
+      ) : null}
     </View>
   );
 }
@@ -1439,6 +1711,11 @@ export function SettingsScreen({
   const recoveryAdapter = useMemo(() => recoveryAdapterOf(client), [client]);
   const [recoveryInfo, setRecoveryInfo] =
     useState<DetailedRecoveryStatus | null>(null);
+  const [cloudStatus, setCloudStatus] =
+    useState<MobileCloudBackupStatus | null>(null);
+  useEffect(() => {
+    setRecoveryInfo(null);
+  }, [snapshot.wallet.id]);
   useEffect(() => {
     if (!recoveryAdapter) {
       setRecoveryInfo(null);
@@ -1455,18 +1732,74 @@ export function SettingsScreen({
       active = false;
     };
   }, [recoveryAdapter, snapshot.wallet.id, snapshot.updatedAt]);
+  useEffect(() => {
+    let active = true;
+    loadMobileCloudBackupStatus()
+      .then(st => {
+        if (active) setCloudStatus(st);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [snapshot.wallet.id]);
+  const cloudFingerprint = [
+    snapshot.wallet.id,
+    snapshot.wallet.lfbw?.primaries?.map(p => p.uri).join(',') ??
+      snapshot.wallet.lfbw?.primaryUri ??
+      '',
+    recoveryInfo?.channels.map(c => `${c.channelId}:${c.status}`).join(',') ??
+      '',
+    recoveryInfo?.mode ?? '',
+    recoveryInfo?.guardians.join(',') ?? '',
+  ].join('|');
+  const lastCloudFingerprint = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !cloudStatus?.enabled ||
+      !cloudStatus.autoSync ||
+      !client.buildMobileBackupPayload
+    ) {
+      lastCloudFingerprint.current = cloudFingerprint;
+      return;
+    }
+    if (lastCloudFingerprint.current === null) {
+      lastCloudFingerprint.current = cloudFingerprint;
+      return;
+    }
+    if (lastCloudFingerprint.current === cloudFingerprint) return;
+    lastCloudFingerprint.current = cloudFingerprint;
+    let active = true;
+    const timer = setTimeout(() => {
+      client
+        .buildMobileBackupPayload?.()
+        .then(payload => syncMobileCloudBackup(payload))
+        .then(next => {
+          if (active) setCloudStatus(next);
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [cloudFingerprint, cloudStatus?.enabled, cloudStatus?.autoSync, client]);
   const channelRecovery = !!recoveryAdapter;
   const fileBackup =
     mobileFileBackupAvailable() && typeof client.exportMobileBackup === 'function';
   const recoveryAttention = recoveryNeedsAttention(recoveryInfo);
-  const recoveryValue = recoveryAttention
-    ? recoveryInfo?.importPending
+  const recoveryValue = !recoveryInfo
+    ? undefined
+    : recoveryAttention
+    ? recoveryInfo.importPending
       ? 'Restoring...'
       : 'Action needed'
-    : recoveryInfo?.mode === 'quorum'
+    : recoveryInfo.mode === 'quorum'
     ? 'Quorum 2-of-3'
-    : recoveryInfo?.mode === 'async-remote'
+    : recoveryInfo.mode === 'async-remote'
     ? 'Async 2-of-3'
+    : recoveryInfo.mode === 'off'
+    ? 'Off'
     : 'Peer storage';
   const items = useMemo(
     () =>
@@ -1544,13 +1877,32 @@ export function SettingsScreen({
             id="fileBackup"
             {...at}
             glyph="restore"
-            label="Encrypted backup file"
+            label="Encrypted backup & cloud sync"
+            value={
+              cloudStatus?.enabled
+                ? cloudStatus.lastError
+                  ? 'Sync error'
+                  : 'Cloud on'
+                : undefined
+            }
+            look={
+              cloudStatus?.enabled
+                ? cloudStatus.lastError
+                  ? 'stopped'
+                  : 'live'
+                : null
+            }
             open={open === 'fileBackup'}
             back={back === 'fileBackup'}
             onToggle={toggle}
           >
             {open === 'fileBackup' ? (
-              <FileBackupPanel onExport={client.exportMobileBackup} />
+              <FileBackupPanel
+                onExport={client.exportMobileBackup}
+                buildPayload={client.buildMobileBackupPayload}
+                cloudStatus={cloudStatus}
+                onCloudChange={setCloudStatus}
+              />
             ) : null}
           </DisclosureRow>
         ) : null;

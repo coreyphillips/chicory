@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer';
 import { gcm } from '@noble/ciphers/aes';
-import { scrypt } from '@noble/hashes/scrypt';
+import { scryptAsync } from '@noble/hashes/scrypt';
 import { secureRandomBytes } from './random';
 
 /**
@@ -11,9 +11,8 @@ import { secureRandomBytes } from './random';
  *   | salt 16 | wrapNonce 12 | wrappedKey 32 | wrapTag 16 | dataNonce 12
  *   | AES-256-GCM(exportKey, dataNonce, AAD = header) over JSON payload | tag 16
  *
- * Users can save the encrypted .chicory file to any location via the OS Files
- * picker (iCloud Drive, Google Drive, Nextcloud, or local storage) without any
- * cloud SDKs, accounts, or storage permissions.
+ * Uses scryptAsync so Hermes never blocks the UI thread or embedded engine.
+ * Interoperates with Chicory Desktop and Umbrel archives in both directions.
  */
 export const MAGIC = Buffer.from('CHICORYFULL1', 'utf8');
 export const FORMAT = 1;
@@ -31,6 +30,12 @@ export const MIN_PASSPHRASE = 12;
 export const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 export const HEADER_BYTES = MAGIC.length + 5 + 16 + 12 + 32 + 16 + 12;
 export const TAG_BYTES = 16;
+
+export interface MobileGuardianConfigEntry {
+  guardianId: string;
+  url: string;
+  auth?: Record<string, unknown>;
+}
 
 export interface MobileBackupWallet {
   id: string;
@@ -51,12 +56,13 @@ export interface MobileBackupWallet {
   };
   mnemonic: string;
   scb?: string;
+  recoveryGuardianEntries?: MobileGuardianConfigEntry[];
 }
 
 export interface MobileBackupPayload {
   kind: typeof KIND;
   format: typeof FORMAT;
-  databaseEncoding: 'mobile-bundle';
+  databaseEncoding: 'mobile-bundle' | 'sqlite' | 'sqlcipher';
   createdAt: string;
   wallets: MobileBackupWallet[];
 }
@@ -100,25 +106,25 @@ function checkKdf(kdf: { logN: number; r: number; p: number }) {
   return { N, r: kdf.r, p: kdf.p };
 }
 
-function deriveWrapKey(
+async function deriveWrapKey(
   passphrase: string,
   salt: Uint8Array,
   kdf: { logN: number; r: number; p: number },
-): Uint8Array {
+): Promise<Uint8Array> {
   const { N, r, p } = checkKdf(kdf);
   const secret = passphraseBytes(passphrase);
   try {
-    return scrypt(secret, salt, { N, r, p, dkLen: 32 });
+    return await scryptAsync(secret, salt, { N, r, p, dkLen: 32, asyncTick: 16 });
   } finally {
     secret.fill(0);
   }
 }
 
-export function sealMobileBackup(
+export async function sealMobileBackup(
   payload: MobileBackupPayload,
   passphrase: string,
   options: { kdf?: { logN: number; r: number; p: number } } = {},
-): Buffer {
+): Promise<Buffer> {
   const kdf = options.kdf ?? DEFAULT_KDF;
   const { N, r, p } = checkKdf(kdf);
   const secret = passphraseBytes(passphrase);
@@ -134,7 +140,7 @@ export function sealMobileBackup(
       Buffer.from([FORMAT, KDF_SCRYPT, kdf.logN, kdf.r, kdf.p]),
       Buffer.from(salt),
     ]);
-    wrapKey = scrypt(secret, salt, { N, r, p, dkLen: 32 });
+    wrapKey = await scryptAsync(secret, salt, { N, r, p, dkLen: 32, asyncTick: 16 });
     const wrappedWithTag = gcm(wrapKey, wrapNonce, prefix).encrypt(exportKey);
     const wrappedKey = Buffer.from(wrappedWithTag.subarray(0, 32));
     const wrapTag = Buffer.from(wrappedWithTag.subarray(32));
@@ -165,10 +171,10 @@ export function sealMobileBackup(
   }
 }
 
-export function openMobileBackup(
+export async function openMobileBackup(
   archive: Buffer,
   passphrase: string,
-): MobileBackupPayload {
+): Promise<MobileBackupPayload> {
   if (
     !Buffer.isBuffer(archive) ||
     archive.length < HEADER_BYTES + TAG_BYTES ||
@@ -210,7 +216,7 @@ export function openMobileBackup(
   const prefix = archive.subarray(0, prefixEnd);
   const header = archive.subarray(0, HEADER_BYTES);
 
-  const wrapKey = deriveWrapKey(passphrase, salt, kdf);
+  const wrapKey = await deriveWrapKey(passphrase, salt, kdf);
   let exportKey: Uint8Array;
   try {
     exportKey = gcm(wrapKey, wrapNonce, prefix).decrypt(
@@ -251,7 +257,15 @@ export function openMobileBackup(
 }
 
 function validateBackupPayload(raw: unknown): MobileBackupPayload {
-  const payload = raw as Partial<MobileBackupPayload> | null;
+  const payload = raw as {
+    kind?: unknown;
+    format?: unknown;
+    databaseEncoding?: unknown;
+    createdAt?: unknown;
+    wallets?: Array<
+      Partial<MobileBackupWallet> & { files?: Record<string, string> }
+    >;
+  } | null;
   if (
     !payload ||
     payload.kind !== KIND ||
@@ -261,6 +275,7 @@ function validateBackupPayload(raw: unknown): MobileBackupPayload {
   ) {
     throw failure('BAD_ARCHIVE', 'This file does not contain a valid Chicory wallet backup.');
   }
+  const normalizedWallets: MobileBackupWallet[] = [];
   for (const wallet of payload.wallets) {
     if (
       !wallet ||
@@ -272,6 +287,41 @@ function validateBackupPayload(raw: unknown): MobileBackupPayload {
     ) {
       throw failure('BAD_ARCHIVE', 'This backup file is missing wallet recovery details.');
     }
+    let scb = typeof wallet.scb === 'string' && wallet.scb.trim() ? wallet.scb.trim() : undefined;
+    if (!scb && typeof wallet.files?.['channels.scb'] === 'string') {
+      try {
+        scb = Buffer.from(wallet.files['channels.scb'], 'base64').toString('utf8').trim() || undefined;
+      } catch {}
+    }
+    let recoveryGuardianEntries = Array.isArray(wallet.recoveryGuardianEntries)
+      ? wallet.recoveryGuardianEntries
+      : undefined;
+    if (!recoveryGuardianEntries && typeof wallet.files?.['beignet-config.json'] === 'string') {
+      try {
+        const cfg = JSON.parse(
+          Buffer.from(wallet.files['beignet-config.json'], 'base64').toString('utf8'),
+        ) as { recoveryGuardians?: MobileGuardianConfigEntry[] };
+        if (Array.isArray(cfg?.recoveryGuardians)) {
+          recoveryGuardianEntries = cfg.recoveryGuardians;
+        }
+      } catch {}
+    }
+    normalizedWallets.push({
+      id: wallet.id,
+      record: wallet.record,
+      mnemonic: wallet.mnemonic,
+      ...(scb ? { scb } : {}),
+      ...(recoveryGuardianEntries ? { recoveryGuardianEntries } : {}),
+    });
   }
-  return payload as MobileBackupPayload;
+  return {
+    kind: KIND,
+    format: FORMAT,
+    databaseEncoding:
+      payload.databaseEncoding === 'sqlite' || payload.databaseEncoding === 'sqlcipher'
+        ? payload.databaseEncoding
+        : 'mobile-bundle',
+    createdAt: typeof payload.createdAt === 'string' ? payload.createdAt : new Date().toISOString(),
+    wallets: normalizedWallets,
+  };
 }

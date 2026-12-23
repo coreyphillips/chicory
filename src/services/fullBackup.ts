@@ -1,61 +1,63 @@
 import { Buffer } from 'buffer';
 import { NativeModules } from 'react-native';
 import {
+  MIN_PASSPHRASE,
   openMobileBackup,
   sealMobileBackup,
 } from '../embedded/fullBackup';
 import type { MobileBackupPayload } from '../embedded/fullBackup';
 
+export const FULL_BACKUP_MIN_PASSPHRASE = MIN_PASSPHRASE;
+
+export interface CloudFileDestination {
+  handle: string;
+  label: string;
+}
+
 interface NativeBackupFileModule {
   save(filename: string, base64: string): Promise<boolean>;
   pick(): Promise<string | null>;
+  pickCloudDestination?(filename: string, base64: string): Promise<CloudFileDestination | null>;
+  writePersisted?(handle: string, base64: string): Promise<boolean>;
+  readPersisted?(handle: string): Promise<string | null>;
 }
 
-function nativeBackupModule(): NativeBackupFileModule | null {
-  const mod = (NativeModules as { ChicoryBackupFile?: NativeBackupFileModule })
-    .ChicoryBackupFile;
-  return mod && typeof mod.save === 'function' && typeof mod.pick === 'function'
-    ? mod
-    : null;
+export function nativeBackupFileModule(): NativeBackupFileModule | null {
+  const mod = NativeModules.ChicoryBackupFile as NativeBackupFileModule | undefined;
+  return mod && typeof mod.save === 'function' && typeof mod.pick === 'function' ? mod : null;
 }
 
 export function mobileFileBackupAvailable(): boolean {
-  return nativeBackupModule() !== null;
+  return nativeBackupFileModule() !== null;
 }
 
-/**
- * Encrypts a Chicory backup payload under `passphrase` and hands the .chicory
- * file to the OS document picker so the user can save it to iCloud Drive,
- * Google Drive, Nextcloud, or local Files without any cloud SDK.
- */
+export function mobileCloudFileSyncAvailable(): boolean {
+  const mod = nativeBackupFileModule();
+  return !!(mod && typeof mod.pickCloudDestination === 'function' && typeof mod.writePersisted === 'function');
+}
+
 export async function exportMobileBackupFile(
   payload: MobileBackupPayload,
   passphrase: string,
 ): Promise<boolean> {
-  const mod = nativeBackupModule();
+  const mod = nativeBackupFileModule();
   if (!mod) {
-    throw new Error('Encrypted file backup is not available on this device.');
+    throw new Error('Encrypted file backup is unavailable on this build.');
   }
-  const archive = sealMobileBackup(payload, passphrase);
+  const archive = await sealMobileBackup(payload, passphrase);
   const stamp = payload.createdAt.replace(/[:.]/g, '-');
   const filename = `chicory-backup-${stamp}.chicory`;
   return mod.save(filename, archive.toString('base64'));
 }
 
-/**
- * Opens the OS document picker so the user can choose a .chicory backup from
- * local Files, iCloud Drive, Google Drive, or Nextcloud, then decrypts and
- * validates it locally under `passphrase`.
- */
 export async function pickAndOpenMobileBackupFile(
   passphrase: string,
 ): Promise<MobileBackupPayload | null> {
-  const mod = nativeBackupModule();
+  const mod = nativeBackupFileModule();
   if (!mod) {
-    throw new Error('Encrypted file backup is not available on this device.');
+    throw new Error('Encrypted file restore is unavailable on this build.');
   }
   const base64 = await mod.pick();
   if (!base64) return null;
-  const archive = Buffer.from(base64, 'base64');
-  return openMobileBackup(archive, passphrase);
+  return openMobileBackup(Buffer.from(base64, 'base64'), passphrase);
 }

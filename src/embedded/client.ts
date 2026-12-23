@@ -416,7 +416,10 @@ export async function openDeviceWallet(
     );
     const pendingCreateRecovery: {
       recoveryMode?: RecoveryMode;
-      recoveryGuardians?: string[];
+      recoveryGuardians?: Array<
+        string | { guardianId: string; url: string; auth?: Record<string, unknown> }
+      >;
+      primaries?: Array<{ uri: string; fallbackUri?: string; trusted?: boolean }>;
     } = {};
     const client = new EmbeddedWalletClient({
       runtime: {
@@ -433,8 +436,13 @@ export async function openDeviceWallet(
               );
             if (
               pendingCreateRecovery.recoveryMode !== undefined ||
-              pendingCreateRecovery.recoveryGuardians !== undefined
+              pendingCreateRecovery.recoveryGuardians !== undefined ||
+              pendingCreateRecovery.primaries !== undefined
             ) {
+              const existingLfbw =
+                body?.lfbw && typeof body.lfbw === 'object'
+                  ? (body.lfbw as Record<string, unknown>)
+                  : {};
               request = {
                 ...request,
                 body: {
@@ -446,6 +454,15 @@ export async function openDeviceWallet(
                     ? {
                         recoveryGuardians:
                           pendingCreateRecovery.recoveryGuardians,
+                      }
+                    : {}),
+                  ...(pendingCreateRecovery.primaries &&
+                  pendingCreateRecovery.primaries.length > 0
+                    ? {
+                        lfbw: {
+                          ...existingLfbw,
+                          primaries: pendingCreateRecovery.primaries,
+                        },
                       }
                     : {}),
                 },
@@ -543,20 +560,34 @@ export async function openDeviceWallet(
     const createWalletWithRecovery = async (
       input?: Parameters<typeof client.createWallet>[0] & {
         recoveryMode?: RecoveryMode;
-        recoveryGuardians?: string[];
+        recoveryGuardians?: Array<
+          string | { guardianId: string; url: string; auth?: Record<string, unknown> }
+        >;
+        primaries?: Array<{ uri: string; fallbackUri?: string; trusted?: boolean }>;
       },
     ) => {
-      const { recoveryMode, recoveryGuardians, ...rest } = input ?? {};
-      if (recoveryMode === undefined && recoveryGuardians === undefined) {
+      const {
+        recoveryMode,
+        recoveryGuardians,
+        primaries: createPrimaries,
+        ...rest
+      } = input ?? {};
+      if (
+        recoveryMode === undefined &&
+        recoveryGuardians === undefined &&
+        createPrimaries === undefined
+      ) {
         return origCreateWallet(rest);
       }
       pendingCreateRecovery.recoveryMode = recoveryMode;
       pendingCreateRecovery.recoveryGuardians = recoveryGuardians;
+      pendingCreateRecovery.primaries = createPrimaries;
       try {
         return await origCreateWallet(rest);
       } finally {
         pendingCreateRecovery.recoveryMode = undefined;
         pendingCreateRecovery.recoveryGuardians = undefined;
+        pendingCreateRecovery.primaries = undefined;
       }
     };
 
@@ -591,65 +622,93 @@ export async function openDeviceWallet(
             })
             .catch(() => []) as Promise<Array<Record<string, any>>>,
         ]);
-        const balanceById = new Map<
-          string,
-          { localBalanceSats?: number; capacitySats?: number }
-        >();
+        const liveById = new Map<string, Record<string, any>>();
         if (Array.isArray(liveChannels)) {
           for (const ch of liveChannels) {
             if (typeof ch?.channelId === 'string') {
-              balanceById.set(ch.channelId, {
-                localBalanceSats:
-                  typeof ch.localBalanceSats === 'number'
-                    ? ch.localBalanceSats
-                    : undefined,
-                capacitySats:
-                  typeof ch.capacitySats === 'number'
-                    ? ch.capacitySats
-                    : undefined,
-              });
+              liveById.set(ch.channelId, ch);
             }
           }
         }
         const rawChannels = Array.isArray(raw?.node?.channels)
           ? raw.node.channels
           : [];
-        const channels: RecoveryChannelDetail[] = rawChannels
-          .filter(
-            (ch: Record<string, any>) => typeof ch?.channelId === 'string',
-          )
-          .map((ch: Record<string, any>) => {
-            const extra = balanceById.get(ch.channelId);
-            return {
-              channelId: ch.channelId,
-              status: String(ch.status || 'unknown'),
-              localBalanceSats: extra?.localBalanceSats,
-              capacitySats: extra?.capacitySats,
-              restoreRecencyUnproven: ch.restoreRecencyUnproven === true,
-              reestablishRecencyUnproven:
-                ch.reestablishRecencyUnproven === true,
-              reestablishSecretMissing: ch.reestablishSecretMissing === true,
-              restoreRevokedRisk: ch.restoreRevokedRisk === true,
-              fundingUnidentified: ch.fundingUnidentified === true,
-            };
+        const seen = new Set<string>();
+        const channels: RecoveryChannelDetail[] = [];
+        for (const ch of rawChannels) {
+          if (typeof ch?.channelId !== 'string') continue;
+          seen.add(ch.channelId);
+          const extra = liveById.get(ch.channelId);
+          channels.push({
+            channelId: ch.channelId,
+            status: String(ch.status || extra?.state || 'unknown'),
+            localBalanceSats:
+              typeof extra?.localBalanceSats === 'number'
+                ? extra.localBalanceSats
+                : undefined,
+            capacitySats:
+              typeof extra?.capacitySats === 'number'
+                ? extra.capacitySats
+                : undefined,
+            restoreRecencyUnproven:
+              ch.restoreRecencyUnproven === true ||
+              extra?.restoreRecencyUnproven === true,
+            reestablishRecencyUnproven:
+              ch.reestablishRecencyUnproven === true ||
+              extra?.reestablishRecencyUnproven === true,
+            reestablishSecretMissing:
+              ch.reestablishSecretMissing === true ||
+              extra?.reestablishSecretMissing === true,
+            restoreRevokedRisk:
+              ch.restoreRevokedRisk === true ||
+              extra?.restoreRevokedRisk === true,
+            fundingUnidentified:
+              ch.fundingUnidentified === true ||
+              extra?.fundingUnidentified === true,
           });
+        }
+        for (const [channelId, extra] of liveById.entries()) {
+          if (seen.has(channelId)) continue;
+          channels.push({
+            channelId,
+            status: String(extra?.state || extra?.status || 'unknown'),
+            localBalanceSats:
+              typeof extra?.localBalanceSats === 'number'
+                ? extra.localBalanceSats
+                : undefined,
+            capacitySats:
+              typeof extra?.capacitySats === 'number'
+                ? extra.capacitySats
+                : undefined,
+            restoreRecencyUnproven: extra?.restoreRecencyUnproven === true,
+            reestablishRecencyUnproven:
+              extra?.reestablishRecencyUnproven === true,
+            reestablishSecretMissing: extra?.reestablishSecretMissing === true,
+            restoreRevokedRisk: extra?.restoreRevokedRisk === true,
+            fundingUnidentified: extra?.fundingUnidentified === true,
+          });
+        }
         const best = raw?.capsules?.best ?? null;
         const guardians = Array.isArray(record?.recovery?.guardians)
           ? record.recovery.guardians.filter(
               (g: unknown): g is string => typeof g === 'string',
             )
           : [];
+        const autoApplyPhase = (raw?.autoApply?.phase ||
+          'idle') as DetailedRecoveryStatus['autoApply']['phase'];
+        const autoApplyEnabled = raw?.autoApply?.enabled === true;
         return {
+          walletId: id,
           mode: (raw?.mode ||
             record?.recovery?.mode ||
             'peer-storage') as RecoveryMode,
           state: (raw?.state || 'running') as DetailedRecoveryStatus['state'],
           importPending: raw?.importPending === true,
-          importComplete: raw?.importComplete === true,
+          importComplete:
+            raw?.importComplete === true || autoApplyPhase === 'applied',
           autoApply: {
-            enabled: raw?.autoApply?.enabled === true,
-            phase: (raw?.autoApply?.phase ||
-              'idle') as DetailedRecoveryStatus['autoApply']['phase'],
+            enabled: autoApplyEnabled,
+            phase: autoApplyPhase,
             lastReason:
               typeof raw?.autoApply?.lastReason === 'string'
                 ? raw.autoApply.lastReason
@@ -678,6 +737,7 @@ export async function openDeviceWallet(
               (ch.restoreRecencyUnproven || ch.reestablishRecencyUnproven) &&
               !ch.restoreRevokedRisk,
           ),
+          revokedChannels: channels.filter(ch => ch.restoreRevokedRisk),
         };
       },
 
@@ -702,6 +762,32 @@ export async function openDeviceWallet(
         });
       },
 
+      async adoptAndRestoreCapsuleGuardians(
+        mode: 'quorum' | 'async-remote' = 'quorum',
+      ): Promise<RecoveryRestoreResult> {
+        const id = await requireWalletId();
+        const revealed = (await runtime.request({
+          method: 'POST',
+          path: `/wallets/${encodeURIComponent(id)}/api/recovery/capsule-guardians`,
+          body: { confirm: true },
+        })) as { entries?: unknown[] };
+        if (!Array.isArray(revealed?.entries) || revealed.entries.length !== 3) {
+          throw new Error(
+            'The primary node backup did not include three guardian locators.',
+          );
+        }
+        await runtime.request({
+          method: 'POST',
+          path: `/api/wallets/${encodeURIComponent(id)}/recovery`,
+          body: { recoveryMode: mode, recoveryGuardians: revealed.entries },
+        });
+        return (await runtime.request({
+          method: 'POST',
+          path: `/wallets/${encodeURIComponent(id)}/api/recovery/restore`,
+          body: { confirm: true },
+        })) as RecoveryRestoreResult;
+      },
+
       async restoreFromGuardians(): Promise<RecoveryRestoreResult> {
         const id = await requireWalletId();
         return (await runtime.request({
@@ -720,9 +806,19 @@ export async function openDeviceWallet(
         })) as RecoveryRestoreResult;
       },
 
+      async cancelPendingPeerRestore(): Promise<void> {
+        const id = await requireWalletId();
+        await runtime.request({
+          method: 'POST',
+          path: `/api/wallets/${encodeURIComponent(id)}/recovery`,
+          body: { recoveryMode: 'peer-storage', recoveryAutoApply: false },
+        });
+      },
+
       async updateRecoverySettings(input: {
         recoveryMode?: RecoveryMode;
         recoveryGuardians?: string[];
+        recoveryAutoApply?: boolean;
       }): Promise<void> {
         const id = await requireWalletId();
         await runtime.request({
@@ -754,34 +850,25 @@ export async function openDeviceWallet(
 
       async quoteSelfClose(channelId: string): Promise<SelfCloseQuote> {
         const id = await requireWalletId();
-        const addr = (await runtime.request({
-          method: 'GET',
-          path: `/wallets/${encodeURIComponent(id)}/api/address?fresh=true`,
-        })) as { address?: string };
-        if (!addr?.address) {
-          throw new Error('Could not generate a return address on this wallet.');
-        }
         const quote = (await runtime.request({
           method: 'POST',
           path: `/wallets/${encodeURIComponent(id)}/api/channel/close-quote`,
           body: {
             channelId,
-            address: addr.address,
             acceptStaleStateRisk: true,
           },
         })) as Record<string, any>;
-        const localSats = Number(
-          quote?.localBalanceSats ?? quote?.localSats ?? 0,
+        const feeSats = Number(
+          quote?.feeSats ?? quote?.networkFeeSats ?? quote?.estimatedFeeSats ?? 0,
         );
-        const feeSats = Number(quote?.feeSats ?? quote?.estimatedFeeSats ?? 0);
         const payoutSats = Number(
-          quote?.payoutSats ??
-            quote?.outputSats ??
-            Math.max(0, localSats - feeSats),
+          quote?.amountSats ?? quote?.payoutSats ?? quote?.outputSats ?? 0,
+        );
+        const localSats = Number(
+          quote?.localBalanceSats ?? quote?.localSats ?? payoutSats + feeSats,
         );
         return {
           channelId,
-          address: addr.address,
           localSats,
           feeSats,
           payoutSats,
@@ -790,14 +877,24 @@ export async function openDeviceWallet(
 
       async executeSelfClose(
         channelId: string,
-        address: string,
+        address?: string,
       ): Promise<{ txid?: string }> {
         const id = await requireWalletId();
-        return (await runtime.request({
+        const res = (await runtime.request({
           method: 'POST',
           path: `/wallets/${encodeURIComponent(id)}/api/channel/close`,
-          body: { channelId, address, acceptStaleStateRisk: true },
-        })) as { txid?: string };
+          body: {
+            channelId,
+            ...(address ? { address } : {}),
+            acceptStaleStateRisk: true,
+          },
+        })) as Record<string, any>;
+        if (res && res.ok === false) {
+          throw new Error(
+            res.error?.message || res.message || 'Could not close the held channel.',
+          );
+        }
+        return { txid: typeof res?.txid === 'string' ? res.txid : undefined };
       },
 
       async getStaticChannelBackup(): Promise<{ encoded: string }> {
@@ -820,9 +917,9 @@ export async function openDeviceWallet(
       },
     };
 
-    const exportMobileBackup = async (passphrase: string): Promise<boolean> => {
+    const buildMobileBackupPayload = async (): Promise<MobileBackupPayload> => {
       const id = await requireWalletId();
-      const [record, phraseResult, scbResult] = await Promise.all([
+      const [record, phraseResult, scbResult, fullRecovery] = await Promise.all([
         runtime.request({
           method: 'GET',
           path: `/api/wallets/${encodeURIComponent(id)}`,
@@ -837,11 +934,24 @@ export async function openDeviceWallet(
             path: `/wallets/${encodeURIComponent(id)}/api/backup/scb`,
           })
           .catch(() => null) as Promise<{ encoded?: string } | null>,
+        runtime
+          .request({
+            method: 'GET',
+            path: `/api/wallets/${encodeURIComponent(id)}/recovery/export`,
+          })
+          .catch(() => null) as Promise<{
+          mode?: RecoveryMode;
+          guardians?: Array<{
+            guardianId: string;
+            url: string;
+            auth?: Record<string, unknown>;
+          }>;
+        } | null>,
       ]);
       if (!phraseResult?.mnemonic) {
         throw new Error('Could not read the recovery phrase for backup.');
       }
-      const payload: MobileBackupPayload = {
+      return {
         kind: 'chicory-full-backup',
         format: 1,
         databaseEncoding: 'mobile-bundle',
@@ -859,8 +969,12 @@ export async function openDeviceWallet(
                     primaries: Array.isArray(record.lfbw.primaries)
                       ? record.lfbw.primaries.map((p: Record<string, any>) => ({
                           uri: String(p.uri || ''),
-                          ...(p.fallbackUri ? { fallbackUri: String(p.fallbackUri) } : {}),
-                          ...(p.trusted !== undefined ? { trusted: !!p.trusted } : {}),
+                          ...(p.fallbackUri
+                            ? { fallbackUri: String(p.fallbackUri) }
+                            : {}),
+                          ...(p.trusted !== undefined
+                            ? { trusted: !!p.trusted }
+                            : {}),
                         }))
                       : undefined,
                   }
@@ -877,9 +991,17 @@ export async function openDeviceWallet(
             },
             mnemonic: phraseResult.mnemonic,
             ...(scbResult?.encoded ? { scb: scbResult.encoded } : {}),
+            ...(Array.isArray(fullRecovery?.guardians) &&
+            fullRecovery.guardians.length > 0
+              ? { recoveryGuardianEntries: fullRecovery.guardians }
+              : {}),
           },
         ],
       };
+    };
+
+    const exportMobileBackup = async (passphrase: string): Promise<boolean> => {
+      const payload = await buildMobileBackupPayload();
       return exportMobileBackupFile(payload, passphrase);
     };
 
@@ -887,6 +1009,7 @@ export async function openDeviceWallet(
     return Object.assign(client, {
       openPaymentNotes,
       createWallet: createWalletWithRecovery,
+      buildMobileBackupPayload,
       exportMobileBackup,
       ...recoveryMethods,
     });

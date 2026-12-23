@@ -110,6 +110,7 @@ test('ChannelRecoveryPanel adopts capsule guardians and runs live guardian resto
     guardians: [],
     channels: [],
     heldChannels: [],
+    revokedChannels: [],
   };
 
   const adoptCapsuleGuardians = jest.fn().mockResolvedValue(undefined);

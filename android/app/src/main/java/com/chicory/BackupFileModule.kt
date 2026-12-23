@@ -3,8 +3,10 @@ package com.chicory
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Base64
 import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.BaseActivityEventListener
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
@@ -18,12 +20,14 @@ import java.util.concurrent.Executors
 
 private const val SAVE_BACKUP_FILE = 0x43B1
 private const val PICK_BACKUP_FILE = 0x43B2
+private const val PICK_CLOUD_DESTINATION = 0x43B3
 private const val MAX_BACKUP_BYTES = 64 * 1024 * 1024
 
 /**
  * OS Storage Access Framework document picker for passphrase-encrypted
- * .chicory backups. Grants temporary access only to the single file the user
- * picks and requires no broad storage permissions or Google Play Services.
+ * .chicory backups and opt-in automatic cloud sync (Google Drive, Nextcloud,
+ * Proton Drive, Syncthing, or local Files). Grants access only to the single
+ * file the user chooses and requires no storage permissions or Play Services.
  */
 class BackupFileModule(private val context: ReactApplicationContext) :
     ReactContextBaseJavaModule(context) {
@@ -31,6 +35,7 @@ class BackupFileModule(private val context: ReactApplicationContext) :
 
     private val io = Executors.newSingleThreadExecutor()
     private var pendingSave: Pair<Promise, ByteArray>? = null
+    private var pendingCloudPick: Pair<Promise, ByteArray>? = null
     private var pendingPick: Promise? = null
 
     private val listener = object : BaseActivityEventListener() {
@@ -53,6 +58,29 @@ class BackupFileModule(private val context: ReactApplicationContext) :
                 io.execute { writeBytes(uri, bytes, promise) }
                 return
             }
+            if (requestCode == PICK_CLOUD_DESTINATION) {
+                val item = pendingCloudPick ?: return
+                pendingCloudPick = null
+                val (promise, bytes) = item
+                val uri = data?.data
+                if (resultCode != Activity.RESULT_OK || uri == null) {
+                    bytes.fill(0)
+                    promise.resolve(null)
+                    return
+                }
+                val takeFlags = (data.flags) and
+                    (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        if (takeFlags != 0) takeFlags else (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION),
+                    )
+                } catch (_: Exception) {
+                    // Some providers grant write without persistable permission; still try initial write.
+                }
+                io.execute { writeAndReturnHandle(uri, bytes, promise) }
+                return
+            }
             if (requestCode == PICK_BACKUP_FILE) {
                 val promise = pendingPick ?: return
                 pendingPick = null
@@ -70,25 +98,18 @@ class BackupFileModule(private val context: ReactApplicationContext) :
         context.addActivityEventListener(listener)
     }
 
+    private fun isBusy(): Boolean =
+        pendingSave != null || pendingPick != null || pendingCloudPick != null
+
     @ReactMethod
     fun save(filename: String, base64: String, promise: Promise) {
         UiThreadUtil.runOnUiThread {
             val activity = context.currentActivity
-            if (activity == null || activity.isFinishing || pendingSave != null || pendingPick != null) {
+            if (activity == null || activity.isFinishing || isBusy()) {
                 promise.reject("PICKER_UNAVAILABLE", "Could not open the file saver.")
                 return@runOnUiThread
             }
-            val bytes = try {
-                Base64.decode(base64, Base64.DEFAULT)
-            } catch (error: Exception) {
-                promise.reject("BAD_ARCHIVE", "Backup data could not be encoded.")
-                return@runOnUiThread
-            }
-            if (bytes.size > MAX_BACKUP_BYTES) {
-                bytes.fill(0)
-                promise.reject("BACKUP_TOO_LARGE", "Backup exceeds the maximum file size.")
-                return@runOnUiThread
-            }
+            val bytes = decodeArchive(base64, promise) ?: return@runOnUiThread
             try {
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -97,7 +118,7 @@ class BackupFileModule(private val context: ReactApplicationContext) :
                 }
                 pendingSave = Pair(promise, bytes)
                 activity.startActivityForResult(intent, SAVE_BACKUP_FILE)
-            } catch (error: Exception) {
+            } catch (_: Exception) {
                 bytes.fill(0)
                 pendingSave = null
                 promise.reject("PICKER_UNAVAILABLE", "Could not open the file saver.")
@@ -106,10 +127,64 @@ class BackupFileModule(private val context: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun pickCloudDestination(filename: String, base64: String, promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            val activity = context.currentActivity
+            if (activity == null || activity.isFinishing || isBusy()) {
+                promise.reject("PICKER_UNAVAILABLE", "Could not open the cloud file picker.")
+                return@runOnUiThread
+            }
+            val bytes = decodeArchive(base64, promise) ?: return@runOnUiThread
+            try {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, filename)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                    )
+                }
+                pendingCloudPick = Pair(promise, bytes)
+                activity.startActivityForResult(intent, PICK_CLOUD_DESTINATION)
+            } catch (_: Exception) {
+                bytes.fill(0)
+                pendingCloudPick = null
+                promise.reject("PICKER_UNAVAILABLE", "Could not open the cloud file picker.")
+            }
+        }
+    }
+
+    @ReactMethod
+    fun writePersisted(handle: String, base64: String, promise: Promise) {
+        val bytes = decodeArchive(base64, promise) ?: return
+        val uri = try {
+            Uri.parse(handle)
+        } catch (_: Exception) {
+            bytes.fill(0)
+            promise.reject("BAD_HANDLE", "Saved cloud backup destination is invalid.")
+            return
+        }
+        io.execute { writeBytes(uri, bytes, promise) }
+    }
+
+    @ReactMethod
+    fun readPersisted(handle: String, promise: Promise) {
+        val uri = try {
+            Uri.parse(handle)
+        } catch (_: Exception) {
+            promise.reject("BAD_HANDLE", "Saved cloud backup destination is invalid.")
+            return
+        }
+        io.execute { readBytes(uri, promise) }
+    }
+
+    @ReactMethod
     fun pick(promise: Promise) {
         UiThreadUtil.runOnUiThread {
             val activity = context.currentActivity
-            if (activity == null || activity.isFinishing || pendingSave != null || pendingPick != null) {
+            if (activity == null || activity.isFinishing || isBusy()) {
                 promise.reject("PICKER_UNAVAILABLE", "Could not open the file picker.")
                 return@runOnUiThread
             }
@@ -120,10 +195,58 @@ class BackupFileModule(private val context: ReactApplicationContext) :
                 }
                 pendingPick = promise
                 activity.startActivityForResult(intent, PICK_BACKUP_FILE)
-            } catch (error: Exception) {
+            } catch (_: Exception) {
                 pendingPick = null
                 promise.reject("PICKER_UNAVAILABLE", "Could not open the file picker.")
             }
+        }
+    }
+
+    private fun decodeArchive(base64: String, promise: Promise): ByteArray? {
+        val bytes = try {
+            Base64.decode(base64, Base64.DEFAULT)
+        } catch (_: Exception) {
+            promise.reject("BAD_ARCHIVE", "Backup data could not be encoded.")
+            return null
+        }
+        if (bytes.size > MAX_BACKUP_BYTES) {
+            bytes.fill(0)
+            promise.reject("BACKUP_TOO_LARGE", "Backup exceeds the maximum file size.")
+            return null
+        }
+        return bytes
+    }
+
+    private fun displayName(uri: Uri): String {
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val name = cursor.getString(0)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+        } catch (_: Exception) {}
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "chicory-cloud-backup.chicory"
+    }
+
+    private fun writeAndReturnHandle(uri: Uri, bytes: ByteArray, promise: Promise) {
+        try {
+            val stream = context.contentResolver.openOutputStream(uri, "wt")
+                ?: throw IllegalStateException("Could not open destination file.")
+            stream.use { output ->
+                output.write(bytes)
+                output.flush()
+            }
+            val result = Arguments.createMap().apply {
+                putString("handle", uri.toString())
+                putString("label", displayName(uri))
+            }
+            promise.resolve(result)
+        } catch (error: Exception) {
+            promise.reject("WRITE_FAILED", error.message ?: "Could not save the backup file.")
+        } finally {
+            bytes.fill(0)
         }
     }
 
