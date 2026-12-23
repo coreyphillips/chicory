@@ -54,6 +54,7 @@ import {
   loadMobileCloudBackupStatus,
   setMobileCloudAutoSync,
   syncMobileCloudBackup,
+  syncMobileCloudBackupIfChanged,
 } from '../services/cloudBackup';
 import type { MobileCloudBackupStatus } from '../services/cloudBackup';
 import type { SeedBackupBundle } from '../services/wallet';
@@ -1247,15 +1248,15 @@ function FileBackupPanel({
         setCloudPassword('');
         setCloudNotice(
           cloudProvider === 'files'
-            ? `Linked to ${next.fileLabel || 'your cloud file'} and synced.`
-            : 'WebDAV cloud sync enabled and synced.',
+            ? `Linked to ${next.fileLabel || 'your backup file'} and backed up.`
+            : 'WebDAV backup enabled and synced.',
         );
         haptics.success();
       }
     } catch (e) {
       haptics.error();
       setCloudError(
-        e instanceof Error ? e.message : 'Could not enable cloud backup.',
+        e instanceof Error ? e.message : 'Could not enable automatic backup.',
       );
     } finally {
       setCloudBusy(false);
@@ -1271,12 +1272,12 @@ function FileBackupPanel({
       const { payload, mnemonic } = await buildBundle();
       const next = await syncMobileCloudBackup(payload, mnemonic);
       onCloudChange(next);
-      setCloudNotice('Cloud backup updated.');
+      setCloudNotice('Backup updated.');
       haptics.success();
     } catch (e) {
       haptics.error();
       setCloudError(
-        e instanceof Error ? e.message : 'Cloud backup sync failed.',
+        e instanceof Error ? e.message : 'Backup sync failed.',
       );
     } finally {
       setCloudBusy(false);
@@ -1305,10 +1306,10 @@ function FileBackupPanel({
       const next = await disableMobileCloudBackup();
       onCloudChange(next);
       setEditingCloud(false);
-      setCloudNotice('Automatic cloud sync turned off.');
+      setCloudNotice('Automatic backup turned off.');
     } catch (e) {
       setCloudError(
-        e instanceof Error ? e.message : 'Could not disable cloud backup.',
+        e instanceof Error ? e.message : 'Could not disable automatic backup.',
       );
     } finally {
       setCloudBusy(false);
@@ -1353,14 +1354,14 @@ function FileBackupPanel({
 
       {showHelp ? (
         <Note tone="info" glyph="shield">
-          Encrypted on this device with a key derived from your recovery phrase. Your phrase is never written to the backup file. Saves your ranked primaries, Quorum Guardians, and static channel backup so restoring takes only your recovery phrase.
+          Encrypted on this device with a key derived from your recovery phrase (your phrase is never written to the file). Saves your ranked primaries, Quorum Guardians, and static channel backup, updating automatically when channels open or close or recovery settings change. Routine sends and receives are protected live by your primary node or Quorum Guardians rather than files.
         </Note>
       ) : null}
 
       {buildBundle ? (
         <View style={styles.backupCard}>
           <View style={styles.backupCardHeader}>
-            <Text style={styles.backupCardTitle}>Automatic cloud sync</Text>
+            <Text style={styles.backupCardTitle}>Automatic backup</Text>
             <View
               style={[
                 styles.statusBadge,
@@ -1400,16 +1401,16 @@ function FileBackupPanel({
                 value={
                   cloudStatus.provider === 'webdav'
                     ? cloudStatus.webdavUrl || 'WebDAV'
-                    : cloudStatus.fileLabel || 'Cloud Files'
+                    : cloudStatus.fileLabel || 'Selected file'
                 }
               />
-              <Line label="Last synced" value={syncedText} />
+              <Line label="Last backed up" value={syncedText} />
               {cloudStatus.lastError ? (
                 <Note tone="error">{cloudStatus.lastError}</Note>
               ) : null}
               <Toggle
-                label="Auto-sync changes"
-                accessibilityLabel="Automatically sync encrypted backup when channels or guardians change"
+                label="Auto-sync on channel or setup changes"
+                accessibilityLabel="Automatically update backup file when channels open or close or recovery settings change"
                 value={cloudStatus.autoSync}
                 disabled={cloudBusy}
                 onValueChange={toggleAutoSync}
@@ -1417,7 +1418,7 @@ function FileBackupPanel({
               {cloudNotice ? <Note tone="success">{cloudNotice}</Note> : null}
               {cloudError ? <Note tone="error">{cloudError}</Note> : null}
               <Action
-                label="Sync now"
+                label="Back up now"
                 glyph="refresh"
                 tone="quiet"
                 busy={cloudBusy}
@@ -1450,7 +1451,7 @@ function FileBackupPanel({
                 >
                   {(
                     [
-                      { id: 'files', label: 'Cloud Files' },
+                      { id: 'files', label: 'File' },
                       { id: 'webdav', label: 'WebDAV' },
                     ] as const
                   ).map(option => {
@@ -1502,7 +1503,7 @@ function FileBackupPanel({
 
               {cloudProvider === 'files' ? (
                 <Text style={styles.backupHint}>
-                  iCloud Drive, Google Drive, Nextcloud, or local Files.
+                  Local storage, iCloud Drive, Google Drive, or Nextcloud.
                 </Text>
               ) : (
                 <>
@@ -1546,8 +1547,8 @@ function FileBackupPanel({
               <Action
                 label={
                   cloudProvider === 'files'
-                    ? 'Choose cloud file'
-                    : 'Connect & sync'
+                    ? 'Choose backup file'
+                    : 'Connect & back up'
                 }
                 glyph="shield"
                 busy={cloudBusy}
@@ -1851,32 +1852,26 @@ export function SettingsScreen({
     recoveryInfo?.mode ?? '',
     recoveryInfo?.guardians.join(',') ?? '',
   ].join('|');
-  const lastCloudFingerprint = useRef<string | null>(null);
   useEffect(() => {
     if (
       !cloudStatus?.enabled ||
       !cloudStatus.autoSync ||
       !client.buildSeedBackupBundle
     ) {
-      lastCloudFingerprint.current = cloudFingerprint;
       return;
     }
-    if (lastCloudFingerprint.current === null) {
-      lastCloudFingerprint.current = cloudFingerprint;
-      return;
-    }
-    if (lastCloudFingerprint.current === cloudFingerprint) return;
-    lastCloudFingerprint.current = cloudFingerprint;
     let active = true;
     const timer = setTimeout(() => {
       client
         .buildSeedBackupBundle?.()
-        .then(({ payload, mnemonic }) => syncMobileCloudBackup(payload, mnemonic))
+        .then(({ payload, mnemonic }) =>
+          syncMobileCloudBackupIfChanged(payload, mnemonic),
+        )
         .then(next => {
-          if (active) setCloudStatus(next);
+          if (active && next) setCloudStatus(next);
         })
         .catch(() => {});
-    }, 2500);
+    }, 1500);
     return () => {
       active = false;
       clearTimeout(timer);
@@ -1975,12 +1970,12 @@ export function SettingsScreen({
             id="fileBackup"
             {...at}
             glyph="restore"
-            label="Cloud & file backup"
+            label="Backup & sync"
             value={
               cloudStatus?.enabled
                 ? cloudStatus.lastError
                   ? 'Sync error'
-                  : 'Synced'
+                  : 'On'
                 : undefined
             }
             look={

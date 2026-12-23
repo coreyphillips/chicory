@@ -1,4 +1,5 @@
 import { Buffer } from 'buffer';
+import { sha256 } from '@noble/hashes/sha2';
 import * as Keychain from 'react-native-keychain';
 import {
   MAX_ARCHIVE_BYTES,
@@ -25,7 +26,15 @@ interface StoredCloudBackupConfig {
   webdavPassword?: string;
   autoSync: boolean;
   lastSyncAt: string | null;
+  lastSyncedHash?: string | null;
   lastError: string | null;
+}
+
+export function hashSeedBackupPayload(payload: SeedBackupPayload): string {
+  const bytes = Uint8Array.from(
+    Buffer.from(JSON.stringify(payload.wallet), 'utf8'),
+  );
+  return Buffer.from(sha256(bytes)).toString('hex');
 }
 
 export interface MobileCloudBackupStatus {
@@ -158,6 +167,7 @@ export async function enableFilesCloudBackup(
     fileLabel: picked.label,
     autoSync,
     lastSyncAt: new Date().toISOString(),
+    lastSyncedHash: hashSeedBackupPayload(payload),
     lastError: null,
   };
   await writeStoredConfig(next);
@@ -199,6 +209,7 @@ export async function enableWebDavCloudBackup(
     webdavPassword: password,
     autoSync: input.autoSync !== false,
     lastSyncAt: new Date().toISOString(),
+    lastSyncedHash: hashSeedBackupPayload(payload),
     lastError: null,
   };
   await writeStoredConfig(next);
@@ -242,12 +253,12 @@ export async function syncMobileCloudBackup(
 ): Promise<MobileCloudBackupStatus> {
   const cfg = await readStoredConfig();
   if (!cfg.enabled) {
-    throw new Error('Enable cloud backup in Settings first.');
+    throw new Error('Enable automatic backup in Settings first.');
   }
   try {
     const archive = sealSeedBackup(payload, mnemonic);
     if (cfg.provider === 'webdav') {
-      if (!cfg.webdavUrl) throw new Error('Cloud backup URL is missing.');
+      if (!cfg.webdavUrl) throw new Error('WebDAV backup URL is missing.');
       const filename = cloudFilenameForWallet(mnemonic, payload.wallet.network);
       await uploadWebDav(
         resolveWebDavFileUrl(cfg.webdavUrl, filename),
@@ -258,22 +269,41 @@ export async function syncMobileCloudBackup(
     } else {
       const mod = nativeBackupFileModule();
       if (!mod || typeof mod.writePersisted !== 'function' || !cfg.fileHandle) {
-        throw new Error('Re-select your cloud backup file in Settings.');
+        throw new Error('Re-select your backup file in Settings.');
       }
       await mod.writePersisted(cfg.fileHandle, archive.toString('base64'));
     }
     const next: StoredCloudBackupConfig = {
       ...cfg,
       lastSyncAt: new Date().toISOString(),
+      lastSyncedHash: hashSeedBackupPayload(payload),
       lastError: null,
     };
     await writeStoredConfig(next);
     return toPublicStatus(next);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Cloud backup sync failed.';
+    const message = err instanceof Error ? err.message : 'Backup sync failed.';
     await writeStoredConfig({ ...cfg, lastError: message }).catch(() => {});
     throw new Error(message);
   }
+}
+
+/**
+ * Syncs only when automatic backup is enabled and the structural wallet backup
+ * payload (primaries, Quorum Guardians, Electrum, or static channel backup)
+ * actually differs from the last written hash. Avoids redundant file writes on
+ * individual Lightning sends/receives whose channel state is protected live by
+ * the primary node or Quorum Guardians.
+ */
+export async function syncMobileCloudBackupIfChanged(
+  payload: SeedBackupPayload,
+  mnemonic: string,
+): Promise<MobileCloudBackupStatus | null> {
+  const cfg = await readStoredConfig();
+  if (!cfg.enabled || !cfg.autoSync) return null;
+  const nextHash = hashSeedBackupPayload(payload);
+  if (cfg.lastSyncedHash && cfg.lastSyncedHash === nextHash) return null;
+  return syncMobileCloudBackup(payload, mnemonic);
 }
 
 export async function disableMobileCloudBackup(): Promise<MobileCloudBackupStatus> {

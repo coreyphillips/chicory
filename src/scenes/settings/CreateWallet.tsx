@@ -500,11 +500,11 @@ export function CreateWalletScreen({
         (cloudRestoreMode === 'file' || cloudRestoreUrl.trim().length > 0);
     return (
       <View style={styles.stack}>
-        <Title>Restore from cloud backup</Title>
+        <Title>Restore from backup</Title>
         <Note tone="info" glyph="shield">
           {pendingLegacyArchive
             ? `That file is a passphrase-encrypted Desktop or Umbrel full backup. Enter its backup passphrase to restore onto ${network}.`
-            : `Restoring onto ${network}. Enter your 12-word or 24-word recovery phrase and pick your encrypted .chicory cloud backup from Files (iCloud Drive, Google Drive, Nextcloud) or enter your WebDAV folder URL. No extra backup password is needed.`}
+            : `Restoring onto ${network}. Enter your 12-word or 24-word recovery phrase and pick your encrypted .chicory backup file (local storage, iCloud Drive, Google Drive, Nextcloud) or enter your WebDAV folder URL. No extra backup password is needed.`}
         </Note>
         {pendingLegacyArchive ? (
           <Section>
@@ -600,7 +600,7 @@ export function CreateWalletScreen({
               ? 'Unlock and restore backup'
               : cloudRestoreMode === 'webdav'
               ? 'Download and restore backup'
-              : 'Choose cloud backup file'
+              : 'Choose backup file'
           }
           glyph="restore"
           busy={busy}
@@ -765,7 +765,7 @@ export function CreateWalletScreen({
       />
       {restoring && mobileFileBackupAvailable() ? (
         <Link
-          label="Restore from cloud backup file or WebDAV"
+          label="Restore from backup file or WebDAV"
           glyph="shield"
           disabled={busy}
           onPress={() => {

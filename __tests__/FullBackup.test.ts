@@ -39,6 +39,7 @@ import {
   loadMobileCloudBackupStatus,
   setMobileCloudAutoSync,
   syncMobileCloudBackup,
+  syncMobileCloudBackupIfChanged,
 } from '../src/services/cloudBackup';
 
 const TEST_MNEMONIC =
@@ -286,6 +287,32 @@ test('mobile seed-encrypted file backup, OS cloud file sync, and WebDAV sync wor
     const synced = await syncMobileCloudBackup(SAMPLE_SEED_PAYLOAD, TEST_MNEMONIC);
     expect(synced.enabled).toBe(true);
     expect(synced.lastSyncAt).toBeTruthy();
+
+    // Unchanged payload skips redundant writes; structural change (new SCB) syncs automatically.
+    const writePersistedMock = (
+      NativeModules.ChicoryBackupFile as { writePersisted: jest.Mock }
+    ).writePersisted;
+    const writesBefore = writePersistedMock.mock.calls.length;
+    const skipped = await syncMobileCloudBackupIfChanged(
+      SAMPLE_SEED_PAYLOAD,
+      TEST_MNEMONIC,
+    );
+    expect(skipped).toBeNull();
+    expect(writePersistedMock.mock.calls.length).toBe(writesBefore);
+
+    const updatedPayload: SeedBackupPayload = {
+      ...SAMPLE_SEED_PAYLOAD,
+      wallet: {
+        ...SAMPLE_SEED_PAYLOAD.wallet,
+        scb: 'beignet-scb-v1:after-channel-open',
+      },
+    };
+    const autoSynced = await syncMobileCloudBackupIfChanged(
+      updatedPayload,
+      TEST_MNEMONIC,
+    );
+    expect(autoSynced?.enabled).toBe(true);
+    expect(writePersistedMock.mock.calls.length).toBe(writesBefore + 1);
 
     // Opt-in WebDAV cloud sync uploads under deterministic tag filename and restores by seed alone.
     const davStatus = await enableWebDavCloudBackup(
