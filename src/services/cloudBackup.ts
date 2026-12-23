@@ -283,6 +283,15 @@ export async function disableMobileCloudBackup(): Promise<MobileCloudBackupStatu
   return toPublicStatus(cleared);
 }
 
+export async function setMobileCloudAutoSync(
+  autoSync: boolean,
+): Promise<MobileCloudBackupStatus> {
+  const cfg = await readStoredConfig();
+  const next: StoredCloudBackupConfig = { ...cfg, autoSync };
+  await writeStoredConfig(next);
+  return toPublicStatus(next);
+}
+
 export async function downloadAndOpenWebDavSeedBackup(input: {
   url: string;
   username?: string;

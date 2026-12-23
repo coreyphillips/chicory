@@ -52,6 +52,7 @@ import {
   enableFilesCloudBackup,
   enableWebDavCloudBackup,
   loadMobileCloudBackupStatus,
+  setMobileCloudAutoSync,
   syncMobileCloudBackup,
 } from '../services/cloudBackup';
 import type { MobileCloudBackupStatus } from '../services/cloudBackup';
@@ -119,7 +120,6 @@ import {
   NetworkChoice,
   Note,
   Row,
-  Section,
   SettingsNetwork,
   Toggle,
   nodeAddressText,
@@ -156,7 +156,7 @@ import {
 } from '../services/lock';
 import type { BiometryKind } from '../services/lock';
 import { APP_VERSION } from '../version';
-import { space, type } from '../theme';
+import { HIT_SLOP, dateLabel, radius, space, type } from '../theme';
 import type { Unit } from '../theme';
 
 // The new wallet sheet and the picker are drawn in the Settings language
@@ -1163,19 +1163,24 @@ function FileBackupPanel({
   cloudStatus: MobileCloudBackupStatus | null;
   onCloudChange: (status: MobileCloudBackupStatus) => void;
 }) {
+  const live = usePaneActive();
+  const { accent, soft } = useAccent();
+  const helpIconSize = useGlyphSize(16);
+  const shieldIconSize = useGlyphSize(14);
+
+  const [showHelp, setShowHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
   // Opt-in automatic encrypted cloud sync (OS Files / iCloud Drive / Google Drive OR WebDAV).
-  const [showCloud, setShowCloud] = useState(cloudStatus?.enabled === true);
+  const [editingCloud, setEditingCloud] = useState(false);
   const [cloudProvider, setCloudProvider] = useState<'files' | 'webdav'>(
     cloudStatus?.provider ?? (mobileCloudFileSyncAvailable() ? 'files' : 'webdav'),
   );
   const [cloudUrl, setCloudUrl] = useState(cloudStatus?.webdavUrl ?? '');
   const [cloudUser, setCloudUser] = useState(cloudStatus?.webdavUsername ?? '');
   const [cloudPassword, setCloudPassword] = useState('');
-  const [cloudAutoSync, setCloudAutoSync] = useState(cloudStatus?.autoSync !== false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudNotice, setCloudNotice] = useState('');
   const [cloudError, setCloudError] = useState('');
@@ -1185,6 +1190,14 @@ function FileBackupPanel({
     (cloudProvider === 'files'
       ? mobileCloudFileSyncAvailable()
       : cloudUrl.trim().length > 0);
+  const cloudEnabled = cloudStatus?.enabled === true;
+  const showSetup = !cloudEnabled || editingCloud;
+  const syncedAt = cloudStatus?.lastSyncAt
+    ? Date.parse(cloudStatus.lastSyncAt)
+    : Number.NaN;
+  const syncedText = Number.isFinite(syncedAt)
+    ? dateLabel(syncedAt)
+    : 'Enabled';
 
   const save = async () => {
     if (busy) return;
@@ -1195,7 +1208,7 @@ function FileBackupPanel({
       const saved = await onExport();
       if (saved) {
         setNotice(
-          'Encrypted .chicory backup saved. Unlock it on any device with your 12-word recovery phrase alone.',
+          'Backup file saved. Unlock it on any device with your recovery phrase.',
         );
         haptics.success();
       }
@@ -1218,22 +1231,24 @@ function FileBackupPanel({
     setCloudNotice('');
     try {
       const { payload, mnemonic } = await buildBundle();
+      const autoSync = cloudStatus?.autoSync !== false;
       const next =
         cloudProvider === 'files'
-          ? await enableFilesCloudBackup(payload, mnemonic, cloudAutoSync)
+          ? await enableFilesCloudBackup(payload, mnemonic, autoSync)
           : await enableWebDavCloudBackup(payload, mnemonic, {
               url: cloudUrl,
               username: cloudUser,
               password: cloudPassword || undefined,
-              autoSync: cloudAutoSync,
+              autoSync,
             });
       if (next) {
         onCloudChange(next);
+        setEditingCloud(false);
         setCloudPassword('');
         setCloudNotice(
           cloudProvider === 'files'
-            ? `Encrypted cloud backup linked to ${next.fileLabel || 'your chosen cloud file'} and synced.`
-            : 'Encrypted WebDAV cloud backup enabled and synced.',
+            ? `Linked to ${next.fileLabel || 'your cloud file'} and synced.`
+            : 'WebDAV cloud sync enabled and synced.',
         );
         haptics.success();
       }
@@ -1256,7 +1271,7 @@ function FileBackupPanel({
       const { payload, mnemonic } = await buildBundle();
       const next = await syncMobileCloudBackup(payload, mnemonic);
       onCloudChange(next);
-      setCloudNotice('Encrypted cloud backup updated.');
+      setCloudNotice('Cloud backup updated.');
       haptics.success();
     } catch (e) {
       haptics.error();
@@ -1268,6 +1283,19 @@ function FileBackupPanel({
     }
   };
 
+  const toggleAutoSync = async (nextValue: boolean) => {
+    if (cloudBusy) return;
+    setCloudError('');
+    try {
+      const next = await setMobileCloudAutoSync(nextValue);
+      onCloudChange(next);
+    } catch (e) {
+      setCloudError(
+        e instanceof Error ? e.message : 'Could not update auto-sync setting.',
+      );
+    }
+  };
+
   const disableCloud = async () => {
     if (cloudBusy) return;
     setCloudBusy(true);
@@ -1276,7 +1304,8 @@ function FileBackupPanel({
     try {
       const next = await disableMobileCloudBackup();
       onCloudChange(next);
-      setCloudNotice('Automatic encrypted cloud backup turned off.');
+      setEditingCloud(false);
+      setCloudNotice('Automatic cloud sync turned off.');
     } catch (e) {
       setCloudError(
         e instanceof Error ? e.message : 'Could not disable cloud backup.',
@@ -1288,84 +1317,197 @@ function FileBackupPanel({
 
   return (
     <View style={styles.stack}>
-      <Note tone="info" glyph="shield">
-        Encrypted on this device using a key derived from your recovery phrase. No extra password is needed, and your recovery phrase is never written into the backup file. Keeps your ranked primaries, Quorum Guardians, and static channel backup ready for seamless restore.
-      </Note>
-      {notice ? <Note tone="success">{notice}</Note> : null}
-      {error ? <Note tone="error">{error}</Note> : null}
-      <Action
-        label="Save encrypted backup file"
-        glyph="restore"
-        busy={busy}
-        onPress={save}
-      />
+      <View style={styles.backupHeader}>
+        <View style={styles.backupSummary}>
+          <Glyph name="shield" size={shieldIconSize} color={accent} />
+          <Text style={styles.backupSummaryText}>
+            Seed-encrypted · No password needed
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="How encrypted backup works"
+          accessibilityState={{ expanded: showHelp }}
+          hitSlop={HIT_SLOP}
+          onPress={
+            live
+              ? () => {
+                  haptics.tick();
+                  setShowHelp(v => !v);
+                }
+              : undefined
+          }
+          style={({ pressed }) => [
+            styles.helpButton,
+            showHelp && { backgroundColor: soft, borderColor: accent },
+            pressed && hubStyles.pressed,
+          ]}
+        >
+          <Glyph
+            name="question"
+            size={helpIconSize}
+            color={showHelp ? accent : palette.steam}
+          />
+        </Pressable>
+      </View>
+
+      {showHelp ? (
+        <Note tone="info" glyph="shield">
+          Encrypted on this device with a key derived from your recovery phrase. Your phrase is never written to the backup file. Saves your ranked primaries, Quorum Guardians, and static channel backup so restoring takes only your recovery phrase.
+        </Note>
+      ) : null}
 
       {buildBundle ? (
-        <Section>
-          <Link
-            label={
-              showCloud
-                ? 'Hide automatic cloud backup'
-                : cloudStatus?.enabled
-                ? 'Automatic cloud backup (On)'
-                : 'Set up automatic encrypted cloud backup'
-            }
-            disabled={cloudBusy}
-            onPress={() => setShowCloud(v => !v)}
-          />
-          {showCloud ? (
-            <View style={styles.stack}>
-              <Note tone="info" glyph="shield">
-                Automatically keeps a seed-encrypted .chicory copy in your OS cloud drive (iCloud Drive, Google Drive, Nextcloud via Files) or WebDAV folder without third-party cloud SDKs or storage permissions. Restore later with just your recovery phrase.
-              </Note>
-              {cloudStatus?.enabled ? (
-                <>
-                  <Line
-                    label="Cloud backup"
-                    value={
-                      cloudStatus.lastSyncAt
-                        ? `Synced ${new Date(cloudStatus.lastSyncAt).toLocaleString()}`
-                        : 'Enabled'
-                    }
-                  />
-                  {cloudStatus.provider === 'files' && cloudStatus.fileLabel ? (
-                    <Line label="Cloud file" value={cloudStatus.fileLabel} />
-                  ) : null}
-                  {cloudStatus.provider === 'webdav' && cloudStatus.webdavUrl ? (
-                    <Line label="WebDAV folder" value={cloudStatus.webdavUrl} />
-                  ) : null}
-                  {cloudStatus.lastError ? (
-                    <Note tone="error">{cloudStatus.lastError}</Note>
-                  ) : null}
-                  <Action
-                    label="Back up to cloud now"
-                    glyph="refresh"
-                    tone="quiet"
-                    busy={cloudBusy}
-                    onPress={syncCloudNow}
-                  />
-                  <Link
-                    label="Turn off automatic cloud backup"
-                    disabled={cloudBusy}
-                    onPress={disableCloud}
-                  />
-                </>
+        <View style={styles.backupCard}>
+          <View style={styles.backupCardHeader}>
+            <Text style={styles.backupCardTitle}>Automatic cloud sync</Text>
+            <View
+              style={[
+                styles.statusBadge,
+                cloudEnabled
+                  ? cloudStatus?.lastError
+                    ? styles.statusBadgeError
+                    : styles.statusBadgeOn
+                  : styles.statusBadgeOff,
+              ]}
+            >
+              {cloudEnabled && !cloudStatus?.lastError ? (
+                <View style={styles.statusDotOn} />
               ) : null}
-              {mobileCloudFileSyncAvailable() ? (
-                <Toggle
-                  label="Use Nextcloud / WebDAV URL instead of cloud Files"
-                  accessibilityLabel="Switch cloud backup destination between OS Files and a WebDAV URL"
-                  value={cloudProvider === 'webdav'}
+              <Text
+                style={[
+                  styles.statusBadgeText,
+                  cloudEnabled
+                    ? cloudStatus?.lastError
+                      ? styles.statusTextError
+                      : styles.statusTextOn
+                    : styles.statusTextOff,
+                ]}
+              >
+                {cloudEnabled
+                  ? cloudStatus?.lastError
+                    ? 'Error'
+                    : 'On'
+                  : 'Off'}
+              </Text>
+            </View>
+          </View>
+
+          {!showSetup && cloudStatus ? (
+            <>
+              <Line
+                label={cloudStatus.provider === 'webdav' ? 'WebDAV' : 'File'}
+                value={
+                  cloudStatus.provider === 'webdav'
+                    ? cloudStatus.webdavUrl || 'WebDAV'
+                    : cloudStatus.fileLabel || 'Cloud Files'
+                }
+              />
+              <Line label="Last synced" value={syncedText} />
+              {cloudStatus.lastError ? (
+                <Note tone="error">{cloudStatus.lastError}</Note>
+              ) : null}
+              <Toggle
+                label="Auto-sync changes"
+                accessibilityLabel="Automatically sync encrypted backup when channels or guardians change"
+                value={cloudStatus.autoSync}
+                disabled={cloudBusy}
+                onValueChange={toggleAutoSync}
+              />
+              {cloudNotice ? <Note tone="success">{cloudNotice}</Note> : null}
+              {cloudError ? <Note tone="error">{cloudError}</Note> : null}
+              <Action
+                label="Sync now"
+                glyph="refresh"
+                tone="quiet"
+                busy={cloudBusy}
+                onPress={syncCloudNow}
+              />
+              <View style={styles.backupLinks}>
+                <Link
+                  label="Change destination"
                   disabled={cloudBusy}
-                  onValueChange={next =>
-                    setCloudProvider(next ? 'webdav' : 'files')
-                  }
+                  onPress={() => {
+                    setEditingCloud(true);
+                    setCloudNotice('');
+                    setCloudError('');
+                  }}
                 />
+                <Link
+                  label="Turn off"
+                  tone="radish"
+                  disabled={cloudBusy}
+                  onPress={disableCloud}
+                />
+              </View>
+            </>
+          ) : (
+            <>
+              {mobileCloudFileSyncAvailable() ? (
+                <View
+                  accessibilityRole="radiogroup"
+                  style={styles.providerRow}
+                >
+                  {(
+                    [
+                      { id: 'files', label: 'Cloud Files' },
+                      { id: 'webdav', label: 'WebDAV' },
+                    ] as const
+                  ).map(option => {
+                    const selected = cloudProvider === option.id;
+                    return (
+                      <Pressable
+                        key={option.id}
+                        accessibilityRole="radio"
+                        accessibilityLabel={option.label}
+                        accessibilityState={{
+                          checked: selected,
+                          disabled: cloudBusy,
+                        }}
+                        disabled={cloudBusy}
+                        hitSlop={HIT_SLOP}
+                        onPress={
+                          live
+                            ? () => {
+                                haptics.tick();
+                                setCloudProvider(option.id);
+                                setCloudError('');
+                              }
+                            : undefined
+                        }
+                        style={[
+                          styles.providerPill,
+                          selected && {
+                            backgroundColor: accent,
+                            borderColor: accent,
+                          },
+                        ]}
+                      >
+                        <Text
+                          {...wholeWords(option.label)}
+                          style={[
+                            styles.providerPillLabel,
+                            {
+                              color: selected ? palette.ink : palette.steam,
+                            },
+                          ]}
+                        >
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               ) : null}
-              {cloudProvider === 'webdav' ? (
+
+              {cloudProvider === 'files' ? (
+                <Text style={styles.backupHint}>
+                  iCloud Drive, Google Drive, Nextcloud, or local Files.
+                </Text>
+              ) : (
                 <>
                   <Field
-                    label="Nextcloud or WebDAV folder URL"
+                    label="WebDAV folder URL"
                     value={cloudUrl}
                     onChangeText={setCloudUrl}
                     mono
@@ -1396,33 +1538,49 @@ function FileBackupPanel({
                     editable={!cloudBusy}
                   />
                 </>
-              ) : null}
-              <Toggle
-                label="Auto-sync when channels or guardians change"
-                accessibilityLabel="Automatically sync encrypted backup when channel or guardian state changes"
-                value={cloudAutoSync}
-                disabled={cloudBusy}
-                onValueChange={setCloudAutoSync}
-              />
+              )}
+
               {cloudNotice ? <Note tone="success">{cloudNotice}</Note> : null}
               {cloudError ? <Note tone="error">{cloudError}</Note> : null}
+
               <Action
                 label={
                   cloudProvider === 'files'
-                    ? 'Choose cloud file and enable sync'
-                    : cloudStatus?.enabled
-                    ? 'Save and sync cloud backup'
-                    : 'Enable and sync cloud backup'
+                    ? 'Choose cloud file'
+                    : 'Connect & sync'
                 }
                 glyph="shield"
                 busy={cloudBusy}
                 disabled={!cloudReady}
                 onPress={enableCloud}
               />
-            </View>
-          ) : null}
-        </Section>
+              {editingCloud ? (
+                <Link
+                  label="Cancel"
+                  tone="steam"
+                  disabled={cloudBusy}
+                  onPress={() => {
+                    setEditingCloud(false);
+                    setCloudError('');
+                  }}
+                />
+              ) : null}
+            </>
+          )}
+        </View>
       ) : null}
+
+      {buildBundle ? <View style={styles.backupDivider} /> : null}
+
+      {notice ? <Note tone="success">{notice}</Note> : null}
+      {error ? <Note tone="error">{error}</Note> : null}
+      <Action
+        label="Export backup file"
+        glyph="share"
+        tone="quiet"
+        busy={busy}
+        onPress={save}
+      />
     </View>
   );
 }
@@ -1817,12 +1975,12 @@ export function SettingsScreen({
             id="fileBackup"
             {...at}
             glyph="restore"
-            label="Encrypted backup & cloud sync"
+            label="Cloud & file backup"
             value={
               cloudStatus?.enabled
                 ? cloudStatus.lastError
                   ? 'Sync error'
-                  : 'Cloud on'
+                  : 'Synced'
                 : undefined
             }
             look={
@@ -2072,6 +2230,110 @@ export function SettingsScreen({
 
 const styles = StyleSheet.create({
   stack: { gap: space.md },
+  backupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  backupSummary: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+  },
+  backupSummaryText: {
+    ...type.caption,
+    color: palette.steam,
+    flexShrink: 1,
+  },
+  helpButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: palette.mocha,
+    borderWidth: 1,
+    borderColor: palette.husk,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backupCard: {
+    backgroundColor: palette.roast,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: palette.husk,
+    padding: space.md,
+    gap: space.sm,
+  },
+  backupCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  backupCardTitle: {
+    ...type.label,
+    color: palette.cream,
+    flexShrink: 1,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xxs,
+    borderRadius: radius.pill,
+  },
+  statusBadgeOn: { backgroundColor: palette.sageSoft },
+  statusBadgeError: { backgroundColor: palette.radishSoft },
+  statusBadgeOff: { backgroundColor: palette.cocoa },
+  statusDotOn: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: palette.sage,
+  },
+  statusBadgeText: { ...type.meta, fontWeight: '600' },
+  statusTextOn: { color: palette.sage },
+  statusTextError: { color: palette.radish },
+  statusTextOff: { color: palette.dust },
+  providerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.xs,
+  },
+  providerPill: {
+    flexGrow: 1,
+    flexBasis: 110,
+    minHeight: 40,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
+    borderRadius: radius.pill,
+    backgroundColor: palette.mocha,
+    borderWidth: 1,
+    borderColor: palette.husk,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  providerPillLabel: {
+    ...type.label,
+    textAlign: 'center',
+  },
+  backupHint: {
+    ...type.caption,
+    color: palette.steam,
+  },
+  backupLinks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  backupDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: palette.husk,
+  },
   // Auto-pay's limit: the share and its sats on one line that wraps at
   // large text, the share's figures large and tabular.
   limitReadout: {

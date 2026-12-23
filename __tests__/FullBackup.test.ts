@@ -37,6 +37,7 @@ import {
   enableFilesCloudBackup,
   enableWebDavCloudBackup,
   loadMobileCloudBackupStatus,
+  setMobileCloudAutoSync,
   syncMobileCloudBackup,
 } from '../src/services/cloudBackup';
 
@@ -313,6 +314,11 @@ test('mobile seed-encrypted file backup, OS cloud file sync, and WebDAV sync wor
 
     const loaded = await loadMobileCloudBackupStatus();
     expect(loaded.enabled).toBe(true);
+    expect(loaded.autoSync).toBe(true);
+
+    const manualOnly = await setMobileCloudAutoSync(false);
+    expect(manualOnly.enabled).toBe(true);
+    expect(manualOnly.autoSync).toBe(false);
 
     const disabled = await disableMobileCloudBackup();
     expect(disabled.enabled).toBe(false);
