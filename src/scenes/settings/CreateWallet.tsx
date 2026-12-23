@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { Buffer } from 'buffer';
 import { Platform, StyleSheet, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 import type {
@@ -20,10 +21,18 @@ import type { NetworkProfile } from '../../services/networks';
 import type { WalletAdapter } from '../../services/wallet';
 import {
   mobileFileBackupAvailable,
-  pickAndOpenMobileBackupFile,
+  pickBackupFileBytes,
 } from '../../services/fullBackup';
-import { downloadAndOpenWebDavBackup } from '../../services/cloudBackup';
-import type { MobileBackupPayload } from '../../embedded/fullBackup';
+import { downloadAndOpenWebDavSeedBackup } from '../../services/cloudBackup';
+import {
+  isPassphraseBackupArchive,
+  openMobileBackup,
+  openSeedBackup,
+} from '../../embedded/fullBackup';
+import type {
+  MobileBackupPayload,
+  SeedBackupPayload,
+} from '../../embedded/fullBackup';
 import { recoveryAdapterOf } from '../../services/recovery';
 import { space } from '../../theme';
 import { countWords, phraseBloom } from './motion';
@@ -103,7 +112,9 @@ export function CreateWalletScreen({
   const [cloudRestoreUrl, setCloudRestoreUrl] = useState('');
   const [cloudRestoreUser, setCloudRestoreUser] = useState('');
   const [cloudRestorePassword, setCloudRestorePassword] = useState('');
-  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [pendingLegacyArchive, setPendingLegacyArchive] =
+    useState<Buffer | null>(null);
+  const [legacyPassphrase, setLegacyPassphrase] = useState('');
   const [fileRestoreChannels, setFileRestoreChannels] = useState(true);
   // Which existing wallet, if any, will supply this one's recovery phrase.
   // Creating a wallet on another network reuses the original seed, but the flow
@@ -228,6 +239,74 @@ export function CreateWalletScreen({
       setBusy(false);
     }
   }
+  async function applySeedBackup(
+    payload: SeedBackupPayload,
+    recoveryMnemonic: string,
+  ) {
+    const entry = payload.wallet;
+    if (entry.network !== network) {
+      throw new Error(
+        `This backup is for ${entry.network}, not ${network}. Switch networks in Settings first.`,
+      );
+    }
+    const hasQuorum =
+      entry.recovery?.mode === 'quorum' &&
+      ((Array.isArray(entry.recoveryGuardianEntries) &&
+        entry.recoveryGuardianEntries.length === 3) ||
+        (Array.isArray(entry.recovery.guardians) &&
+          entry.recovery.guardians.length === 3));
+    const guardianList =
+      Array.isArray(entry.recoveryGuardianEntries) &&
+      entry.recoveryGuardianEntries.length === 3
+        ? entry.recoveryGuardianEntries
+        : entry.recovery?.guardians;
+    const primariesList = Array.isArray(entry.lfbw?.primaries)
+      ? entry.lfbw.primaries.filter(
+          p => typeof p?.uri === 'string' && p.uri.trim(),
+        )
+      : undefined;
+    const primaryUri =
+      primariesList?.[0]?.uri || entry.lfbw?.primaryUri || primary.trim();
+    const wallet = await client.createWallet({
+      name: entry.name || name.trim(),
+      network,
+      primaryUri,
+      ...(primariesList && primariesList.length > 0
+        ? { primaries: primariesList }
+        : {}),
+      ...(profile?.electrum.host.trim()
+        ? { electrum: profile.electrum }
+        : entry.electrum
+        ? { electrum: entry.electrum }
+        : {}),
+      mnemonic: recoveryMnemonic,
+      ...(hasQuorum && guardianList
+        ? {
+            recoveryMode: 'quorum',
+            recoveryGuardians: guardianList,
+          }
+        : fileRestoreChannels && autoApplyAvailable
+        ? { recoveryAutoApply: true }
+        : {}),
+    } as Parameters<WalletAdapter['createWallet']>[0]);
+    if (!hasQuorum && entry.scb) {
+      const recoveryAdapter = recoveryAdapterOf(client);
+      if (recoveryAdapter?.restoreStaticChannelBackup) {
+        await recoveryAdapter
+          .restoreStaticChannelBackup(entry.scb)
+          .catch(() => {});
+      }
+    }
+    setPhrase('');
+    setPendingLegacyArchive(null);
+    setLegacyPassphrase('');
+    setCloudRestorePassword('');
+    const record = { ...wallet };
+    delete record.mnemonic;
+    haptics.success();
+    if (record.warnings?.length) setCreated(record);
+    else await onCreated(record);
+  }
   async function applyOpenedBackup(payload: MobileBackupPayload) {
     const matching = payload.wallets.filter(w => w.record.network === network);
     if (matching.length === 0) {
@@ -285,7 +364,8 @@ export function CreateWalletScreen({
           .catch(() => {});
       }
     }
-    setBackupPassphrase('');
+    setPendingLegacyArchive(null);
+    setLegacyPassphrase('');
     setCloudRestorePassword('');
     const record = { ...wallet };
     delete record.mnemonic;
@@ -305,17 +385,34 @@ export function CreateWalletScreen({
     setBusy(true);
     setError('');
     try {
-      const payload =
-        cloudRestoreMode === 'webdav'
-          ? await downloadAndOpenWebDavBackup({
-              url: cloudRestoreUrl,
-              username: cloudRestoreUser,
-              password: cloudRestorePassword,
-              passphrase: backupPassphrase,
-            })
-          : await pickAndOpenMobileBackupFile(backupPassphrase);
-      if (!payload) return;
-      await applyOpenedBackup(payload);
+      if (pendingLegacyArchive) {
+        const opened = await openMobileBackup(
+          pendingLegacyArchive,
+          legacyPassphrase,
+        );
+        await applyOpenedBackup(opened);
+        return;
+      }
+      if (cloudRestoreMode === 'webdav') {
+        const opened = await downloadAndOpenWebDavSeedBackup({
+          url: cloudRestoreUrl,
+          username: cloudRestoreUser,
+          password: cloudRestorePassword,
+          mnemonic: phrase,
+          network,
+        });
+        await applySeedBackup(opened, phrase);
+        return;
+      }
+      const bytes = await pickBackupFileBytes();
+      if (!bytes) return;
+      if (isPassphraseBackupArchive(bytes)) {
+        setPendingLegacyArchive(bytes);
+        setLegacyPassphrase('');
+        return;
+      }
+      const opened = openSeedBackup(bytes, phrase);
+      await applySeedBackup(opened, phrase);
     } catch (e) {
       haptics.error();
       setError(
@@ -397,79 +494,113 @@ export function CreateWalletScreen({
     );
   }
   if (fileRestore) {
-    const canRestoreBackup =
-      [...backupPassphrase.normalize('NFKC')].length >= 12 &&
-      (cloudRestoreMode === 'file' || cloudRestoreUrl.trim().length > 0);
+    const canRestoreBackup = pendingLegacyArchive
+      ? [...legacyPassphrase.normalize('NFKC')].length >= 12
+      : phraseReady &&
+        (cloudRestoreMode === 'file' || cloudRestoreUrl.trim().length > 0);
     return (
       <View style={styles.stack}>
-        <Title>Restore from encrypted backup</Title>
+        <Title>Restore from cloud backup</Title>
         <Note tone="info" glyph="shield">
-          {`Restoring onto ${network}. Choose your passphrase-encrypted .chicory backup from Files (iCloud Drive, Google Drive, Nextcloud) or enter a WebDAV URL. Your recovery phrase, primaries, Quorum Guardians, and static channel backup are restored locally.`}
+          {pendingLegacyArchive
+            ? `That file is a passphrase-encrypted Desktop or Umbrel full backup. Enter its backup passphrase to restore onto ${network}.`
+            : `Restoring onto ${network}. Enter your 12-word or 24-word recovery phrase and pick your encrypted .chicory cloud backup from Files (iCloud Drive, Google Drive, Nextcloud) or enter your WebDAV folder URL. No extra backup password is needed.`}
         </Note>
-        <Section>
-          <Toggle
-            label="Restore from Nextcloud / WebDAV URL instead of Files"
-            accessibilityLabel="Switch between picking a local or cloud file and downloading from a WebDAV URL"
-            value={cloudRestoreMode === 'webdav'}
-            disabled={busy}
-            onValueChange={next => setCloudRestoreMode(next ? 'webdav' : 'file')}
-          />
-          {cloudRestoreMode === 'webdav' ? (
-            <>
-              <Field
-                label="Nextcloud or WebDAV URL"
-                value={cloudRestoreUrl}
-                onChangeText={setCloudRestoreUrl}
-                mono
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!busy}
-                placeholder="https://cloud.example/remote.php/dav/files/user/Chicory/"
-              />
-              <Field
-                label="Username (optional)"
-                value={cloudRestoreUser}
-                onChangeText={setCloudRestoreUser}
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!busy}
-              />
-              <Field
-                label="App password (optional)"
-                value={cloudRestorePassword}
-                onChangeText={setCloudRestorePassword}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!busy}
-              />
-            </>
-          ) : null}
-          <Field
-            label="Backup passphrase"
-            value={backupPassphrase}
-            onChangeText={setBackupPassphrase}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!busy}
-          />
-          {autoApplyAvailable ? (
-            <Toggle
-              label="Previous device is stopped (restore channels from primary node)"
-              accessibilityLabel="Confirm the previous device is stopped and ask the primary node for channel backups if Quorum Guardians are not configured"
-              value={fileRestoreChannels}
-              disabled={busy}
-              onValueChange={setFileRestoreChannels}
+        {pendingLegacyArchive ? (
+          <Section>
+            <Field
+              label="Backup passphrase"
+              value={legacyPassphrase}
+              onChangeText={setLegacyPassphrase}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!busy}
             />
-          ) : null}
-        </Section>
+          </Section>
+        ) : (
+          <>
+            <PhraseBloom
+              count={phraseWords}
+              test={testNetwork(network)}
+              wilted={refused}
+            />
+            <Field
+              label={words.phrase}
+              accessibilityHint={words.phraseHint}
+              value={phrase}
+              onChangeText={typePhrase}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              keyboardType={
+                Platform.OS === 'android' ? 'visible-password' : 'default'
+              }
+              secureTextEntry={false}
+              editable={!busy}
+            />
+            <Section>
+              <Toggle
+                label="Restore from Nextcloud / WebDAV URL instead of Files"
+                accessibilityLabel="Switch between picking a local or cloud file and downloading from a WebDAV URL"
+                value={cloudRestoreMode === 'webdav'}
+                disabled={busy}
+                onValueChange={next =>
+                  setCloudRestoreMode(next ? 'webdav' : 'file')
+                }
+              />
+              {cloudRestoreMode === 'webdav' ? (
+                <>
+                  <Field
+                    label="Nextcloud or WebDAV folder URL"
+                    value={cloudRestoreUrl}
+                    onChangeText={setCloudRestoreUrl}
+                    mono
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!busy}
+                    placeholder="https://cloud.example/remote.php/dav/files/user/Chicory/"
+                  />
+                  <Field
+                    label="Username (optional)"
+                    value={cloudRestoreUser}
+                    onChangeText={setCloudRestoreUser}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!busy}
+                  />
+                  <Field
+                    label="App password (optional)"
+                    value={cloudRestorePassword}
+                    onChangeText={setCloudRestorePassword}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!busy}
+                  />
+                </>
+              ) : null}
+              {autoApplyAvailable ? (
+                <Toggle
+                  label="Previous device is stopped (restore channels from primary node)"
+                  accessibilityLabel="Confirm the previous device is stopped and ask the primary node for channel backups if Quorum Guardians are not configured"
+                  value={fileRestoreChannels}
+                  disabled={busy}
+                  onValueChange={setFileRestoreChannels}
+                />
+              ) : null}
+            </Section>
+          </>
+        )}
         {error ? <Note tone="error">{error}</Note> : null}
         <Action
           label={
-            cloudRestoreMode === 'webdav'
+            pendingLegacyArchive
+              ? 'Unlock and restore backup'
+              : cloudRestoreMode === 'webdav'
               ? 'Download and restore backup'
-              : 'Choose backup file'
+              : 'Choose cloud backup file'
           }
           glyph="restore"
           busy={busy}
@@ -477,12 +608,21 @@ export function CreateWalletScreen({
           onPress={restoreBackupFile}
         />
         <Link
-          label={words.toRestore}
+          label={
+            pendingLegacyArchive
+              ? 'Choose a different backup file'
+              : words.toRestore
+          }
           glyph="restore"
           disabled={busy}
           onPress={() => {
+            if (pendingLegacyArchive) {
+              setPendingLegacyArchive(null);
+              setLegacyPassphrase('');
+              setError('');
+              return;
+            }
             setFileRestore(false);
-            setBackupPassphrase('');
             setCloudRestorePassword('');
             setError('');
           }}
@@ -625,12 +765,11 @@ export function CreateWalletScreen({
       />
       {restoring && mobileFileBackupAvailable() ? (
         <Link
-          label="Restore an encrypted backup file instead"
+          label="Restore from cloud backup file or WebDAV"
           glyph="shield"
           disabled={busy}
           onPress={() => {
             setFileRestore(true);
-            setPhrase('');
             setRefused(false);
             setError('');
           }}

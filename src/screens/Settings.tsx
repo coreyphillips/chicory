@@ -55,7 +55,7 @@ import {
   syncMobileCloudBackup,
 } from '../services/cloudBackup';
 import type { MobileCloudBackupStatus } from '../services/cloudBackup';
-import type { MobileBackupPayload } from '../embedded/fullBackup';
+import type { SeedBackupBundle } from '../services/wallet';
 import { PrimariesPanel } from '../scenes/settings/PrimariesPanel';
 import {
   DEFAULT_FILL_TARGET_SATS,
@@ -1154,17 +1154,15 @@ function UmbrelRow({
  */
 function FileBackupPanel({
   onExport,
-  buildPayload,
+  buildBundle,
   cloudStatus,
   onCloudChange,
 }: {
-  onExport: (passphrase: string) => Promise<boolean>;
-  buildPayload?: () => Promise<MobileBackupPayload>;
+  onExport: () => Promise<boolean>;
+  buildBundle?: () => Promise<SeedBackupBundle>;
   cloudStatus: MobileCloudBackupStatus | null;
   onCloudChange: (status: MobileCloudBackupStatus) => void;
 }) {
-  const [passphrase, setPassphrase] = useState('');
-  const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -1177,42 +1175,27 @@ function FileBackupPanel({
   const [cloudUrl, setCloudUrl] = useState(cloudStatus?.webdavUrl ?? '');
   const [cloudUser, setCloudUser] = useState(cloudStatus?.webdavUsername ?? '');
   const [cloudPassword, setCloudPassword] = useState('');
-  const [cloudPassphrase, setCloudPassphrase] = useState('');
-  const [cloudConfirm, setCloudConfirm] = useState('');
   const [cloudAutoSync, setCloudAutoSync] = useState(cloudStatus?.autoSync !== false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudNotice, setCloudNotice] = useState('');
   const [cloudError, setCloudError] = useState('');
 
-  const ready =
-    [...passphrase.normalize('NFKC')].length >= 12 && passphrase === confirm;
-  const cloudPassNeeded =
-    cloudProvider === 'files' ||
-    !cloudStatus?.hasPassphrase ||
-    cloudPassphrase.length > 0;
-  const cloudPassValid =
-    !cloudPassNeeded ||
-    ([...cloudPassphrase.normalize('NFKC')].length >= 12 &&
-      cloudPassphrase === cloudConfirm);
   const cloudReady =
-    Boolean(buildPayload) &&
-    cloudPassValid &&
+    Boolean(buildBundle) &&
     (cloudProvider === 'files'
       ? mobileCloudFileSyncAvailable()
       : cloudUrl.trim().length > 0);
 
   const save = async () => {
-    if (busy || !ready) return;
+    if (busy) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const saved = await onExport(passphrase);
+      const saved = await onExport();
       if (saved) {
-        setPassphrase('');
-        setConfirm('');
         setNotice(
-          'Encrypted .chicory backup saved. You can store this file in iCloud Drive, Google Drive, Nextcloud, or local Files.',
+          'Encrypted .chicory backup saved. Unlock it on any device with your 12-word recovery phrase alone.',
         );
         haptics.success();
       }
@@ -1229,27 +1212,24 @@ function FileBackupPanel({
   };
 
   const enableCloud = async () => {
-    if (cloudBusy || !buildPayload || !cloudReady) return;
+    if (cloudBusy || !buildBundle || !cloudReady) return;
     setCloudBusy(true);
     setCloudError('');
     setCloudNotice('');
     try {
-      const payload = await buildPayload();
+      const { payload, mnemonic } = await buildBundle();
       const next =
         cloudProvider === 'files'
-          ? await enableFilesCloudBackup(payload, cloudPassphrase, cloudAutoSync)
-          : await enableWebDavCloudBackup(payload, {
+          ? await enableFilesCloudBackup(payload, mnemonic, cloudAutoSync)
+          : await enableWebDavCloudBackup(payload, mnemonic, {
               url: cloudUrl,
               username: cloudUser,
               password: cloudPassword || undefined,
-              passphrase: cloudPassphrase || undefined,
               autoSync: cloudAutoSync,
             });
       if (next) {
         onCloudChange(next);
         setCloudPassword('');
-        setCloudPassphrase('');
-        setCloudConfirm('');
         setCloudNotice(
           cloudProvider === 'files'
             ? `Encrypted cloud backup linked to ${next.fileLabel || 'your chosen cloud file'} and synced.`
@@ -1268,13 +1248,13 @@ function FileBackupPanel({
   };
 
   const syncCloudNow = async () => {
-    if (cloudBusy || !buildPayload) return;
+    if (cloudBusy || !buildBundle) return;
     setCloudBusy(true);
     setCloudError('');
     setCloudNotice('');
     try {
-      const payload = await buildPayload();
-      const next = await syncMobileCloudBackup(payload);
+      const { payload, mnemonic } = await buildBundle();
+      const next = await syncMobileCloudBackup(payload, mnemonic);
       onCloudChange(next);
       setCloudNotice('Encrypted cloud backup updated.');
       haptics.success();
@@ -1309,37 +1289,18 @@ function FileBackupPanel({
   return (
     <View style={styles.stack}>
       <Note tone="info" glyph="shield">
-        Saves a passphrase-encrypted .chicory backup containing your recovery phrase, ranked primaries, Quorum Guardians, and static channel backup. Encryption happens on this device before anything is saved or uploaded.
+        Encrypted on this device using a key derived from your recovery phrase. No extra password is needed, and your recovery phrase is never written into the backup file. Keeps your ranked primaries, Quorum Guardians, and static channel backup ready for seamless restore.
       </Note>
-      <Field
-        label="New backup passphrase (at least 12 characters)"
-        value={passphrase}
-        onChangeText={setPassphrase}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!busy}
-      />
-      <Field
-        label="Confirm passphrase"
-        value={confirm}
-        onChangeText={setConfirm}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!busy}
-      />
       {notice ? <Note tone="success">{notice}</Note> : null}
       {error ? <Note tone="error">{error}</Note> : null}
       <Action
         label="Save encrypted backup file"
         glyph="restore"
         busy={busy}
-        disabled={!ready}
         onPress={save}
       />
 
-      {buildPayload ? (
+      {buildBundle ? (
         <Section>
           <Link
             label={
@@ -1355,7 +1316,7 @@ function FileBackupPanel({
           {showCloud ? (
             <View style={styles.stack}>
               <Note tone="info" glyph="shield">
-                Automatically keeps an encrypted .chicory copy in your OS cloud drive (iCloud Drive, Google Drive, Nextcloud via Files) or WebDAV server without any third-party cloud SDKs or storage permissions.
+                Automatically keeps a seed-encrypted .chicory copy in your OS cloud drive (iCloud Drive, Google Drive, Nextcloud via Files) or WebDAV folder without third-party cloud SDKs or storage permissions. Restore later with just your recovery phrase.
               </Note>
               {cloudStatus?.enabled ? (
                 <>
@@ -1369,6 +1330,9 @@ function FileBackupPanel({
                   />
                   {cloudStatus.provider === 'files' && cloudStatus.fileLabel ? (
                     <Line label="Cloud file" value={cloudStatus.fileLabel} />
+                  ) : null}
+                  {cloudStatus.provider === 'webdav' && cloudStatus.webdavUrl ? (
+                    <Line label="WebDAV folder" value={cloudStatus.webdavUrl} />
                   ) : null}
                   {cloudStatus.lastError ? (
                     <Note tone="error">{cloudStatus.lastError}</Note>
@@ -1401,7 +1365,7 @@ function FileBackupPanel({
               {cloudProvider === 'webdav' ? (
                 <>
                   <Field
-                    label="Nextcloud or WebDAV URL"
+                    label="Nextcloud or WebDAV folder URL"
                     value={cloudUrl}
                     onChangeText={setCloudUrl}
                     mono
@@ -1432,30 +1396,6 @@ function FileBackupPanel({
                     editable={!cloudBusy}
                   />
                 </>
-              ) : null}
-              <Field
-                label={
-                  cloudProvider === 'webdav' && cloudStatus?.hasPassphrase
-                    ? 'Backup encryption passphrase (leave blank to keep saved)'
-                    : 'Backup encryption passphrase (12+ characters)'
-                }
-                value={cloudPassphrase}
-                onChangeText={setCloudPassphrase}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!cloudBusy}
-              />
-              {cloudPassNeeded ? (
-                <Field
-                  label="Confirm cloud backup passphrase"
-                  value={cloudConfirm}
-                  onChangeText={setCloudConfirm}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!cloudBusy}
-                />
               ) : null}
               <Toggle
                 label="Auto-sync when channels or guardians change"
@@ -1758,7 +1698,7 @@ export function SettingsScreen({
     if (
       !cloudStatus?.enabled ||
       !cloudStatus.autoSync ||
-      !client.buildMobileBackupPayload
+      !client.buildSeedBackupBundle
     ) {
       lastCloudFingerprint.current = cloudFingerprint;
       return;
@@ -1772,8 +1712,8 @@ export function SettingsScreen({
     let active = true;
     const timer = setTimeout(() => {
       client
-        .buildMobileBackupPayload?.()
-        .then(payload => syncMobileCloudBackup(payload))
+        .buildSeedBackupBundle?.()
+        .then(({ payload, mnemonic }) => syncMobileCloudBackup(payload, mnemonic))
         .then(next => {
           if (active) setCloudStatus(next);
         })
@@ -1899,7 +1839,7 @@ export function SettingsScreen({
             {open === 'fileBackup' ? (
               <FileBackupPanel
                 onExport={client.exportMobileBackup}
-                buildPayload={client.buildMobileBackupPayload}
+                buildBundle={client.buildSeedBackupBundle}
                 cloudStatus={cloudStatus}
                 onCloudChange={setCloudStatus}
               />

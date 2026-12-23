@@ -1,7 +1,30 @@
 import { Buffer } from 'buffer';
 import { gcm } from '@noble/ciphers/aes';
+import { hkdf } from '@noble/hashes/hkdf';
+import { hmac } from '@noble/hashes/hmac';
 import { scryptAsync } from '@noble/hashes/scrypt';
+import { sha256 } from '@noble/hashes/sha2';
 import { secureRandomBytes } from './random';
+
+/**
+ * Seed-derived per-wallet encrypted cloud backup (CHICORYSEED1).
+ * Matches Chicory Desktop and Umbrel byte-for-byte:
+ *
+ *   magic "CHICORYSEED1" (12) | format u8 (1) | flags u8 (0)
+ *   | salt (16) | nonce (12) | AES-256-GCM(key, nonce, AAD = header) | tag (16)
+ *
+ * The key is derived from the normalized BIP-39 recovery phrase via HKDF-SHA256
+ * so users never have to create or remember a second password. The mnemonic
+ * itself is NEVER written inside a CHICORYSEED1 archive.
+ */
+export const SEED_MAGIC = Buffer.from('CHICORYSEED1', 'utf8');
+export const SEED_FORMAT = 1;
+export const SEED_FLAGS = 0;
+export const SEED_KIND = 'chicory-seed-backup';
+export const SEED_HEADER_BYTES = SEED_MAGIC.length + 2 + 16 + 12;
+const HKDF_SALT_PREFIX = Buffer.from('chicory-seed-backup-v1', 'utf8');
+const HKDF_ENC_INFO = Buffer.from('chicory-seed-backup-aes256gcm-v1', 'utf8');
+const HKDF_TAG_INFO = Buffer.from('chicory-cloud-tag-v1', 'utf8');
 
 /**
  * Portable passphrase-encrypted backup archive (CHICORYFULL1) for Chicory Mobile.
@@ -67,8 +90,210 @@ export interface MobileBackupPayload {
   wallets: MobileBackupWallet[];
 }
 
+export interface SeedBackupWallet {
+  id: string;
+  name: string;
+  network: 'mainnet' | 'testnet' | 'regtest';
+  lfbw?: {
+    primaryUri?: string;
+    primaries?: Array<{ uri: string; fallbackUri?: string; trusted?: boolean }>;
+  };
+  recovery?: {
+    mode: 'off' | 'peer-storage' | 'async-remote' | 'quorum';
+    guardians: string[];
+    autoApply?: boolean;
+  };
+  electrum?: { host: string; port: number; tls: boolean };
+  scb?: string;
+  recoveryGuardianEntries?: MobileGuardianConfigEntry[];
+}
+
+export interface SeedBackupPayload {
+  kind: typeof SEED_KIND;
+  format: typeof SEED_FORMAT;
+  createdAt: string;
+  wallet: SeedBackupWallet;
+}
+
 function failure(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
+}
+
+export function normalizeSeedMnemonic(mnemonic: string): string {
+  const cleaned = String(mnemonic || '')
+    .normalize('NFKD')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (cleaned.split(' ').filter(Boolean).length < 12) {
+    throw failure(
+      'INVALID_MNEMONIC',
+      'Enter a valid 12-word or 24-word recovery phrase.',
+    );
+  }
+  return cleaned;
+}
+
+function deriveSeedEncryptionKey(mnemonic: string, salt: Uint8Array): Uint8Array {
+  const ikm = Uint8Array.from(Buffer.from(normalizeSeedMnemonic(mnemonic), 'utf8'));
+  const combinedSalt = Uint8Array.from(Buffer.concat([HKDF_SALT_PREFIX, Buffer.from(salt)]));
+  try {
+    return hkdf(sha256, ikm, combinedSalt, HKDF_ENC_INFO, 32);
+  } finally {
+    ikm.fill(0);
+  }
+}
+
+export function cloudWalletTag(mnemonic: string, network: string): string {
+  const ikm = Uint8Array.from(Buffer.from(normalizeSeedMnemonic(mnemonic), 'utf8'));
+  let tagKey: Uint8Array | undefined;
+  try {
+    tagKey = hkdf(sha256, ikm, HKDF_SALT_PREFIX, HKDF_TAG_INFO, 32);
+    const msg = Uint8Array.from(
+      Buffer.from(String(network || 'mainnet').toLowerCase(), 'utf8'),
+    );
+    return Buffer.from(hmac(sha256, tagKey, msg)).toString('hex').slice(0, 16);
+  } finally {
+    ikm.fill(0);
+    tagKey?.fill(0);
+  }
+}
+
+export function cloudFilenameForWallet(mnemonic: string, network: string): string {
+  return `chicory-backup-${cloudWalletTag(mnemonic, network)}.chicory`;
+}
+
+export function isSeedBackupArchive(archive: Buffer): boolean {
+  return (
+    Buffer.isBuffer(archive) &&
+    archive.length >= SEED_HEADER_BYTES + TAG_BYTES &&
+    Buffer.from(archive.subarray(0, SEED_MAGIC.length)).equals(SEED_MAGIC)
+  );
+}
+
+export function isPassphraseBackupArchive(archive: Buffer): boolean {
+  return (
+    Buffer.isBuffer(archive) &&
+    archive.length >= HEADER_BYTES + TAG_BYTES &&
+    Buffer.from(archive.subarray(0, MAGIC.length)).equals(MAGIC)
+  );
+}
+
+export function sealSeedBackup(
+  payload: SeedBackupPayload,
+  mnemonic: string,
+): Buffer {
+  if (
+    !payload ||
+    payload.kind !== SEED_KIND ||
+    payload.format !== SEED_FORMAT ||
+    !payload.wallet
+  ) {
+    throw failure('BAD_ARCHIVE', 'Invalid seed backup payload.');
+  }
+  const salt = secureRandomBytes(16);
+  const nonce = secureRandomBytes(12);
+  const key = deriveSeedEncryptionKey(mnemonic, salt);
+  const header = Buffer.concat([
+    SEED_MAGIC,
+    Buffer.from([SEED_FORMAT, SEED_FLAGS]),
+    Buffer.from(salt),
+    Buffer.from(nonce),
+  ]);
+  // Never store the mnemonic inside a seed-derived cloud archive.
+  const sanitizedWallet = { ...payload.wallet } as Record<string, unknown>;
+  delete sanitizedWallet.mnemonic;
+  const plaintext = Buffer.from(
+    JSON.stringify({ ...payload, wallet: sanitizedWallet }),
+    'utf8',
+  );
+  try {
+    const sealedBody = Buffer.from(gcm(key, nonce, header).encrypt(plaintext));
+    const archive = Buffer.concat([header, sealedBody]);
+    if (archive.length > MAX_ARCHIVE_BYTES) {
+      throw failure(
+        'BACKUP_TOO_LARGE',
+        'This wallet backup exceeds the cloud size limit.',
+      );
+    }
+    return archive;
+  } finally {
+    key.fill(0);
+    plaintext.fill(0);
+  }
+}
+
+export function openSeedBackup(
+  archive: Buffer,
+  mnemonic: string,
+): SeedBackupPayload {
+  if (
+    !Buffer.isBuffer(archive) ||
+    archive.length < SEED_HEADER_BYTES + TAG_BYTES ||
+    archive.length > MAX_ARCHIVE_BYTES
+  ) {
+    throw failure(
+      'BAD_ARCHIVE',
+      'This is not a valid Chicory cloud backup, or it is damaged.',
+    );
+  }
+  if (!Buffer.from(archive.subarray(0, SEED_MAGIC.length)).equals(SEED_MAGIC)) {
+    throw failure(
+      'BAD_ARCHIVE',
+      'This file is not a seed-encrypted Chicory cloud backup.',
+    );
+  }
+  const version = archive[SEED_MAGIC.length];
+  if (version !== SEED_FORMAT) {
+    throw failure(
+      'BAD_ARCHIVE',
+      'This cloud backup was written by an unsupported version of Chicory.',
+    );
+  }
+  const salt = archive.subarray(SEED_MAGIC.length + 2, SEED_MAGIC.length + 18);
+  const nonce = archive.subarray(SEED_MAGIC.length + 18, SEED_HEADER_BYTES);
+  const header = archive.subarray(0, SEED_HEADER_BYTES);
+  const key = deriveSeedEncryptionKey(mnemonic, salt);
+  let plaintext: Uint8Array;
+  try {
+    plaintext = gcm(key, nonce, header).decrypt(
+      archive.subarray(SEED_HEADER_BYTES),
+    );
+  } catch {
+    throw failure(
+      'BAD_PASSPHRASE',
+      'This recovery phrase does not unlock that cloud backup. Check the words and try again.',
+    );
+  } finally {
+    key.fill(0);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(plaintext).toString('utf8'));
+  } catch {
+    throw failure('BAD_ARCHIVE', 'This cloud backup could not be parsed.');
+  } finally {
+    plaintext.fill(0);
+  }
+  const raw = parsed as Partial<SeedBackupPayload> | null;
+  if (
+    !raw ||
+    raw.kind !== SEED_KIND ||
+    raw.format !== SEED_FORMAT ||
+    !raw.wallet ||
+    typeof raw.wallet.network !== 'string'
+  ) {
+    throw failure('BAD_ARCHIVE', 'This cloud backup is missing wallet details.');
+  }
+  return {
+    kind: SEED_KIND,
+    format: SEED_FORMAT,
+    createdAt:
+      typeof raw.createdAt === 'string'
+        ? raw.createdAt
+        : new Date().toISOString(),
+    wallet: raw.wallet,
+  };
 }
 
 function passphraseBytes(passphrase: string): Uint8Array {

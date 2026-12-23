@@ -2,15 +2,15 @@ import { Buffer } from 'buffer';
 import * as Keychain from 'react-native-keychain';
 import {
   MAX_ARCHIVE_BYTES,
-  MIN_PASSPHRASE,
-  openMobileBackup,
-  sealMobileBackup,
+  cloudFilenameForWallet,
+  openSeedBackup,
+  sealSeedBackup,
 } from '../embedded/fullBackup';
-import type { MobileBackupPayload } from '../embedded/fullBackup';
+import type { SeedBackupPayload } from '../embedded/fullBackup';
 import { nativeBackupFileModule } from './fullBackup';
 
-const CLOUD_SERVICE = 'com.chicory.cloud-backup.v1';
-const DEFAULT_FILENAME = 'chicory-cloud-backup.chicory';
+const CLOUD_SERVICE = 'com.chicory.cloud-backup.v2';
+const LEGACY_CLOUD_SERVICE = 'com.chicory.cloud-backup.v1';
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export type MobileCloudProvider = 'files' | 'webdav';
@@ -23,7 +23,6 @@ interface StoredCloudBackupConfig {
   webdavUrl?: string;
   webdavUsername?: string;
   webdavPassword?: string;
-  passphrase: string;
   autoSync: boolean;
   lastSyncAt: string | null;
   lastError: string | null;
@@ -36,7 +35,6 @@ export interface MobileCloudBackupStatus {
   webdavUrl: string;
   webdavUsername: string;
   hasWebdavPassword: boolean;
-  hasPassphrase: boolean;
   autoSync: boolean;
   lastSyncAt: string | null;
   lastError: string | null;
@@ -46,7 +44,6 @@ function defaultStored(): StoredCloudBackupConfig {
   return {
     enabled: false,
     provider: 'files',
-    passphrase: '',
     autoSync: true,
     lastSyncAt: null,
     lastError: null,
@@ -61,13 +58,18 @@ function toPublicStatus(cfg: StoredCloudBackupConfig): MobileCloudBackupStatus {
     webdavUrl: cfg.webdavUrl || '',
     webdavUsername: cfg.webdavUsername || '',
     hasWebdavPassword: Boolean(cfg.webdavPassword),
-    hasPassphrase: Boolean(cfg.passphrase),
     autoSync: cfg.autoSync !== false,
     lastSyncAt: cfg.lastSyncAt || null,
     lastError: cfg.lastError || null,
   };
 }
 
+/**
+ * Normalizes a Nextcloud or WebDAV folder URL. If the user pasted a specific
+ * .chicory file URL, strips its filename so per-wallet seed-derived filenames
+ * (chicory-backup-<tag>.chicory) resolve consistently across Mobile, Desktop,
+ * and Umbrel.
+ */
 export function normalizeWebDavUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) throw new Error('Enter a Nextcloud or WebDAV URL.');
@@ -83,18 +85,21 @@ export function normalizeWebDavUrl(rawUrl: string): string {
   if (parsed.username || parsed.password) {
     throw new Error('Enter username and app password in the separate fields instead of the URL.');
   }
-  const pathname =
-    parsed.pathname.endsWith('/') ||
-    !parsed.pathname.toLowerCase().endsWith('.chicory')
-      ? `${parsed.pathname.replace(/\/+$/, '')}/${DEFAULT_FILENAME}`
-      : parsed.pathname;
+  let pathname = parsed.pathname || '/';
+  if (pathname.toLowerCase().endsWith('.chicory')) {
+    pathname = pathname.slice(0, pathname.lastIndexOf('/') + 1) || '/';
+  }
+  if (!pathname.endsWith('/')) {
+    pathname = `${pathname}/`;
+  }
   return `${parsed.origin}${pathname}${parsed.search}`;
 }
 
-function checkPassphrase(passphrase: string) {
-  if ([...passphrase.normalize('NFKC')].length < MIN_PASSPHRASE) {
-    throw new Error(`Use a passphrase of at least ${MIN_PASSPHRASE} characters.`);
-  }
+export function resolveWebDavFileUrl(baseUrl: string, filename: string): string {
+  const normalized = normalizeWebDavUrl(baseUrl);
+  const parsed = new URL(normalized);
+  const safeName = filename.replace(/^\/+/, '');
+  return `${parsed.origin}${parsed.pathname}${safeName}${parsed.search}`;
 }
 
 function webDavHeaders(username?: string, password?: string): Record<string, string> {
@@ -126,23 +131,24 @@ export async function loadMobileCloudBackupStatus(): Promise<MobileCloudBackupSt
 }
 
 /**
- * Enable opt-in encrypted cloud backup backed by the OS Files provider
+ * Enable opt-in seed-encrypted cloud backup backed by the OS Files provider
  * (iCloud Drive, Google Drive, Nextcloud, Proton Drive, or local Files).
- * Prompts once for the destination file, writes the first encrypted backup,
- * and saves the persisted file handle + passphrase in device Keychain.
+ * Prompts once for the destination file, writes the first CHICORYSEED1 archive
+ * (encrypted with a key derived from the wallet's recovery phrase), and saves
+ * the persisted file handle in device Keychain. No extra backup password needed.
  */
 export async function enableFilesCloudBackup(
-  payload: MobileBackupPayload,
-  passphrase: string,
+  payload: SeedBackupPayload,
+  mnemonic: string,
   autoSync = true,
 ): Promise<MobileCloudBackupStatus | null> {
-  checkPassphrase(passphrase);
   const mod = nativeBackupFileModule();
   if (!mod || typeof mod.pickCloudDestination !== 'function') {
     throw new Error('Automatic OS cloud file sync is unavailable on this build.');
   }
-  const archive = await sealMobileBackup(payload, passphrase);
-  const picked = await mod.pickCloudDestination(DEFAULT_FILENAME, archive.toString('base64'));
+  const archive = sealSeedBackup(payload, mnemonic);
+  const filename = cloudFilenameForWallet(mnemonic, payload.wallet.network);
+  const picked = await mod.pickCloudDestination(filename, archive.toString('base64'));
   if (!picked) return null;
   const next: StoredCloudBackupConfig = {
     ...(await readStoredConfig()),
@@ -150,7 +156,6 @@ export async function enableFilesCloudBackup(
     provider: 'files',
     fileHandle: picked.handle,
     fileLabel: picked.label,
-    passphrase,
     autoSync,
     lastSyncAt: new Date().toISOString(),
     lastError: null,
@@ -160,39 +165,38 @@ export async function enableFilesCloudBackup(
 }
 
 /**
- * Enable opt-in encrypted cloud backup to a Nextcloud or HTTPS WebDAV URL
- * and immediately upload the first sealed CHICORYFULL1 archive.
+ * Enable opt-in seed-encrypted cloud backup to a Nextcloud or HTTPS WebDAV
+ * folder URL and immediately upload the wallet's CHICORYSEED1 archive.
+ * No extra backup password is stored or required.
  */
 export async function enableWebDavCloudBackup(
-  payload: MobileBackupPayload,
+  payload: SeedBackupPayload,
+  mnemonic: string,
   input: {
     url: string;
     username?: string;
     password?: string;
-    passphrase?: string;
     autoSync?: boolean;
   },
 ): Promise<MobileCloudBackupStatus> {
   const prev = await readStoredConfig();
-  const url = normalizeWebDavUrl(input.url);
-  const passphrase = input.passphrase !== undefined && input.passphrase.length > 0
-    ? input.passphrase
-    : prev.passphrase;
-  checkPassphrase(passphrase);
-  const username = input.username !== undefined ? input.username.trim() : (prev.webdavUsername || '');
-  const password = input.password !== undefined && input.password.length > 0
-    ? input.password
-    : (prev.webdavPassword || '');
-  const archive = await sealMobileBackup(payload, passphrase);
-  await uploadWebDav(url, archive, username, password);
+  const baseUrl = normalizeWebDavUrl(input.url);
+  const username =
+    input.username !== undefined ? input.username.trim() : prev.webdavUsername || '';
+  const password =
+    input.password !== undefined && input.password.length > 0
+      ? input.password
+      : prev.webdavPassword || '';
+  const archive = sealSeedBackup(payload, mnemonic);
+  const filename = cloudFilenameForWallet(mnemonic, payload.wallet.network);
+  await uploadWebDav(resolveWebDavFileUrl(baseUrl, filename), archive, username, password);
   const next: StoredCloudBackupConfig = {
     ...prev,
     enabled: true,
     provider: 'webdav',
-    webdavUrl: url,
+    webdavUrl: baseUrl,
     webdavUsername: username,
     webdavPassword: password,
-    passphrase,
     autoSync: input.autoSync !== false,
     lastSyncAt: new Date().toISOString(),
     lastError: null,
@@ -233,17 +237,24 @@ async function uploadWebDav(
 }
 
 export async function syncMobileCloudBackup(
-  payload: MobileBackupPayload,
+  payload: SeedBackupPayload,
+  mnemonic: string,
 ): Promise<MobileCloudBackupStatus> {
   const cfg = await readStoredConfig();
-  if (!cfg.enabled || !cfg.passphrase) {
+  if (!cfg.enabled) {
     throw new Error('Enable cloud backup in Settings first.');
   }
   try {
-    const archive = await sealMobileBackup(payload, cfg.passphrase);
+    const archive = sealSeedBackup(payload, mnemonic);
     if (cfg.provider === 'webdav') {
       if (!cfg.webdavUrl) throw new Error('Cloud backup URL is missing.');
-      await uploadWebDav(cfg.webdavUrl, archive, cfg.webdavUsername, cfg.webdavPassword);
+      const filename = cloudFilenameForWallet(mnemonic, payload.wallet.network);
+      await uploadWebDav(
+        resolveWebDavFileUrl(cfg.webdavUrl, filename),
+        archive,
+        cfg.webdavUsername,
+        cfg.webdavPassword,
+      );
     } else {
       const mod = nativeBackupFileModule();
       if (!mod || typeof mod.writePersisted !== 'function' || !cfg.fileHandle) {
@@ -268,17 +279,19 @@ export async function syncMobileCloudBackup(
 export async function disableMobileCloudBackup(): Promise<MobileCloudBackupStatus> {
   const cleared = defaultStored();
   await Keychain.resetGenericPassword({ service: CLOUD_SERVICE }).catch(() => {});
+  await Keychain.resetGenericPassword({ service: LEGACY_CLOUD_SERVICE }).catch(() => {});
   return toPublicStatus(cleared);
 }
 
-export async function downloadAndOpenWebDavBackup(input: {
+export async function downloadAndOpenWebDavSeedBackup(input: {
   url: string;
   username?: string;
   password?: string;
-  passphrase: string;
-}): Promise<MobileBackupPayload> {
-  const url = normalizeWebDavUrl(input.url);
-  checkPassphrase(input.passphrase);
+  mnemonic: string;
+  network: 'mainnet' | 'testnet' | 'regtest';
+}): Promise<SeedBackupPayload> {
+  const filename = cloudFilenameForWallet(input.mnemonic, input.network);
+  const url = resolveWebDavFileUrl(input.url, filename);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -288,7 +301,9 @@ export async function downloadAndOpenWebDavBackup(input: {
       signal: controller.signal,
     });
     if (res.status === 404) {
-      throw new Error('No encrypted Chicory backup file was found at that URL.');
+      throw new Error(
+        `No cloud backup for this ${input.network} recovery phrase (${filename}) was found at that URL.`,
+      );
     }
     if (!res.ok) {
       throw new Error(`Could not download backup from cloud server (HTTP ${res.status}).`);
@@ -297,7 +312,7 @@ export async function downloadAndOpenWebDavBackup(input: {
     if (bytes.length > MAX_ARCHIVE_BYTES) {
       throw new Error('The cloud backup file exceeds the mobile size limit.');
     }
-    return await openMobileBackup(bytes, input.passphrase);
+    return openSeedBackup(bytes, input.mnemonic);
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error('Cloud backup download timed out.');

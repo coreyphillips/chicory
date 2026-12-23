@@ -25,8 +25,9 @@ import type {
   ResolvedGuardian,
   SelfCloseQuote,
 } from '../services/recovery';
-import { exportMobileBackupFile } from '../services/fullBackup';
-import type { MobileBackupPayload } from './fullBackup';
+import { exportSeedBackupFile } from '../services/fullBackup';
+import type { SeedBackupPayload } from './fullBackup';
+import type { SeedBackupBundle } from '../services/wallet';
 
 export type DeviceSettings = NetworkProfile;
 const LEGACY_SERVICE = 'com.beignet.wallet.embedded.settings';
@@ -917,7 +918,7 @@ export async function openDeviceWallet(
       },
     };
 
-    const buildMobileBackupPayload = async (): Promise<MobileBackupPayload> => {
+    const buildSeedBackupBundle = async (): Promise<SeedBackupBundle> => {
       const id = await requireWalletId();
       const [record, phraseResult, scbResult, fullRecovery] = await Promise.all([
         runtime.request({
@@ -951,65 +952,59 @@ export async function openDeviceWallet(
       if (!phraseResult?.mnemonic) {
         throw new Error('Could not read the recovery phrase for backup.');
       }
-      return {
-        kind: 'chicory-full-backup',
+      const payload: SeedBackupPayload = {
+        kind: 'chicory-seed-backup',
         format: 1,
-        databaseEncoding: 'mobile-bundle',
         createdAt: new Date().toISOString(),
-        wallets: [
-          {
-            id,
-            record: {
-              id,
-              name: String(record?.name || 'My wallet'),
-              network: record?.network || settings.network,
-              lfbw: record?.lfbw
-                ? {
-                    primaryUri: record.lfbw.primaryUri,
-                    primaries: Array.isArray(record.lfbw.primaries)
-                      ? record.lfbw.primaries.map((p: Record<string, any>) => ({
-                          uri: String(p.uri || ''),
-                          ...(p.fallbackUri
-                            ? { fallbackUri: String(p.fallbackUri) }
-                            : {}),
-                          ...(p.trusted !== undefined
-                            ? { trusted: !!p.trusted }
-                            : {}),
-                        }))
-                      : undefined,
-                  }
-                : undefined,
-              recovery: record?.recovery
-                ? {
-                    mode: record.recovery.mode,
-                    guardians: Array.isArray(record.recovery.guardians)
-                      ? record.recovery.guardians
-                      : [],
-                  }
-                : undefined,
-              electrum: record?.electrum ?? settings.electrum,
-            },
-            mnemonic: phraseResult.mnemonic,
-            ...(scbResult?.encoded ? { scb: scbResult.encoded } : {}),
-            ...(Array.isArray(fullRecovery?.guardians) &&
-            fullRecovery.guardians.length > 0
-              ? { recoveryGuardianEntries: fullRecovery.guardians }
-              : {}),
-          },
-        ],
+        wallet: {
+          id,
+          name: String(record?.name || 'My wallet'),
+          network: record?.network || settings.network,
+          lfbw: record?.lfbw
+            ? {
+                primaryUri: record.lfbw.primaryUri,
+                primaries: Array.isArray(record.lfbw.primaries)
+                  ? record.lfbw.primaries.map((p: Record<string, any>) => ({
+                      uri: String(p.uri || ''),
+                      ...(p.fallbackUri
+                        ? { fallbackUri: String(p.fallbackUri) }
+                        : {}),
+                      ...(p.trusted !== undefined
+                        ? { trusted: !!p.trusted }
+                        : {}),
+                    }))
+                  : undefined,
+              }
+            : undefined,
+          recovery: record?.recovery
+            ? {
+                mode: record.recovery.mode,
+                guardians: Array.isArray(record.recovery.guardians)
+                  ? record.recovery.guardians
+                  : [],
+              }
+            : undefined,
+          electrum: record?.electrum ?? settings.electrum,
+          ...(scbResult?.encoded ? { scb: scbResult.encoded } : {}),
+          ...(Array.isArray(fullRecovery?.guardians) &&
+          fullRecovery.guardians.length > 0
+            ? { recoveryGuardianEntries: fullRecovery.guardians }
+            : {}),
+        },
       };
+      return { payload, mnemonic: phraseResult.mnemonic };
     };
 
-    const exportMobileBackup = async (passphrase: string): Promise<boolean> => {
-      const payload = await buildMobileBackupPayload();
-      return exportMobileBackupFile(payload, passphrase);
+    const exportMobileBackup = async (): Promise<boolean> => {
+      const { payload, mnemonic } = await buildSeedBackupBundle();
+      return exportSeedBackupFile(payload, mnemonic);
     };
 
     committed = true;
     return Object.assign(client, {
       openPaymentNotes,
       createWallet: createWalletWithRecovery,
-      buildMobileBackupPayload,
+      buildSeedBackupBundle,
       exportMobileBackup,
       ...recoveryMethods,
     });
