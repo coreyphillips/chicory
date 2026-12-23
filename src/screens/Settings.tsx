@@ -37,6 +37,13 @@ import { durations, springs } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import { unlockGlyph } from '../scenes/phases/visual';
 import { EmptyWallet } from '../scenes/settings/EmptyWallet';
+import { ChannelRecoveryPanel } from '../scenes/settings/ChannelRecovery';
+import {
+  recoveryAdapterOf,
+  recoveryNeedsAttention,
+} from '../services/recovery';
+import type { DetailedRecoveryStatus } from '../services/recovery';
+import { mobileFileBackupAvailable } from '../services/fullBackup';
 import { PrimariesPanel } from '../scenes/settings/PrimariesPanel';
 import {
   DEFAULT_FILL_TARGET_SATS,
@@ -1132,6 +1139,82 @@ function UmbrelRow({
  *
  * On a test network the page draws in slate wherever it would draw bloom.
  */
+function FileBackupPanel({
+  onExport,
+}: {
+  onExport: (passphrase: string) => Promise<boolean>;
+}) {
+  const [passphrase, setPassphrase] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const ready =
+    [...passphrase.normalize('NFKC')].length >= 12 && passphrase === confirm;
+
+  const save = async () => {
+    if (busy || !ready) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const saved = await onExport(passphrase);
+      if (saved) {
+        setPassphrase('');
+        setConfirm('');
+        setNotice(
+          'Encrypted .chicory backup saved. You can store this file in iCloud Drive, Google Drive, Nextcloud, or local Files.',
+        );
+        haptics.success();
+      }
+    } catch (e) {
+      haptics.error();
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Could not export the encrypted backup file.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={styles.stack}>
+      <Note tone="info" glyph="shield">
+        Saves a passphrase-encrypted .chicory backup containing your recovery phrase, primary node, Quorum Guardians, and static channel backup through your phone's Files picker. No cloud account or SDK is built into Chicory.
+      </Note>
+      <Field
+        label="New backup passphrase (at least 12 characters)"
+        value={passphrase}
+        onChangeText={setPassphrase}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!busy}
+      />
+      <Field
+        label="Confirm passphrase"
+        value={confirm}
+        onChangeText={setConfirm}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!busy}
+      />
+      {notice ? <Note tone="success">{notice}</Note> : null}
+      {error ? <Note tone="error">{error}</Note> : null}
+      <Action
+        label="Save encrypted backup file"
+        glyph="restore"
+        busy={busy}
+        disabled={!ready}
+        onPress={save}
+      />
+    </View>
+  );
+}
+
 export function SettingsScreen({
   onScanUmbrel,
   onResumeUmbrel,
@@ -1353,9 +1436,49 @@ export function SettingsScreen({
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
   const umbrel = !!(onResumeUmbrel || onScanUmbrel);
+  const recoveryAdapter = useMemo(() => recoveryAdapterOf(client), [client]);
+  const [recoveryInfo, setRecoveryInfo] =
+    useState<DetailedRecoveryStatus | null>(null);
+  useEffect(() => {
+    if (!recoveryAdapter) {
+      setRecoveryInfo(null);
+      return;
+    }
+    let active = true;
+    recoveryAdapter
+      .getDetailedRecoveryStatus()
+      .then(next => {
+        if (active) setRecoveryInfo(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [recoveryAdapter, snapshot.wallet.id, snapshot.updatedAt]);
+  const channelRecovery = !!recoveryAdapter;
+  const fileBackup =
+    mobileFileBackupAvailable() && typeof client.exportMobileBackup === 'function';
+  const recoveryAttention = recoveryNeedsAttention(recoveryInfo);
+  const recoveryValue = recoveryAttention
+    ? recoveryInfo?.importPending
+      ? 'Restoring...'
+      : 'Action needed'
+    : recoveryInfo?.mode === 'quorum'
+    ? 'Quorum 2-of-3'
+    : recoveryInfo?.mode === 'async-remote'
+    ? 'Async 2-of-3'
+    : 'Peer storage';
   const items = useMemo(
-    () => hubItems({ lead, drain: drainAvailable, erase: erasable, umbrel }),
-    [lead, drainAvailable, erasable, umbrel],
+    () =>
+      hubItems({
+        lead,
+        drain: drainAvailable,
+        erase: erasable,
+        umbrel,
+        channelRecovery,
+        fileBackup,
+      }),
+    [lead, drainAvailable, erasable, umbrel, channelRecovery, fileBackup],
   );
   const live = answering({ snapshot, connecting, stale });
   const bloom = cardBloom({
@@ -1382,6 +1505,55 @@ export function SettingsScreen({
   const drawRow = (item: HubEntry): ReactNode => {
     const at = { edge: item.edge, step: item.step };
     switch (item.row) {
+      case 'channelRecovery':
+        return recoveryAdapter ? (
+          <DisclosureRow
+            key="channelRecovery"
+            id="channelRecovery"
+            {...at}
+            glyph="shield"
+            tone={recoveryAttention ? 'honey' : undefined}
+            label="Channel recovery"
+            value={recoveryValue}
+            look={
+              recoveryAttention
+                ? recoveryInfo?.importPending
+                  ? 'working'
+                  : 'stopped'
+                : recoveryInfo?.mode === 'quorum'
+                ? 'live'
+                : null
+            }
+            attention={recoveryAttention}
+            open={open === 'channelRecovery'}
+            back={back === 'channelRecovery'}
+            onToggle={toggle}
+          >
+            {open === 'channelRecovery' ? (
+              <ChannelRecoveryPanel
+                adapter={recoveryAdapter}
+                onRefresh={onRead ?? onRefresh}
+              />
+            ) : null}
+          </DisclosureRow>
+        ) : null;
+      case 'fileBackup':
+        return client.exportMobileBackup ? (
+          <DisclosureRow
+            key="fileBackup"
+            id="fileBackup"
+            {...at}
+            glyph="restore"
+            label="Encrypted backup file"
+            open={open === 'fileBackup'}
+            back={back === 'fileBackup'}
+            onToggle={toggle}
+          >
+            {open === 'fileBackup' ? (
+              <FileBackupPanel onExport={client.exportMobileBackup} />
+            ) : null}
+          </DisclosureRow>
+        ) : null;
       case 'umbrel':
         return (
           <UmbrelRow

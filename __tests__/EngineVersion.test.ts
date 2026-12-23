@@ -33,6 +33,10 @@ test('the installed engine reports the verified upstream release', async () => {
     expect(config.channelSendAvailable).toBe(true);
     // A Porch link as a primary node (coreyphillips/beignet#1980).
     expect(config.porchPrimaryAvailable).toBe(true);
+    // Peer-storage auto-apply and Tier 3 Quorum Guardian recovery.
+    expect(config.recoveryAvailable).toBe(true);
+    expect(config.recoveryAutoApplyAvailable).toBe(true);
+    expect(config.recoveryGuardiansAvailable).toBe(true);
   } finally {
     await runtime.close();
   }

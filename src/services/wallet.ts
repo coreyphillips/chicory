@@ -7,4 +7,6 @@ export type WalletAdapter = WalletClientInterface & {
   controllerScope?: string;
   /** Private metadata lives in the device vault and never goes through a payment API. */
   openPaymentNotes?: () => PaymentNoteStore;
+  /** Exports a passphrase-encrypted .chicory backup via the OS document picker. */
+  exportMobileBackup?: (passphrase: string) => Promise<boolean>;
 };

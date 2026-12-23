@@ -22,6 +22,7 @@ class MainApplication : Application(), ReactApplication {
           add(PaykitDiscoveryPackage())
           add(NfcReaderPackage())
           add(NfcPresenterPackage())
+          add(BackupFilePackage())
         },
     )
   }
