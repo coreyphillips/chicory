@@ -50,7 +50,6 @@ import {
 import {
   disableMobileCloudBackup,
   enableFilesCloudBackup,
-  enableWebDavCloudBackup,
   loadMobileCloudBackupStatus,
   setMobileCloudAutoSync,
   syncMobileCloudBackup,
@@ -1174,23 +1173,13 @@ function FileBackupPanel({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  // Opt-in automatic encrypted cloud sync (OS Files / iCloud Drive / Google Drive OR WebDAV).
+  // Opt-in automatic encrypted file backup (local storage, iCloud Drive, Google Drive, Nextcloud via Files).
   const [editingCloud, setEditingCloud] = useState(false);
-  const [cloudProvider, setCloudProvider] = useState<'files' | 'webdav'>(
-    cloudStatus?.provider ?? (mobileCloudFileSyncAvailable() ? 'files' : 'webdav'),
-  );
-  const [cloudUrl, setCloudUrl] = useState(cloudStatus?.webdavUrl ?? '');
-  const [cloudUser, setCloudUser] = useState(cloudStatus?.webdavUsername ?? '');
-  const [cloudPassword, setCloudPassword] = useState('');
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudNotice, setCloudNotice] = useState('');
   const [cloudError, setCloudError] = useState('');
 
-  const cloudReady =
-    Boolean(buildBundle) &&
-    (cloudProvider === 'files'
-      ? mobileCloudFileSyncAvailable()
-      : cloudUrl.trim().length > 0);
+  const canAutoBackup = Boolean(buildBundle) && mobileCloudFileSyncAvailable();
   const cloudEnabled = cloudStatus?.enabled === true;
   const showSetup = !cloudEnabled || editingCloud;
   const syncedAt = cloudStatus?.lastSyncAt
@@ -1226,30 +1215,19 @@ function FileBackupPanel({
   };
 
   const enableCloud = async () => {
-    if (cloudBusy || !buildBundle || !cloudReady) return;
+    if (cloudBusy || !buildBundle || !canAutoBackup) return;
     setCloudBusy(true);
     setCloudError('');
     setCloudNotice('');
     try {
       const { payload, mnemonic } = await buildBundle();
       const autoSync = cloudStatus?.autoSync !== false;
-      const next =
-        cloudProvider === 'files'
-          ? await enableFilesCloudBackup(payload, mnemonic, autoSync)
-          : await enableWebDavCloudBackup(payload, mnemonic, {
-              url: cloudUrl,
-              username: cloudUser,
-              password: cloudPassword || undefined,
-              autoSync,
-            });
+      const next = await enableFilesCloudBackup(payload, mnemonic, autoSync);
       if (next) {
         onCloudChange(next);
         setEditingCloud(false);
-        setCloudPassword('');
         setCloudNotice(
-          cloudProvider === 'files'
-            ? `Linked to ${next.fileLabel || 'your backup file'} and backed up.`
-            : 'WebDAV backup enabled and synced.',
+          `Linked to ${next.fileLabel || 'your backup file'} and backed up.`,
         );
         haptics.success();
       }
@@ -1358,7 +1336,7 @@ function FileBackupPanel({
         </Note>
       ) : null}
 
-      {buildBundle ? (
+      {canAutoBackup ? (
         <View style={styles.backupCard}>
           <View style={styles.backupCardHeader}>
             <Text style={styles.backupCardTitle}>Automatic backup</Text>
@@ -1397,12 +1375,8 @@ function FileBackupPanel({
           {!showSetup && cloudStatus ? (
             <>
               <Line
-                label={cloudStatus.provider === 'webdav' ? 'WebDAV' : 'File'}
-                value={
-                  cloudStatus.provider === 'webdav'
-                    ? cloudStatus.webdavUrl || 'WebDAV'
-                    : cloudStatus.fileLabel || 'Selected file'
-                }
+                label="File"
+                value={cloudStatus.fileLabel || 'Selected file'}
               />
               <Line label="Last backed up" value={syncedText} />
               {cloudStatus.lastError ? (
@@ -1426,7 +1400,7 @@ function FileBackupPanel({
               />
               <View style={styles.backupLinks}>
                 <Link
-                  label="Change destination"
+                  label="Change file"
                   disabled={cloudBusy}
                   onPress={() => {
                     setEditingCloud(true);
@@ -1444,115 +1418,15 @@ function FileBackupPanel({
             </>
           ) : (
             <>
-              {mobileCloudFileSyncAvailable() ? (
-                <View
-                  accessibilityRole="radiogroup"
-                  style={styles.providerRow}
-                >
-                  {(
-                    [
-                      { id: 'files', label: 'File' },
-                      { id: 'webdav', label: 'WebDAV' },
-                    ] as const
-                  ).map(option => {
-                    const selected = cloudProvider === option.id;
-                    return (
-                      <Pressable
-                        key={option.id}
-                        accessibilityRole="radio"
-                        accessibilityLabel={option.label}
-                        accessibilityState={{
-                          checked: selected,
-                          disabled: cloudBusy,
-                        }}
-                        disabled={cloudBusy}
-                        hitSlop={HIT_SLOP}
-                        onPress={
-                          live
-                            ? () => {
-                                haptics.tick();
-                                setCloudProvider(option.id);
-                                setCloudError('');
-                              }
-                            : undefined
-                        }
-                        style={[
-                          styles.providerPill,
-                          selected && {
-                            backgroundColor: accent,
-                            borderColor: accent,
-                          },
-                        ]}
-                      >
-                        <Text
-                          {...wholeWords(option.label)}
-                          style={[
-                            styles.providerPillLabel,
-                            {
-                              color: selected ? palette.ink : palette.steam,
-                            },
-                          ]}
-                        >
-                          {option.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ) : null}
-
-              {cloudProvider === 'files' ? (
-                <Text style={styles.backupHint}>
-                  Local storage, iCloud Drive, Google Drive, or Nextcloud.
-                </Text>
-              ) : (
-                <>
-                  <Field
-                    label="WebDAV folder URL"
-                    value={cloudUrl}
-                    onChangeText={setCloudUrl}
-                    mono
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    editable={!cloudBusy}
-                    placeholder="https://cloud.example/remote.php/dav/files/user/Chicory/"
-                  />
-                  <Field
-                    label="Username (optional)"
-                    value={cloudUser}
-                    onChangeText={setCloudUser}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    editable={!cloudBusy}
-                  />
-                  <Field
-                    label={
-                      cloudStatus?.hasWebdavPassword
-                        ? 'App password (leave blank to keep saved)'
-                        : 'App password (optional)'
-                    }
-                    value={cloudPassword}
-                    onChangeText={setCloudPassword}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    editable={!cloudBusy}
-                  />
-                </>
-              )}
-
+              <Text style={styles.backupHint}>
+                Local storage, iCloud Drive, Google Drive, or Nextcloud.
+              </Text>
               {cloudNotice ? <Note tone="success">{cloudNotice}</Note> : null}
               {cloudError ? <Note tone="error">{cloudError}</Note> : null}
-
               <Action
-                label={
-                  cloudProvider === 'files'
-                    ? 'Choose backup file'
-                    : 'Connect & back up'
-                }
+                label="Choose backup file"
                 glyph="shield"
                 busy={cloudBusy}
-                disabled={!cloudReady}
                 onPress={enableCloud}
               />
               {editingCloud ? (
@@ -1571,7 +1445,7 @@ function FileBackupPanel({
         </View>
       ) : null}
 
-      {buildBundle ? <View style={styles.backupDivider} /> : null}
+      {canAutoBackup ? <View style={styles.backupDivider} /> : null}
 
       {notice ? <Note tone="success">{notice}</Note> : null}
       {error ? <Note tone="error">{error}</Note> : null}
@@ -2292,28 +2166,6 @@ const styles = StyleSheet.create({
   statusTextOn: { color: palette.sage },
   statusTextError: { color: palette.radish },
   statusTextOff: { color: palette.dust },
-  providerRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: space.xs,
-  },
-  providerPill: {
-    flexGrow: 1,
-    flexBasis: 110,
-    minHeight: 40,
-    paddingHorizontal: space.sm,
-    paddingVertical: space.xs,
-    borderRadius: radius.pill,
-    backgroundColor: palette.mocha,
-    borderWidth: 1,
-    borderColor: palette.husk,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  providerPillLabel: {
-    ...type.label,
-    textAlign: 'center',
-  },
   backupHint: {
     ...type.caption,
     color: palette.steam,

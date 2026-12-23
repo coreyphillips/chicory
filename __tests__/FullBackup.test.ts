@@ -33,9 +33,7 @@ import {
 } from '../src/services/fullBackup';
 import {
   disableMobileCloudBackup,
-  downloadAndOpenWebDavSeedBackup,
   enableFilesCloudBackup,
-  enableWebDavCloudBackup,
   loadMobileCloudBackupStatus,
   setMobileCloudAutoSync,
   syncMobileCloudBackup,
@@ -200,7 +198,7 @@ test('sealMobileBackup and openMobileBackup still open legacy Desktop/Umbrel CHI
   ).rejects.toThrow(/does not open/);
 });
 
-test('mobile seed-encrypted file backup, OS cloud file sync, and WebDAV sync work without a separate password', async () => {
+test('mobile seed-encrypted file backup and automatic file sync work without a separate password', async () => {
   const keychainStore = new Map<string, string>();
   jest
     .mocked(Keychain.setGenericPassword)
@@ -214,7 +212,7 @@ test('mobile seed-encrypted file backup, OS cloud file sync, and WebDAV sync wor
     .mockImplementation(async opts => {
       const svc = typeof opts === 'object' && opts?.service ? opts.service : 'default';
       const val = keychainStore.get(svc);
-      return val ? ({ username: 'cloud-backup', password: val, service: svc } as never) : false;
+      return val ? ({ username: 'file-backup', password: val, service: svc } as never) : false;
     });
   jest
     .mocked(Keychain.resetGenericPassword)
@@ -243,25 +241,6 @@ test('mobile seed-encrypted file backup, OS cloud file sync, and WebDAV sync wor
     }),
   };
 
-  const webdavFiles = new Map<string, Uint8Array>();
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = jest.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
-    const method = (init?.method || 'GET').toUpperCase();
-    if (method === 'PUT') {
-      webdavFiles.set(url, new Uint8Array(init?.body as Uint8Array));
-      return { ok: true, status: 201 } as Response;
-    }
-    const found = webdavFiles.get(url);
-    if (!found) return { ok: false, status: 404 } as Response;
-    return {
-      ok: true,
-      status: 200,
-      arrayBuffer: async () =>
-        found.buffer.slice(found.byteOffset, found.byteOffset + found.byteLength),
-    } as Response;
-  }) as unknown as typeof fetch;
-
   try {
     expect(mobileFileBackupAvailable()).toBe(true);
     const expectedName = cloudFilenameForWallet(TEST_MNEMONIC, 'mainnet');
@@ -274,14 +253,13 @@ test('mobile seed-encrypted file backup, OS cloud file sync, and WebDAV sync wor
     expect(picked?.wallet.id).toBe('mobile-wallet-1');
     expect(picked?.wallet.scb).toBe('beignet-scb-v1:sample');
 
-    // Opt-in OS cloud file sync persists handle and updates silently with no extra password.
+    // Opt-in OS file sync persists handle and updates silently with no extra password.
     const enabled = await enableFilesCloudBackup(
       SAMPLE_SEED_PAYLOAD,
       TEST_MNEMONIC,
       true,
     );
     expect(enabled?.enabled).toBe(true);
-    expect(enabled?.provider).toBe('files');
     expect(enabled?.fileLabel).toBe(expectedName);
 
     const synced = await syncMobileCloudBackup(SAMPLE_SEED_PAYLOAD, TEST_MNEMONIC);
@@ -314,31 +292,6 @@ test('mobile seed-encrypted file backup, OS cloud file sync, and WebDAV sync wor
     expect(autoSynced?.enabled).toBe(true);
     expect(writePersistedMock.mock.calls.length).toBe(writesBefore + 1);
 
-    // Opt-in WebDAV cloud sync uploads under deterministic tag filename and restores by seed alone.
-    const davStatus = await enableWebDavCloudBackup(
-      SAMPLE_SEED_PAYLOAD,
-      TEST_MNEMONIC,
-      {
-        url: 'https://cloud.example/dav/Chicory',
-        username: 'alice',
-        password: 'app-password',
-      },
-    );
-    expect(davStatus.enabled).toBe(true);
-    expect(davStatus.provider).toBe('webdav');
-    expect(davStatus.webdavUrl).toBe('https://cloud.example/dav/Chicory/');
-    expect(webdavFiles.has(`https://cloud.example/dav/Chicory/${expectedName}`)).toBe(true);
-
-    const restored = await downloadAndOpenWebDavSeedBackup({
-      url: 'https://cloud.example/dav/Chicory/',
-      username: 'alice',
-      password: 'app-password',
-      mnemonic: TEST_MNEMONIC,
-      network: 'mainnet',
-    });
-    expect(restored.wallet.name).toBe('Phone wallet');
-    expect(restored.wallet.recoveryGuardianEntries?.[0].auth?.token).toBe('secret-tok');
-
     const loaded = await loadMobileCloudBackupStatus();
     expect(loaded.enabled).toBe(true);
     expect(loaded.autoSync).toBe(true);
@@ -350,7 +303,6 @@ test('mobile seed-encrypted file backup, OS cloud file sync, and WebDAV sync wor
     const disabled = await disableMobileCloudBackup();
     expect(disabled.enabled).toBe(false);
   } finally {
-    globalThis.fetch = origFetch;
     delete (NativeModules as Record<string, unknown>).ChicoryBackupFile;
   }
 });
