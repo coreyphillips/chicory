@@ -111,7 +111,7 @@ Checks: `npm run typecheck`, `npm run lint` and `npm test -- --runInBand`. A rel
 - [Features](docs/FEATURES.md): everything the app does, in detail.
 - [Architecture](docs/ARCHITECTURE.md): the engine on the phone, networks and servers, storage, wallet setup and primary nodes.
 - [Development](docs/DEVELOPMENT.md): building, signing, testing, the state gallery and the reproducible build.
-- [Tap to pay](docs/TAP-TO-PAY.md), [Iroh links](docs/IROH.md), [Porch links](docs/PORCH.md) and [Offline receiving](docs/OFFLINE-RECEIVE.md).
+- [Payments while the app is away](docs/BACKGROUND-PAYMENTS.md), [Tap to pay](docs/TAP-TO-PAY.md), [Iroh links](docs/IROH.md), [Porch links](docs/PORCH.md) and [Offline receiving](docs/OFFLINE-RECEIVE.md).
 - [REDESIGN.md](REDESIGN.md): the product rules and the design, from layout to motion.
 - Validation records: [send max](docs/SEND-MAX-VALIDATION.md), [offline receiving](docs/FFOR-VALIDATION.md), and [earlier releases](docs/VERIFICATION-HISTORY.md).
 

@@ -202,6 +202,8 @@ Every cold start writes a boot report (`src/services/perf.ts`).
   - `hitches`: every stall of 250 ms or more, as `ms at time`, so each can be placed beside the steps.
 - `PERF_WINDOW_MS = 0` turns it off.
 
+`index.js` starts the launch's first Keychain reads before it loads the app (`src/services/readAhead.ts`): the lock, then where the wallet lives, then the saved session and networks. Each waits for the one before it to allow it, so a locked app reads nothing past its lock, and each is handed out once, so a retry reads afresh.
+
 ### Native test entries
 
 The production entry is `index.js`. These are separate developer entries:
