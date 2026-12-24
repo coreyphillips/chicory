@@ -1399,21 +1399,25 @@ function FileBackupPanel({
                 onPress={syncCloudNow}
               />
               <View style={styles.backupLinks}>
-                <Link
-                  label="Change file"
-                  disabled={cloudBusy}
-                  onPress={() => {
-                    setEditingCloud(true);
-                    setCloudNotice('');
-                    setCloudError('');
-                  }}
-                />
-                <Link
-                  label="Turn off"
-                  tone="radish"
-                  disabled={cloudBusy}
-                  onPress={disableCloud}
-                />
+                <View style={styles.backupLinkSlot}>
+                  <Link
+                    label="Change file"
+                    disabled={cloudBusy}
+                    onPress={() => {
+                      setEditingCloud(true);
+                      setCloudNotice('');
+                      setCloudError('');
+                    }}
+                  />
+                </View>
+                <View style={styles.backupLinkSlot}>
+                  <Link
+                    label="Turn off"
+                    tone="radish"
+                    disabled={cloudBusy}
+                    onPress={disableCloud}
+                  />
+                </View>
               </View>
             </>
           ) : (
@@ -2174,8 +2178,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: space.sm,
+  },
+  backupLinkSlot: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: '45%',
+    minWidth: 120,
   },
   backupDivider: {
     height: StyleSheet.hairlineWidth,
