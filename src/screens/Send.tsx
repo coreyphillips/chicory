@@ -71,6 +71,7 @@ import {
   PRIMARY_WAIT_MS,
   REQUOTE_BEAT_MS,
   SEND_GRACE_MS,
+  SEND_HELD_MS,
   alreadySubmitted,
   amountTone,
   amountWords,
@@ -282,11 +283,11 @@ function quoteExpired(): () => void {
  * does, since it is where the payment is checked before it is sent. A screen
  * reader always hears sats.
  *
- * A payment holds the stage busy for SEND_GRACE_MS at most. One still out
- * after that lets the stage go and moves to the held ring, so Close works
- * and the history is a tap away while the call goes on; its answer is
- * recorded whenever it comes, and shown here if the held ring still is:
- * a payment that completed resolves the ring where it stands.
+ * A payment holds the stage busy for SEND_GRACE_MS at most, so Close works
+ * after that while the call goes on. One still out after SEND_HELD_MS moves
+ * to the held ring, with the history a tap away; its answer is recorded
+ * whenever it comes, and shown here if the held ring still is: a payment
+ * that completed resolves the ring where it stands.
  *
  * On the canvas, `onScan` opens the scan overlay and the Send scene hands the
  * code back through `receive`. Rendered on its own, with no `onScan`, the
@@ -1153,15 +1154,17 @@ export function SendScreen({
   }
 
   /**
-   * The stage waits SEND_GRACE_MS for `call` at most, then is let go, and
-   * `then` runs. Returns the cancel, for an answer that comes first.
+   * The stage waits SEND_GRACE_MS for `call` at most, then is let go.
+   * Returns the cancel, for an answer that comes first.
    */
-  function grace(call: number, then?: () => void): () => void {
+  const grace = (call: number) => after(SEND_GRACE_MS, () => letStageGo(call));
+
+  /** Runs `then` in `ms`, unless it is cancelled or Send goes first. */
+  function after(ms: number, then: () => void): () => void {
     const timer = setTimeout(() => {
       graces.current.delete(timer);
-      letStageGo(call);
-      then?.();
-    }, SEND_GRACE_MS);
+      then();
+    }, ms);
     graces.current.add(timer);
     return () => {
       clearTimeout(timer);
@@ -1413,12 +1416,11 @@ export function SendScreen({
   }
 
   /**
-   * A payment still out once its grace has run: the stage has let go, so
-   * Close works, and the screen moves to the held ring for `paying`, which is
-   * felt, said and logged as any held request's is. The call goes on.
+   * A payment still out after SEND_HELD_MS: the screen moves to the held
+   * ring for `paying`, which is felt, said and logged as any held request's
+   * is. The stage let go before this, so Close works, and the call goes on.
    */
-  function overdue(call: number, paying: string) {
-    if (!mounted.current || waitingFor.current !== call) return;
+  function overdue(paying: string) {
     waitingFor.current = 0;
     watching.current = paying.trim();
     // The ring is this screen's from now, not from the render that draws
@@ -1828,9 +1830,11 @@ export function SendScreen({
     setFailure(null);
     setRail(reviewRail(quote).glyph);
     let late = false;
-    const cancelGrace = grace(call, () => {
-      late = waitingFor.current === call;
-      overdue(call, paying);
+    const cancelGrace = grace(call);
+    const cancelHold = after(SEND_HELD_MS, () => {
+      if (!mounted.current || waitingFor.current !== call) return;
+      late = true;
+      overdue(paying);
     });
     let outcome: SendResult | null = null;
     let code = '';
@@ -1857,6 +1861,7 @@ export function SendScreen({
       }
     } finally {
       cancelGrace();
+      cancelHold();
     }
     // Recorded whether or not anyone still watches: the held set is what
     // keeps the request from being paid twice. A refusal moved no money, so
@@ -1880,7 +1885,7 @@ export function SendScreen({
     cameBack(call);
     if (!mounted.current) return;
     if (late) {
-      // Past its grace the screen moved on to the held ring, and follows the
+      // Out this long the screen moved on to the held ring, and follows the
       // payment only while that is still what it shows. Completed, the ring
       // resolves into the done disc where it stands, as it does for a Send
       // that came back to it. A refusal this late is shown as the payment

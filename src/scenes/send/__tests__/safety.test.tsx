@@ -40,6 +40,7 @@ import {
   BROADCAST_WATCH_MS,
   HOME_AFTER_MS,
   SEND_GRACE_MS,
+  SEND_HELD_MS,
 } from '../model';
 import { ResultMark } from '../ResultMark';
 import { ReviewLines } from '../ReviewLines';
@@ -532,18 +533,23 @@ describe('a payment whose call does not answer', () => {
     await act(async () => tree.unmount());
   });
 
-  test('keeps the stage busy only for its grace, then moves to the held ring, with the way out free', async () => {
+  test('keeps the stage busy only for its grace, and moves to the held ring later, with the way out free', async () => {
     const { tree, onBusy } = await hanging(priced('grace'));
     jest.mocked(HapticFeedback.trigger).mockClear();
     expect(onBusy).toHaveBeenLastCalledWith(true);
     onBusy.mockClear();
     await past(SEND_GRACE_MS - 1);
-    // Still the review going out: most payments answer inside the grace.
     expect(onBusy).not.toHaveBeenCalledWith(false);
-    expect(tree.root.findAllByType(ReviewLines)).toHaveLength(1);
-    expect(logged()).not.toContain('HELD');
+    // Close works from here, and nothing on the screen has changed: a
+    // payment out this long is slow, not in trouble.
     await past(1);
     expect(onBusy).toHaveBeenLastCalledWith(false);
+    await past(SEND_HELD_MS - SEND_GRACE_MS - 1);
+    expect(tree.root.findAllByType(ReviewLines)).toHaveLength(1);
+    expect(tree.root.findAllByType(ResultMark)).toEqual([]);
+    expect(felt()).toEqual([]);
+    expect(logged()).not.toContain('HELD');
+    await past(1);
     expect(tree.root.findAllByType(ReviewLines)).toEqual([]);
     // The held ring, honey, with an orbit round it: still under way.
     const [mark] = tree.root.findAllByType(ResultMark);
@@ -568,7 +574,49 @@ describe('a payment whose call does not answer', () => {
     await act(async () => tree.unmount());
   });
 
-  test('moved to the held ring past its grace, is felt twice on a device too', async () => {
+  test.each([
+    ['completed', copy.send.sent],
+    ['uncertain', copy.send.unknown],
+    ['failed', copy.send.failed],
+  ] as const)(
+    'answered %s after its grace and before its held ring, shows how it went and never the ring',
+    async (status, title) => {
+      const request = priced(`slow-${status}`);
+      const { tree, answer } = await hanging(request);
+      jest.mocked(HapticFeedback.trigger).mockClear();
+      await past(SEND_HELD_MS - 1);
+      await answer(outcome(status));
+      expect(meaning(tree)).toContain(title);
+      // The ring's own time comes and goes with the result left alone.
+      await past(1);
+      expect(meaning(tree)).toContain(title);
+      expect(meaning(tree)).not.toContain(copy.send.held);
+      expect(logged()).not.toContain('HELD');
+      if (status === 'completed')
+        expect(felt()).toEqual(['notificationSuccess']);
+      await act(async () => tree.unmount());
+    },
+  );
+
+  test('closed after its grace and before its held ring, is still held when its request comes back', async () => {
+    const request = priced('closed-early');
+    const first = await hanging(request);
+    await past(SEND_GRACE_MS);
+    await act(async () => first.tree.unmount());
+    await past(SEND_HELD_MS);
+    expect(heldRequest(request)).toEqual({ status: 'pending' });
+    const again = await draw(
+      { prepareSend: first.prepareSend },
+      { initialRequest: request },
+    );
+    expect(meaning(again)).toContain(copy.send.held);
+    expect(first.prepareSend).toHaveBeenCalledTimes(1);
+    await first.answer(outcome('completed'));
+    expect(meaning(again)).toContain(copy.send.sent);
+    await act(async () => again.unmount());
+  });
+
+  test('moved to the held ring, is felt twice on a device too', async () => {
     // Only the first warning played there (P14): the ring's landing waited
     // on a timer, its safety message asked again at every idle moment, and
     // a device, which runs idle callbacks back to back, never got back to
@@ -577,7 +625,7 @@ describe('a payment whose call does not answer', () => {
     const { tree } = await hanging(priced('grace-device'));
     expect(await device.idle()).toBe(true);
     jest.mocked(HapticFeedback.trigger).mockClear();
-    await past(SEND_GRACE_MS);
+    await past(SEND_HELD_MS);
     expect(await device.idle()).toBe(true);
     await past(300);
     expect(felt()).toEqual(['notificationWarning', 'notificationWarning']);
@@ -598,10 +646,10 @@ describe('a payment whose call does not answer', () => {
     ['uncertain', copy.send.unknown],
     ['failed', copy.send.failed],
   ] as const)(
-    'answered %s after its grace, moves the held ring on to how it went',
+    'answered %s after its held ring shows, moves the ring on to how it went',
     async (status, title) => {
       const { tree, answer } = await hanging(priced(`late-${status}`));
-      await past(SEND_GRACE_MS);
+      await past(SEND_HELD_MS);
       expect(meaning(tree)).toContain(copy.send.onItsWay);
       await answer(outcome(status));
       expect(meaning(tree)).toContain(title);
@@ -610,10 +658,10 @@ describe('a payment whose call does not answer', () => {
     },
   );
 
-  test('refused after its grace, shows the payment failed and lets the request go', async () => {
+  test('refused after its held ring shows, shows the payment failed and lets the request go', async () => {
     const request = priced('late-refused');
     const { tree, refuse } = await hanging(request);
-    await past(SEND_GRACE_MS);
+    await past(SEND_HELD_MS);
     await refuse(coded('NO_ROUTE', 'No route was found.'));
     expect(meaning(tree)).toContain(copy.send.failed);
     expect(heldRequest(request)).toBeNull();
@@ -636,7 +684,7 @@ describe('a payment whose call does not answer', () => {
       // "Already paid." (P12, 06k). A request that may be paid again, which
       // the held set lets go as it completes, dropped back to compose.
       const first = await hanging(request);
-      await past(SEND_GRACE_MS);
+      await past(SEND_HELD_MS);
       await act(async () => first.tree.unmount());
       const onDone = jest.fn();
       const again = await draw(
@@ -752,14 +800,14 @@ describe('a payment whose call does not answer', () => {
     ['a request paid once', priced('late-paid'), true],
     ['a request that may be paid again', payable('late-paid-again'), false],
   ])(
-    'completing past its grace with %s, resolves the ring where it stands, as a Send entered again does',
+    'completing once held with %s, resolves the ring where it stands, as a Send entered again does',
     async (_, request, once) => {
       // It cut to the completed result laid out afresh, its disc 80pt
       // higher and two amounts drawn at once, with a success after the held
       // warnings (P14, 05h).
       const onDone = jest.fn();
       const { tree, answer } = await hanging(request, { onDone });
-      await past(SEND_GRACE_MS);
+      await past(SEND_HELD_MS);
       await heard(true);
       const [ring] = tree.root.findAllByType(ResultMark);
       jest.mocked(HapticFeedback.trigger).mockClear();
@@ -793,7 +841,7 @@ describe('a payment whose call does not answer', () => {
     ['a request paid once', priced('race-paid'), true],
     ['a request that may be paid again', payable('race-paid-again'), false],
   ])(
-    'completing between its grace and the render of its ring, with %s, still resolves the ring',
+    'completing between its time and the render of its ring, with %s, still resolves the ring',
     async (_, request, once) => {
       // The ring was known only once a render drew it, so an answer landing
       // in between found none: a request that may be paid again dropped
@@ -803,7 +851,7 @@ describe('a payment whose call does not answer', () => {
       const { tree, answerNow } = await hanging(request, { onDone });
       jest.mocked(HapticFeedback.trigger).mockClear();
       await act(async () => {
-        jest.advanceTimersByTime(SEND_GRACE_MS);
+        jest.advanceTimersByTime(SEND_HELD_MS);
         answerNow(outcome('completed'));
       });
       const [mark] = tree.root.findAllByType(ResultMark);
@@ -827,7 +875,7 @@ describe('a payment whose call does not answer', () => {
   test('completing within a beat of its held ring, the success takes the held haptic second warning', async () => {
     const { tree, answer } = await hanging(priced('late-soon'));
     jest.mocked(HapticFeedback.trigger).mockClear();
-    await past(SEND_GRACE_MS);
+    await past(SEND_HELD_MS);
     await past(100);
     await answer(outcome('completed'));
     expect(felt()).toEqual(['notificationWarning']);
@@ -839,7 +887,7 @@ describe('a payment whose call does not answer', () => {
   test('resolved, stays once touched', async () => {
     const onDone = jest.fn();
     const { tree, answer } = await hanging(priced('late-stays'), { onDone });
-    await past(SEND_GRACE_MS);
+    await past(SEND_HELD_MS);
     await answer(outcome('completed'));
     await act(async () => {
       tree.root
@@ -875,7 +923,7 @@ describe('a payment whose call does not answer', () => {
     await press(tree, copy.send.failed);
     await press(tree, copy.send.review);
     await activate(tree, HOLD);
-    await past(SEND_GRACE_MS);
+    await past(SEND_HELD_MS);
     await act(async () => answer(outcome('completed')));
     expect(meaning(tree)).toContain(copy.send.sent);
     await past(HOME_AFTER_MS);
@@ -887,7 +935,7 @@ describe('a payment whose call does not answer', () => {
     const errors = jest.spyOn(console, 'error');
     const unknown = priced('gone-unknown');
     const first = await hanging(unknown);
-    await past(SEND_GRACE_MS);
+    await past(SEND_HELD_MS);
     await act(async () => first.tree.unmount());
     await first.answer(outcome('uncertain'));
     expect(heldRequest(unknown)).toEqual({ status: 'uncertain' });
@@ -905,7 +953,7 @@ describe('a payment whose call does not answer', () => {
   test('answered once the screen has moved on to another request, is recorded without taking it back', async () => {
     const request = priced('moved-on');
     const { tree, answer } = await hanging(request);
-    await past(SEND_GRACE_MS);
+    await past(SEND_HELD_MS);
     // Opened from its chip, to take another request.
     await press(tree, copy.send.request);
     await type(tree, pricedElsewhere('another'));
