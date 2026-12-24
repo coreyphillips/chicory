@@ -166,15 +166,23 @@ const paymentOf = (
   ) ?? null;
 
 /**
- * What the history has shown of a payment broadcasting on chain since its
- * answer, kept once shown: that its transaction is out, and which one, or
- * that it came to nothing or to an unknown outcome first. Kept, because a
- * read can leave a pending row out, and the disc never turns back into the
- * orbit for it.
+ * What the history has shown of a payment since its answer, kept once shown:
+ * that its transaction is out, and which one, or how it came out: a payment
+ * broadcasting that failed or turned unknown first, and one answered in
+ * flight or unknown that has settled. Kept, because a read can leave a
+ * pending row out, and the disc never turns back into the orbit for it.
  */
 type Followed =
   | { broadcast: true; txid?: string }
-  | { broadcast?: false; status: 'failed' | 'uncertain' };
+  | { broadcast?: false; status: 'completed' | 'failed' | 'uncertain' };
+
+/**
+ * Why a payment failed, as it is said: the engine leads its reason with its
+ * own code in brackets, which the diagnostic log keeps and a payer has no
+ * use for.
+ */
+const plainReason = (message: string) =>
+  message.replace(/^\[[A-Z0-9_]+\]\s*/, '') || copy.send.notSent;
 
 /**
  * The control under a result that opens the history. An orbit there would
@@ -442,6 +450,8 @@ export function SendScreen({
   const [followed, setFollowed] = useState<Followed | null>(null);
   // When the result showing came, for how long it is followed.
   const shownAt = useRef(0);
+  // When the payment showing went out, which the history is read against.
+  const sentAt = useRef(0);
   const [busy, setBusy] = useState(false);
   // A review asked for while the wallet was still opening, prepared as its
   // first live read lands (`opening`).
@@ -931,6 +941,24 @@ export function SendScreen({
       setFollowed({ status: item.status });
     }
   }, [answered, followed, item]);
+  // A Lightning payment answered while still in flight, or one whose outcome
+  // was unknown, settles in the history: the result on screen then becomes
+  // what it came to, rather than turning until it is closed by hand. The row
+  // has to be this attempt's own, or no older than it: an earlier attempt at
+  // the same invoice that failed says nothing about this one.
+  const open =
+    !!result &&
+    ((result.status === 'pending' && !answered) ||
+      result.status === 'uncertain');
+  useEffect(() => {
+    if (!open || followed || !result || !item) return;
+    if (item.status === 'completed') setFollowed({ status: 'completed' });
+    else if (
+      item.status === 'failed' &&
+      (item.id === submissionId(result.id) || item.timestamp >= sentAt.current)
+    )
+      setFollowed({ status: 'failed' });
+  }, [open, followed, result, item]);
   const stage =
     answered === 'broadcasting' && followed?.broadcast ? 'broadcast' : answered;
   const status = result
@@ -940,8 +968,10 @@ export function SendScreen({
     result && status
       ? {
           ...resultVisual(status, stage, rail),
-          // Seen broadcasting here, it grows out of its orbit.
-          ...(followed?.broadcast ? { resolves: true } : {}),
+          // Seen under way here, it grows out of its orbit.
+          ...(followed?.broadcast || status !== result.status
+            ? { resolves: status !== 'failed' && status !== 'uncertain' }
+            : {}),
         }
       : null;
   const broadcasting = stage === 'broadcasting' && !followed;
@@ -982,23 +1012,28 @@ export function SendScreen({
       case 'failed':
         haptics.error();
         flash('radish');
-        say(`${copy.send.failed} ${result.message}`, true);
+        say(`${copy.send.failed} ${plainReason(result.message)}`, true);
         break;
     }
     return withdraw;
   }, [result, answered, rail, flash, land, say]);
 
-  // The history moving a broadcasting payment on, once for each answer, with
-  // the mark where it was, so a screen reader is not moved: broadcast, the
+  // The history moving a payment on, once for each answer, with the mark
+  // where it was, so a screen reader is not moved: broadcast or paid, the
   // news its orbit waited for, felt as a held ring's resolve is and heard as
-  // confirming; or failed or unknown first, felt and heard as that outcome
-  // is when the engine answers it. Nothing is felt or said for it over a
+  // confirming or as sent; or failed or unknown first, felt and heard as that
+  // outcome is when the engine answers it. Nothing is felt or said for it over a
   // screen that came after Send.
   useEffect(() => {
     if (!followed || !mounted.current) return;
     if (followed.broadcast) {
       haptics.resolved();
       say(copy.send.confirming);
+      return;
+    }
+    if (followed.status === 'completed') {
+      haptics.resolved();
+      say(copy.send.sent);
       return;
     }
     recordDiagnostic({
@@ -1052,10 +1087,12 @@ export function SendScreen({
 
   const done = visual?.returnsHome || resolved;
   useEffect(() => {
-    if (!done || !onDone || stayed || reader) return;
+    // Only in front: someone who left while it was paying comes back to the
+    // result, not to a Home that says nothing about it.
+    if (!done || !onDone || stayed || reader || !foreground) return;
     const timer = setTimeout(onDone, HOME_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [done, onDone, stayed, reader]);
+  }, [done, onDone, stayed, reader, foreground]);
 
   const stay = () => setStayed(true);
   // Only a result that returns home is kept by a touch: one touched while
@@ -1769,6 +1806,7 @@ export function SendScreen({
     // history shows lets it go until this call answers, so however Send is
     // left from here, and however the request comes back, it is never paid
     // twice (REDESIGN.md rule 6).
+    sentAt.current = Date.now();
     holdRequest(paying, { status: 'pending', calling: true, id: quote.id });
     const call = goingOut();
     taken.set(false);
@@ -2010,6 +2048,8 @@ export function SendScreen({
         ? failed
           ? copy.send.notSent
           : null
+        : failed
+        ? plainReason(result.message)
         : result.message;
     content = (
       <>

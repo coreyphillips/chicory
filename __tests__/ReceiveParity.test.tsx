@@ -6,6 +6,7 @@ import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { Path, Rect } from 'react-native-svg';
 import type {
   Activity,
+  ReceiveQuote,
   ReceiveRequest,
   ReceiveStatus,
 } from '@beignet/wallet-core';
@@ -50,6 +51,8 @@ import {
   clearDiagnostics,
   recentDiagnostics,
 } from '../src/services/diagnosticLog';
+import { SEND_GRACE_MS } from '../src/scenes/send/model';
+import { signalPayment } from '../src/services/paymentSignal';
 import { useReceiveStatus } from '../src/services/useReceiveStatus';
 import type { WalletAdapter } from '../src/services/wallet';
 import { StageProvider, useStageStore } from '../src/stage/StageContext';
@@ -987,6 +990,35 @@ test('an offline amount above what a channel can hold is stopped on the form', a
   await act(async () => tree.unmount());
 });
 
+test('an offline request keeps the stage until it is made, so its saved draft is never resumed beside it', async () => {
+  const onBusy = jest.fn();
+  const client = offlineClient();
+  client.quoteReceive = () => new Promise(() => {});
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(
+      <ReceiveScreen
+        client={client}
+        receivableSats={100000}
+        offlineReceivableSats={30000}
+        onActivity={noop}
+        onBusy={onBusy}
+      />,
+    );
+  });
+  await act(async () => press(tree, 'Receive offline').props.onPress());
+  await enterAmount(tree, '1000');
+  jest.useFakeTimers();
+  await act(async () => {
+    press(tree, 'Continue').props.onPress();
+  });
+  expect(onBusy).toHaveBeenLastCalledWith(true);
+  await act(async () => jest.advanceTimersByTime(10 * SEND_GRACE_MS));
+  expect(onBusy).toHaveBeenLastCalledWith(true);
+  await act(async () => tree.unmount());
+  jest.useRealTimers();
+});
+
 test('capacity changes preserve explicit offline mode until the user switches to ordinary receive', async () => {
   const client = offlineClient();
   const screen = (offlineReceivableSats: number) => (
@@ -1356,6 +1388,99 @@ describe('the safety states on a request', () => {
     await act(async () => press(tree, 'Refresh quote').props.onPress());
     expect(quoteReceive).toHaveBeenCalledTimes(2);
     expect(find(tree, 'Create request')).toBeDefined();
+    await act(async () => tree.unmount());
+  });
+
+  test("a refreshed quote takes the old one's place, without going back to the amount", async () => {
+    let answer!: (next: ReceiveQuote) => void;
+    const quoteReceive = jest
+      .fn()
+      .mockResolvedValueOnce({ ...quote, expiresAt: Date.now() + 1000 })
+      .mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+    let tree!: ReactTestRenderer;
+    await act(async () => {
+      tree = create(
+        <ReceiveScreen
+          client={adapter({ quoteReceive, receive: jest.fn() })}
+          receivableSats={10000}
+          onActivity={noop}
+          onBusy={noop}
+        />,
+      );
+    });
+    await act(async () => press(tree, 'Continue').props.onPress());
+    await act(async () => jest.advanceTimersByTime(2000));
+    await act(async () => press(tree, 'Refresh quote').props.onPress());
+    expect(find(tree, 'Continue')).toBeUndefined();
+    await act(async () =>
+      answer({ ...quote, id: 'q2', expiresAt: Date.now() + 60000 }),
+    );
+    expect(find(tree, 'Create request')).toBeDefined();
+    await act(async () => tree.unmount());
+  });
+
+  test('a primary that never answers holds the stage for its grace and no longer', async () => {
+    const onBusy = jest.fn();
+    let tree!: ReactTestRenderer;
+    await act(async () => {
+      tree = create(
+        <ReceiveScreen
+          client={adapter({ quoteReceive: () => new Promise(() => {}) })}
+          receivableSats={10000}
+          onActivity={noop}
+          onBusy={onBusy}
+        />,
+      );
+    });
+    await act(async () => press(tree, 'Continue').props.onPress());
+    expect(onBusy).toHaveBeenLastCalledWith(true);
+    await act(async () => jest.advanceTimersByTime(SEND_GRACE_MS - 1));
+    expect(onBusy).toHaveBeenLastCalledWith(true);
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(onBusy).toHaveBeenLastCalledWith(false);
+    await act(async () => tree.unmount());
+  });
+
+  test('a payment settling is looked for at once, and again if a read was already out', async () => {
+    const answers: ((status: unknown) => void)[] = [];
+    const getReceiveStatus = jest.fn(
+      () => new Promise(resolve => answers.push(resolve)),
+    );
+    let tree!: ReactTestRenderer;
+    await act(async () => {
+      tree = create(
+        <ReceiveScreen
+          client={adapter({
+            quoteReceive: jest
+              .fn()
+              .mockResolvedValue({ ...quote, expiresAt: Date.now() + 60000 }),
+            receive: jest.fn().mockResolvedValue(request),
+            getReceiveStatus,
+          })}
+          receivableSats={10000}
+          onActivity={noop}
+          onBusy={noop}
+        />,
+      );
+    });
+    await act(async () => press(tree, 'Continue').props.onPress());
+    await act(async () => press(tree, 'Create request').props.onPress());
+    const waits = {
+      phase: 'waiting',
+      receivedSats: 0,
+      confirmedSats: 0,
+      pendingSats: 0,
+      txids: [],
+    };
+    expect(getReceiveStatus).toHaveBeenCalledTimes(1);
+    // The read that was out when it settled may have looked too early.
+    await act(async () => signalPayment());
+    expect(getReceiveStatus).toHaveBeenCalledTimes(1);
+    await act(async () => answers[0](waits));
+    expect(getReceiveStatus).toHaveBeenCalledTimes(2);
+    await act(async () => answers[1](waits));
+    await act(async () => signalPayment());
+    expect(getReceiveStatus).toHaveBeenCalledTimes(3);
     await act(async () => tree.unmount());
   });
 

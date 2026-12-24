@@ -1548,6 +1548,118 @@ describe('a payment broadcast on chain', () => {
     await act(async () => tree.unmount());
   });
 
+  test.each([
+    ['in flight', 'pending', 'soft'],
+    ['of unknown outcome', 'uncertain', 'notificationWarning'],
+  ] as const)(
+    'a Lightning payment %s is followed in the history: paid, it resolves into the sent disc and goes home',
+    async (_, status, came) => {
+      const paymentHash = 'd'.repeat(64);
+      const { tree, onDone, answer, read } = await sent(
+        priced(`followed-${status}`),
+        { route: 'lightning' },
+      );
+      await answer({ ...outcome(status), paymentHash });
+      expect(markOf(tree).returnsHome).toBe(false);
+      const row = (over: Partial<Activity>) =>
+        activityOf('sent', 'pending', {
+          id: 'ln-row',
+          paymentHash,
+          timestamp: Date.now(),
+          ...over,
+        });
+      await read([row({})]);
+      expect(markOf(tree).returnsHome).toBe(false);
+      // An older attempt at the same invoice that failed is not this one.
+      await read([row({ status: 'failed', timestamp: Date.now() - 60_000 })]);
+      expect(markOf(tree).shape).not.toBe('broken');
+      await read([row({ status: 'completed' })]);
+      expect(markOf(tree)).toMatchObject({
+        shape: 'disc',
+        glyph: 'check',
+        title: copy.send.sent,
+        resolves: true,
+      });
+      expect(felt()[0]).toBe(came);
+      // A later read that leaves the row out changes nothing back.
+      await read([]);
+      expect(markOf(tree)).toMatchObject({ shape: 'disc' });
+      await past(HOME_AFTER_MS);
+      expect(onDone).toHaveBeenCalledTimes(1);
+      await act(async () => tree.unmount());
+    },
+  );
+
+  test('a Lightning payment in flight that fails says so, and stays', async () => {
+    const paymentHash = 'e'.repeat(64);
+    const { tree, onDone, answer, read } = await sent(priced('fails-later'), {
+      route: 'lightning',
+    });
+    await answer({ ...outcome('pending'), paymentHash });
+    await read([
+      activityOf('sent', 'failed', {
+        id: 'ln-row',
+        paymentHash,
+        timestamp: Date.now(),
+      }),
+    ]);
+    expect(markOf(tree)).toMatchObject({ shape: 'broken' });
+    expect(logged()).toContain('FAILED');
+    await past(10_000);
+    expect(onDone).not.toHaveBeenCalled();
+    await act(async () => tree.unmount());
+  });
+
+  test("a failure is said without the engine's code, which the log keeps", async () => {
+    const { tree, answer } = await sent(priced('coded-failure'), {
+      route: 'lightning',
+    });
+    await answer({
+      ...outcome('failed'),
+      message: '[NO_ROUTE] No path to the recipient.',
+    });
+    await arrive(true);
+    expect(said).toHaveBeenCalledWith(
+      `${copy.send.failed} No path to the recipient.`,
+      expect.anything(),
+    );
+    expect(meaning(tree)).not.toContain('[NO_ROUTE]');
+    expect(recentDiagnostics().map(entry => entry.message)).toContain(
+      '[NO_ROUTE] No path to the recipient.',
+    );
+    await act(async () => tree.unmount());
+  });
+
+  test('a payment that lands while the app is away waits on its result for the return', async () => {
+    const heardBy: ((next: string) => void)[] = [];
+    const add = AppState.addEventListener;
+    AppState.addEventListener = ((_type: string, listener: never) => {
+      heardBy.push(listener);
+      return { remove: () => {} };
+    }) as never;
+    const was = AppState.currentState;
+    const go = (next: 'active' | 'background') =>
+      act(async () => {
+        AppState.currentState = next;
+        heardBy.forEach(listener => listener(next));
+      });
+    AppState.currentState = 'active';
+    const { tree, onDone, answer } = await sent(priced('while-away'), {
+      route: 'lightning',
+    });
+    await go('background');
+    await answer(outcome('completed'));
+    await past(60_000);
+    expect(onDone).not.toHaveBeenCalled();
+    await go('active');
+    expect(markOf(tree)).toMatchObject({ title: copy.send.sent });
+    await past(HOME_AFTER_MS);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    await act(async () => tree.unmount());
+    AppState.currentState = was;
+    AppState.addEventListener = add;
+  });
+
   /** The row the history keeps for the payment these tests send. */
   const rowOf = (over: Partial<Activity> = {}) =>
     activityOf('sent', 'pending', {
