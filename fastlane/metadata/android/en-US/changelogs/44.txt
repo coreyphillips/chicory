@@ -1,0 +1,3 @@
+Chicory 0.7.31
+* Lightning payments leave the phone sooner, because the wallet does less work for each one.
+* The yellow waiting screen appears after 15 seconds instead of 8. You can still close Send after 8.
