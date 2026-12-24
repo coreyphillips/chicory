@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Keep the wallet connected for up to three minutes after leaving the app with a payment under way. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Read a payment request code. Nothing is recorded or sent. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -31,6 +34,16 @@
           <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
         </intent-filter>
       </service>
+      <!--
+        The payment window: started only as the app leaves the screen with a
+        payment on its way or a request waiting to be paid, and gone within
+        three minutes. See docs/BACKGROUND-PAYMENTS.md.
+      -->
+      <service
+        android:name=".PaymentWindowService"
+        android:exported="false"
+        android:foregroundServiceType="shortService"
+        android:stopWithTask="true" />
       <activity
         android:name=".MainActivity"
         android:label="@string/app_name"

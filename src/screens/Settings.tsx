@@ -132,6 +132,7 @@ import {
 import { duringSystemPrompt } from '../stage/systemPrompt';
 import { usePaneActive } from '../stage/panes/Pane';
 import { useHapticsPreference } from '../services/hapticsPreference';
+import { alertsAvailable, useAlerts } from '../services/paymentAlerts';
 import type { AutoPay } from '../services/autoPayPreference';
 import {
   setAutoPayPreference,
@@ -610,6 +611,48 @@ const HapticsRow = memo(function HapticsLine({
           if (next) haptics.tick();
         } catch (e) {
           setError(e instanceof Error ? e.message : words.phone.hapticsFailed);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    />
+  );
+});
+
+/**
+ * Settings > Payment alerts, on Android: off until it is turned on, which is
+ * when Android asks whether Chicory may notify. A refusal leaves the switch
+ * off and says where to allow it.
+ */
+const AlertsRow = memo(function AlertsLine({
+  edge,
+  step,
+}: {
+  edge: HubEdge;
+  step: number;
+}) {
+  const { on, set } = useAlerts();
+  const { accent } = useAccent();
+  const size = useGlyphSize(ROW_GLYPH);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <ToggleRow
+      edge={edge}
+      step={step}
+      glyph={<Glyph name="bell" size={size} color={accent} />}
+      label={words.phone.alerts}
+      accessibilityLabel={words.phone.alertsLabel}
+      value={on}
+      disabled={busy}
+      error={error}
+      onValueChange={async next => {
+        setBusy(true);
+        setError('');
+        try {
+          await set(next);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : words.phone.alertsFailed);
         } finally {
           setBusy(false);
         }
@@ -1781,6 +1824,7 @@ export function SettingsScreen({
         umbrel,
         channelRecovery,
         fileBackup,
+        alerts: alertsAvailable(),
       }),
     [lead, drainAvailable, erasable, umbrel, channelRecovery, fileBackup],
   );
@@ -1977,6 +2021,8 @@ export function SettingsScreen({
         return <AppLockRow key="applock" {...at} />;
       case 'haptics':
         return <HapticsRow key="haptics" {...at} />;
+      case 'alerts':
+        return <AlertsRow key="alerts" {...at} />;
       case 'autopay':
         return (
           <AutoPayRow

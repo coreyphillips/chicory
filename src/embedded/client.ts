@@ -15,6 +15,10 @@ import type { NetworkProfile, NetworkPreferences } from '../services/networks';
 import { withDeviceSeedSource } from './seed';
 import { ensureTorReady, isOnionHost } from '../services/tor';
 import { markBoot } from '../services/perf';
+import {
+  paymentWindowOpen,
+  subscribePaymentWindow,
+} from '../services/paymentWindow';
 import type { WalletAdapter } from '../services/wallet';
 import type {
   ChannelRecoveryAdapter,
@@ -291,7 +295,7 @@ export async function openDeviceWallet(
         >
       >
     | undefined;
-  let lifecycle: ReturnType<typeof AppState.addEventListener> | undefined;
+  let lifecycle: { remove: () => void } | undefined;
   let committed = false;
   try {
     const registryBytes = storage.volume.read('/wallet/registry.json');
@@ -551,10 +555,23 @@ export async function openDeviceWallet(
     if (Platform.OS === 'android') {
       const onAppState = (state: typeof AppState.currentState) => {
         if (state === 'active' || state === 'background') {
-          runtime.setAppBackgrounded(state === 'background');
+          // A payment window keeps the network and the timers, so the engine
+          // goes on minding its peers through it as if it were in front.
+          runtime.setAppBackgrounded(
+            state === 'background' && !paymentWindowOpen(),
+          );
         }
       };
-      lifecycle = AppState.addEventListener('change', onAppState);
+      const subscription = AppState.addEventListener('change', onAppState);
+      const unsubscribe = subscribePaymentWindow(() =>
+        onAppState(AppState.currentState),
+      );
+      lifecycle = {
+        remove: () => {
+          unsubscribe();
+          subscription.remove();
+        },
+      };
       onAppState(AppState.currentState);
     }
     const origCreateWallet = client.createWallet.bind(client);

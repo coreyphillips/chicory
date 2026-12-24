@@ -359,6 +359,12 @@ export const amountIn = (
   value: unit === 'btc' ? btc(value) : number(value),
 });
 
+/** One amount as a line of text, in the face the balance is drawn in. */
+export const amountText = (value: number, unit: Unit, symbol = false) => {
+  const { prefix, value: figures, suffix } = amountIn(value, unit, symbol);
+  return `${prefix}${figures}${suffix ? ` ${suffix}` : ''}`;
+};
+
 export const compact = (value: string, length = 12) =>
   value.length > length * 2 + 3
     ? `${value.slice(0, length)}…${value.slice(-length)}`

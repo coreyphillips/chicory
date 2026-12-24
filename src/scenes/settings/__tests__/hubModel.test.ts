@@ -98,6 +98,13 @@ describe('the page', () => {
     ]);
   });
 
+  test('payment alerts close the phone group where the phone can give them', () => {
+    const phone = (alerts?: boolean) =>
+      rowsOf('phone', { lead: false, drain: false, erase: true, alerts });
+    expect(phone()).toEqual(['applock', 'haptics', 'autopay']);
+    expect(phone(true)).toEqual(['applock', 'haptics', 'autopay', 'alerts']);
+  });
+
   test('the phrase to save leads, under the same key it keeps as a row', () => {
     const leading = hubItems({ lead: true, drain: false, erase: true });
     expect(leading.slice(0, 3).map(item => [item.key, item.kind])).toEqual([

@@ -233,6 +233,10 @@ export const settings = {
     lockFailed: 'Could not change the lock.',
     haptics: 'Haptics',
     hapticsFailed: 'Could not save the haptics setting.',
+    /** Settings > Payment alerts, on Android. */
+    alerts: 'Payment alerts',
+    alertsLabel: 'Notify me of payments that arrive just after I leave Chicory',
+    alertsFailed: 'Could not save the payment alerts setting.',
     /** Settings > Auto-pay (REDESIGN.md rule 5). */
     autoPay: 'Auto-pay',
     autoPayLabel: 'Auto-pay scanned Lightning invoices',

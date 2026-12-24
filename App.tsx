@@ -20,6 +20,7 @@ import { useAppLock } from './src/services/useAppLock';
 import { PaymentLaunchContext, usePaymentLinks } from './src/services/links';
 import { derivePhase, phaseInput } from './src/stage/phase';
 import { tabOf } from './src/stage/scene';
+import { usePaymentWindow } from './src/services/paymentWindow';
 import { Stage } from './src/stage/Stage';
 import {
   openLink,
@@ -73,6 +74,10 @@ function WalletApp({
   const onLink = useCallback(
     (request: string, source?: 'tap') =>
       openLink({ dispatch, responders }, request, source),
+  // A payment on its way, or a request waiting to be paid, keeps the wallet
+  // connected for a few minutes after the app is left.
+  usePaymentWindow(session);
+
     [dispatch, responders],
   );
   usePaymentLinks(

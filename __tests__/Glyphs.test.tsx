@@ -49,6 +49,7 @@ test('the set is the one REDESIGN.md section 4 names', () => {
     'chevronDown',
     'wallet',
     'grip',
+    'bell',
   ];
   const added = [
     'cog',
