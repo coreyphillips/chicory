@@ -32,7 +32,6 @@ import type {
   MobileBackupPayload,
   SeedBackupPayload,
 } from '../../embedded/fullBackup';
-import { recoveryAdapterOf } from '../../services/recovery';
 import { space } from '../../theme';
 import { countWords, phraseBloom } from './motion';
 import { PhraseBloom } from './PhraseBloom';
@@ -282,14 +281,6 @@ export function CreateWalletScreen({
         ? { recoveryAutoApply: true }
         : {}),
     } as Parameters<WalletAdapter['createWallet']>[0]);
-    if (!hasQuorum && entry.scb) {
-      const recoveryAdapter = recoveryAdapterOf(client);
-      if (recoveryAdapter?.restoreStaticChannelBackup) {
-        await recoveryAdapter
-          .restoreStaticChannelBackup(entry.scb)
-          .catch(() => {});
-      }
-    }
     setPhrase('');
     setPendingLegacyArchive(null);
     setLegacyPassphrase('');
@@ -348,14 +339,6 @@ export function CreateWalletScreen({
         ? { recoveryAutoApply: true }
         : {}),
     } as Parameters<WalletAdapter['createWallet']>[0]);
-    if (!hasQuorum && entry.scb) {
-      const recoveryAdapter = recoveryAdapterOf(client);
-      if (recoveryAdapter?.restoreStaticChannelBackup) {
-        await recoveryAdapter
-          .restoreStaticChannelBackup(entry.scb)
-          .catch(() => {});
-      }
-    }
     setPendingLegacyArchive(null);
     setLegacyPassphrase('');
     const record = { ...wallet };
