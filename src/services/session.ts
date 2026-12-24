@@ -12,6 +12,12 @@ export interface WalletSession {
   backupPending?: boolean;
 }
 const SERVICE = 'com.beignet.wallet.last-session';
+/**
+ * The entry as it was last read or written. Every launch saves the session it
+ * opened, which is almost always the one it has just read, and the wallet's
+ * page waits for that write; the same words are not written again.
+ */
+let stored: string | null = null;
 /** Where a build that could connect to a wallet host kept its credential. */
 const LEGACY_CONNECTION_SERVICE = 'com.beignet.wallet.connection';
 function validate(value: WalletSession) {
@@ -44,6 +50,7 @@ async function forgetHostRemnants() {
 }
 
 export async function loadWalletSession(): Promise<WalletSession | null> {
+  stored = null;
   const saved = await Keychain.getGenericPassword({ service: SERVICE });
   if (!saved) {
     await forgetHostRemnants();
@@ -59,20 +66,21 @@ export async function loadWalletSession(): Promise<WalletSession | null> {
     return null;
   }
   validate(value);
+  stored = saved.password;
   return value;
 }
 export async function saveWalletSession(value: WalletSession) {
   validate(value);
-  const result = await Keychain.setGenericPassword(
-    'beignet-session',
-    JSON.stringify(value),
-    {
-      service: SERVICE,
-      accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    },
-  );
+  const next = JSON.stringify(value);
+  if (next === stored) return;
+  stored = null;
+  const result = await Keychain.setGenericPassword('beignet-session', next, {
+    service: SERVICE,
+    accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
   if (!result)
     throw new Error('Could not save your wallet selection securely.');
+  stored = next;
 }
 /** Service names only: no seed, encryption key or database is read or created. */
 export async function hasSavedDeviceHint(): Promise<boolean> {
@@ -89,6 +97,7 @@ export async function hasSavedDeviceHint(): Promise<boolean> {
 }
 
 export async function clearWalletSession() {
+  stored = null;
   const result = await Keychain.resetGenericPassword({ service: SERVICE });
   if (!result) throw new Error('Could not clear the saved wallet selection.');
 }

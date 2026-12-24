@@ -29,7 +29,7 @@ interface CachedSnapshot {
 }
 
 /**
- * What each wallet's entry last held, less the read's time, which changes on
+ * What each wallet's entry last held, less the times in it, which change on
  * every read. A read that changed nothing else is not written again: with a
  * long history the entry is large, and the secure store is written for a
  * change in the figures, not for the clock. The first save after the entry
@@ -38,28 +38,54 @@ interface CachedSnapshot {
 const lastSaved = new Map<string, string>();
 
 /**
+ * `wallet` without the time of the engine's last look at moving money into
+ * the channel. It looks once a minute and mostly decides to wait, so its time
+ * alone would have the whole entry written again every minute.
+ */
+function withoutPassTime(wallet: WalletSnapshot['wallet']) {
+  const last = wallet?.lfbw?.lastChannelize;
+  if (!last) return wallet;
+  return {
+    ...wallet,
+    lfbw: { ...wallet.lfbw, lastChannelize: { ...last, at: undefined } },
+  };
+}
+
+/**
  * Wallet `walletId`'s entry for `snapshot`, as it is stored, and its
- * figures: the same entry without the read's time, which is what a save
- * compares. With a long history the snapshot is large, and a save runs on
- * every read, so it is serialized once, without its time, and the time is
- * written onto the end of that. JSON.parse reads the entry back as the same
- * `{ version, walletId, snapshot }`; only the time's place among the
- * snapshot's keys has moved.
+ * figures: the same entry without the times that change on every read, which
+ * is what a save compares. With a long history the snapshot is large, and a
+ * save runs on every read, so its history is serialized once and both are
+ * put together from that. JSON.parse reads the entry back as the same
+ * `{ version, walletId, snapshot }`; only the places of the wallet and the
+ * time among the snapshot's keys have moved.
  */
 export function cacheEntry(
   walletId: string,
   snapshot: WalletSnapshot,
 ): { figures: string; stored: string } {
-  const { updatedAt, ...rest } = snapshot;
-  const id = JSON.stringify(walletId);
-  const head = `{"version":1,"walletId":${id},"snapshot":`;
-  const body = JSON.stringify(rest);
-  const figures = head + body;
-  // A time JSON cannot write is left out, as it always was.
-  const time = JSON.stringify(updatedAt) as string | undefined;
-  if (time === undefined) return { figures, stored: `${figures}}` };
-  const open = body === '{}' ? '{' : `${body.slice(0, -1)},`;
-  return { figures, stored: `${head}${open}"updatedAt":${time}}}` };
+  const { updatedAt, wallet, ...rest } = snapshot;
+  const head = `{"version":1,"walletId":${JSON.stringify(
+    walletId,
+  )},"snapshot":`;
+  const body = JSON.stringify(rest).slice(1, -1);
+  // What JSON cannot write, a time or a wallet that is missing, is left out.
+  const entry = (
+    described: unknown,
+    time: string | undefined = undefined,
+  ): string => {
+    const text = JSON.stringify(described) as string | undefined;
+    const keys = [
+      text && `"wallet":${text}`,
+      body,
+      time && `"updatedAt":${time}`,
+    ];
+    return `${head}{${keys.filter(Boolean).join(',')}}}`;
+  };
+  return {
+    figures: entry(withoutPassTime(wallet)),
+    stored: entry(wallet, JSON.stringify(updatedAt) as string | undefined),
+  };
 }
 
 export async function loadCachedSnapshot(

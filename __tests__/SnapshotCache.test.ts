@@ -108,6 +108,24 @@ test('a read that changed only its time is not rewritten, and the first after a 
   expect(Keychain.setGenericPassword).toHaveBeenCalledTimes(3);
 });
 
+test("the engine's minute by minute look at the channel does not rewrite the entry, and what it decides does", async () => {
+  const at = (time: number, action: string): WalletSnapshot => ({
+    ...snapshot,
+    wallet: {
+      ...snapshot.wallet,
+      lfbw: { lastChannelize: { at: time, action } } as never,
+    },
+  });
+  await saveCachedSnapshot('w1', at(1, 'wait'));
+  await saveCachedSnapshot('w1', at(60_001, 'wait'));
+  expect(Keychain.setGenericPassword).toHaveBeenCalledTimes(1);
+  await saveCachedSnapshot('w1', at(120_001, 'open'));
+  expect(Keychain.setGenericPassword).toHaveBeenCalledTimes(2);
+  // The time is still stored with it.
+  const last = (await loadCachedSnapshot('w1'))?.wallet.lfbw?.lastChannelize;
+  expect(last).toEqual({ at: 120_001, action: 'open' });
+});
+
 test('each wallet keeps its own entry, so switching networks does not evict the other', async () => {
   const other: WalletSnapshot = {
     ...snapshot,

@@ -263,6 +263,9 @@ export async function openDeviceWallet(
 ): Promise<EmbeddedWalletClient & Pick<WalletAdapter, 'openPaymentNotes'>> {
   validateDeviceSettings(settings);
   installNativeCrypto();
+  // Asked for before the engine: evaluating it holds this thread, and an
+  // answer asked for after it could only start on its way once it was done.
+  const preferencesRead = loadDevicePreferences();
   // Keep engine evaluation after the native CSPRNG is installed. Loading native
   // storage here also lets host-only users open the app without touching a vault.
   const [
@@ -276,7 +279,7 @@ export async function openDeviceWallet(
     import('./storage'),
     import('./network'),
     import('./iroh'),
-    loadDevicePreferences(),
+    preferencesRead,
   ]);
   // Steps of the boot report (services/perf): the engine's code evaluated,
   // which on Hermes is a cost of its own, then the vault open, then the

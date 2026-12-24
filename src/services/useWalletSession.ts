@@ -26,12 +26,12 @@ import {
 } from './networks';
 import type { NetworkProfile } from './networks';
 import {
-  loadWalletSession,
   saveWalletSession,
   hasSavedDeviceHint,
   clearWalletSession,
 } from './session';
 import type { WalletSession } from './session';
+import { takeNetworks, takeSession } from './readAhead';
 import {
   clearCachedSnapshot,
   loadCachedSnapshot,
@@ -1040,11 +1040,11 @@ export function useWalletSession(view: WalletSessionView) {
     restoreStarted.current = true;
     const active = restoreActive;
     const restore = async () => {
-      const preferencesPromise = loadNetworkPreferences().then(
+      const preferencesPromise = takeNetworks().then(
         value => ({ ok: true as const, value }),
         err => ({ ok: false as const, error: err }),
       );
-      const saved = await loadWalletSession();
+      const saved = await takeSession();
       if (!active.current) return;
       setRememberedSession(saved);
       if (saved) {
