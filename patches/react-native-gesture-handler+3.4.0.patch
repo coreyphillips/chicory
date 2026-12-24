@@ -1,0 +1,23 @@
+diff --git a/node_modules/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/react/RNGestureHandlerButtonViewManager.kt b/node_modules/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/react/RNGestureHandlerButtonViewManager.kt
+index a042563..d54fe1b 100644
+--- a/node_modules/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/react/RNGestureHandlerButtonViewManager.kt
++++ b/node_modules/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/react/RNGestureHandlerButtonViewManager.kt
+@@ -1527,9 +1527,17 @@ class RNGestureHandlerButtonViewManager :
+       it.shouldRecognizeSimultaneously(handler) ||
+         handler.shouldRecognizeSimultaneously(it) ||
+         it.view == this ||
+-        it is HoverGestureHandler
++        it is HoverGestureHandler ||
++        (!exclusive && !isInside(it.view))
+     }
+ 
++    /**
++     * A button that is not exclusive gives way only to a gesture inside itself. Anything else that
++     * was touched first, such as the button beside it, has a finger of its own.
++     */
++    private fun isInside(view: View?): Boolean =
++      generateSequence(view?.parent) { it.parent }.any { it === this }
++
+     private fun tryFreeingResponder() {
+       if (touchResponder === this) {
+         touchResponder = null

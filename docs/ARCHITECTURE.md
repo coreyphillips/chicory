@@ -25,6 +25,7 @@ Keep the app open for payments and channel updates. On Android the wallet stays 
 - An onion server connects without TLS, because its address is already the server's key.
 - After a long stay in the background on Android, the wallet reads its balance at once and checks its primary connection. A peer that answers keeps its socket; a silent one is dialled again.
 - `react-native-tcp-socket` is patched on install, from `patches/` through `patch-package`. Its Android client started two threads per socket and never stopped them, so every closed connection left two parked threads behind, and a day of Electrum checks and reconnects grew the process past a thousand threads (#69). The patch releases both in `destroy()` and after a failed connect.
+- `react-native-gesture-handler` is patched the same way, for the keypad. Its Android button refuses a touch while anything else is being touched, even when told not to be `exclusive`, so the second of two quick thumbs was lost. The patch makes a button that is not exclusive give way only to a gesture inside itself. The keys are the only such buttons here.
 
 ### Tor
 

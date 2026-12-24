@@ -58,6 +58,27 @@ function disc(tree: ReactTestRenderer, label: string) {
 
 beforeEach(() => jest.mocked(HapticFeedback.trigger).mockClear());
 
+/**
+ * Jest presses a key by calling its handler, so it cannot show that a second
+ * thumb is heard or a slip forgiven. Two fingers on an emulator did; this
+ * holds the props, and the patch, that make it so.
+ */
+test('every key shares the touch, and is pressed by a finger that slips off it', async () => {
+  const tree = await mount(<Field />);
+  for (const label of ['1', '0', copy.keypad.backspace]) {
+    const keys = tree.root.findAll(
+      node =>
+        node.props.accessibilityLabel === label && 'exclusive' in node.props,
+    );
+    expect(keys.length).toBeGreaterThan(0);
+    expect(keys[0].props).toMatchObject({
+      exclusive: false,
+      pressRetentionOffset: { top: 20, left: 20, right: 20, bottom: 30 },
+    });
+  }
+  await act(async () => tree.unmount());
+});
+
 test('digits are keyed in and read out grouped, with no system keyboard', async () => {
   const tree = await mount(<Field />);
   expect(readout(tree).props.accessibilityValue.text).toBe('0 sats');
