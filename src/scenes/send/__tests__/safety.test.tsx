@@ -1590,6 +1590,84 @@ describe('a payment broadcast on chain', () => {
     },
   );
 
+  test('a payment that ran out of time shows what it came to once it is paid', async () => {
+    const paymentHash = 'f'.repeat(64);
+    const { tree, answer, read } = await sent(priced('settles-later'), {
+      route: 'lightning',
+    });
+    // The least the recipient gets, and the most the fee can be.
+    await answer({
+      ...outcome('uncertain'),
+      paymentHash,
+      amountSats: 9_950,
+      feeSats: 50,
+      feeEstimated: true,
+    });
+    const shown = () => ({
+      sats: tree.root.findAllByType(Amount)[0].props.sats,
+      fee: tree.root.findAll(
+        node =>
+          node.props.accessibilityLabel === copy.send.feePaid &&
+          node.props.accessibilityValue?.text === copy.amount.spoken(3),
+      ).length,
+    });
+    expect(shown()).toEqual({ sats: 9_950, fee: 0 });
+    await read([
+      activityOf('sent', 'completed', {
+        id: `payment:${paymentHash}`,
+        paymentHash,
+        amountSats: 9_997,
+        feeSats: 3,
+        timestamp: Date.now(),
+      }),
+    ]);
+    expect(shown().sats).toBe(9_997);
+    expect(shown().fee).toBeGreaterThan(0);
+    // And goes on showing it after a read that leaves the row out.
+    await read([]);
+    expect(shown().sats).toBe(9_997);
+    await act(async () => tree.unmount());
+  });
+
+  test('a payment the engine had already taken is followed by its invoice', async () => {
+    const invoice =
+      'lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh';
+    const paymentHash =
+      '0001020304050607080900010203040506070809000102030405060708090102';
+    jest.useFakeTimers();
+    const client = {
+      prepareSend: jest.fn().mockResolvedValue(quote({ route: 'lightning' })),
+      send: jest
+        .fn()
+        .mockRejectedValue(coded('ALREADY_SUBMITTED', 'Already submitted.')),
+    };
+    const tree = await draw(client, { initialRequest: invoice });
+    await press(tree, copy.send.review);
+    await activate(tree, HOLD);
+    expect(markOf(tree).title).toBe(copy.send.unknown);
+    // The history names the payment by its invoice, not by this submission.
+    await act(async () =>
+      tree.update(
+        screen(client, {
+          initialRequest: invoice,
+          activity: [
+            activityOf('sent', 'completed', {
+              id: `payment:${paymentHash}`,
+              paymentHash,
+              timestamp: Date.now(),
+            }),
+          ],
+        }),
+      ),
+    );
+    expect(markOf(tree)).toMatchObject({
+      shape: 'disc',
+      glyph: 'check',
+      title: copy.send.sent,
+    });
+    await act(async () => tree.unmount());
+  });
+
   test('a Lightning payment in flight that fails says so, and stays', async () => {
     const paymentHash = 'e'.repeat(64);
     const { tree, onDone, answer, read } = await sent(priced('fails-later'), {

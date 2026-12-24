@@ -117,6 +117,7 @@ import {
   heldRequest,
   heldVersion,
   holdRequest,
+  paymentHashOf,
   submissionId,
   subscribeHeld,
 } from '../stage/heldRequests';
@@ -174,7 +175,19 @@ const paymentOf = (
  */
 type Followed =
   | { broadcast: true; txid?: string }
-  | { broadcast?: false; status: 'completed' | 'failed' | 'uncertain' };
+  | {
+      broadcast?: false;
+      status: 'completed' | 'failed' | 'uncertain';
+      /**
+       * What it came to, once it is paid. The answer to a payment of
+       * everything that ran out of time only has the least the recipient
+       * gets and the most the fee can be.
+       */
+      paid?: Pick<
+        Activity,
+        'amountSats' | 'feeSats' | 'feeKnown' | 'feeEstimated'
+      >;
+    };
 
 /**
  * Why a payment failed, as it is said: the engine leads its reason with its
@@ -952,7 +965,8 @@ export function SendScreen({
       result.status === 'uncertain');
   useEffect(() => {
     if (!open || followed || !result || !item) return;
-    if (item.status === 'completed') setFollowed({ status: 'completed' });
+    if (item.status === 'completed')
+      setFollowed({ status: 'completed', paid: item });
     else if (
       item.status === 'failed' &&
       (item.id === submissionId(result.id) || item.timestamp >= sentAt.current)
@@ -1830,6 +1844,9 @@ export function SendScreen({
         outcome = {
           id: quote.id,
           status: 'uncertain',
+          // The history may show it under its invoice rather than this
+          // submission, and only then can it be followed to its end.
+          paymentHash: paymentHashOf(paying) ?? undefined,
           amountSats: quote.amountSats,
           feeSats: quote.feeSats,
           feeEstimated: true,
@@ -2039,6 +2056,7 @@ export function SendScreen({
       result.txid ||
       (followed?.broadcast ? followed.txid : undefined) ||
       result.paymentHash;
+    const paid = (!followed?.broadcast && followed?.paid) || result;
     const failed = status === 'failed';
     const uncertain = status === 'uncertain';
     // The engine's answer said a payment the history then showed failed or
@@ -2081,7 +2099,7 @@ export function SendScreen({
           />
           <Reanimated.View entering={landing(0)}>
             <Amount
-              sats={result.amountSats}
+              sats={paid.amountSats}
               unit={unit}
               symbol={symbol}
               masked={masked}
@@ -2092,28 +2110,28 @@ export function SendScreen({
             entering={landing(1)}
             accessible
             accessibilityLabel={
-              result.feeEstimated ? copy.send.reviewedFee : copy.send.feePaid
+              paid.feeEstimated ? copy.send.reviewedFee : copy.send.feePaid
             }
             accessibilityValue={{
               text:
-                result.feeKnown === false
+                paid.feeKnown === false
                   ? copy.send.feeUnavailable
-                  : copy.amount.spoken(result.feeSats),
+                  : copy.amount.spoken(paid.feeSats),
             }}
             style={styles.fee}
           >
             <Glyph name={rail} size={16} color={palette.steam} />
             <Text style={styles.feeText} maxFontSizeMultiplier={LINE_SCALE}>
-              {result.feeEstimated ? '+ ≈' : '+'}
+              {paid.feeEstimated ? '+ ≈' : '+'}
             </Text>
-            {result.feeKnown === false ? (
+            {paid.feeKnown === false ? (
               <Glyph name="question" size={16} color={palette.steam} />
             ) : (
               <Text style={styles.feeText} maxFontSizeMultiplier={LINE_SCALE}>
                 {masked
                   ? MASK
                   : inlineAmount(
-                      result.feeSats,
+                      paid.feeSats,
                       unit,
                       symbol,
                       typography.line.fontSize,
