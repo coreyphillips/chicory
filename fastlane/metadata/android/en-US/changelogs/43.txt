@@ -1,0 +1,7 @@
+Chicory 0.7.30
+* The wallet reconnects in a few seconds after the screen has been off.
+* It stays connected for a short time when you leave with a payment or a request under way, so it can still be paid.
+* New Payment alerts in Settings, off by default.
+* A payment left in flight now shows how it came out.
+* Launch is faster, and Home uses less memory.
+* The keypad hears two quick thumbs.
