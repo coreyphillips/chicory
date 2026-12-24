@@ -758,13 +758,21 @@ export function heldVisual(
 export const HOME_AFTER_MS = 2200;
 
 /**
- * How long a payment's call keeps the stage busy. Most payments answer well
- * inside it and show their result where they were sent. One that has not
- * answered by then lets the stage go and moves to the held ring, so Send is
- * never a dead end while a payment hangs; the call goes on, and its answer
- * is recorded whenever it comes.
+ * How long a call to the engine keeps the stage busy. One that has not
+ * answered by then lets the stage go, so Close works and Send is never a
+ * dead end while a payment hangs; the call goes on, and its answer is
+ * recorded whenever it comes.
  */
 export const SEND_GRACE_MS = 8_000;
+
+/**
+ * How long a payment is shown going out before its screen moves to the held
+ * ring, which is honey and says to wait. It is longer than the stage is held:
+ * a payment that crosses several nodes can take more than eight seconds with
+ * nothing wrong, and most of those still answer inside this, so they show
+ * their result where they were sent and never a warning first.
+ */
+export const SEND_HELD_MS = 15_000;
 
 /**
  * How long a primary that is away is given to come back. The wallet

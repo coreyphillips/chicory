@@ -8,6 +8,7 @@ import type {
   Activity,
   SendReview,
   WalletSnapshot,
+  SendResult,
 } from '@beignet/wallet-core';
 import { copy } from '../../../design/copy';
 import { haptics } from '../../../design/haptics';
@@ -41,7 +42,12 @@ import {
 } from '../../../stage/StageContext';
 import type { StageStore } from '../../../stage/StageContext';
 import { activityOf, hex } from '../../../../test-support/fixtures';
-import { PRIMARY_RETRY_MS, PRIMARY_WAIT_MS, SEND_GRACE_MS } from '../model';
+import {
+  PRIMARY_RETRY_MS,
+  PRIMARY_WAIT_MS,
+  SEND_GRACE_MS,
+  SEND_HELD_MS,
+} from '../model';
 import { mount } from '../../../../test-support/guard';
 import { activate, field, find, press } from '../../../../test-support/query';
 import { MASK } from '../../../theme';
@@ -691,8 +697,13 @@ test('a payment that does not answer lets the stage go after its grace, and its 
     await act(async () => stage.actions.home());
     expect(stage.state.scene).toMatchObject({ name: 'send', key });
     await act(async () => jest.advanceTimersByTime(SEND_GRACE_MS));
-    // The payment is still out: the held ring, honey on the ground, and the
-    // way out free.
+    // The way out is free, with no word of trouble yet.
+    expect(stage.state.busy).toBe(false);
+    expect(stage.tint.read().held).not.toBe('honey');
+    await act(async () =>
+      jest.advanceTimersByTime(SEND_HELD_MS - SEND_GRACE_MS),
+    );
+    // The payment is still out: the held ring, honey on the ground.
     const heldRing = () =>
       tree.root
         .findByType(SendScreen)
@@ -713,6 +724,50 @@ test('a payment that does not answer lets the stage go after its grace, and its 
     expect(stage.state.scene).toMatchObject({ name: 'send', prefill: hung });
     expect(heldRing()).not.toEqual([]);
     expect(find(tree, copy.send.review)).toBeUndefined();
+    await act(async () => tree.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a link that lands once the stage is let go takes the screen, and the answer to the payment before it never does', async () => {
+  jest.useFakeTimers();
+  try {
+    jest.spyOn(client, 'prepareSend').mockResolvedValue(quote);
+    let answer!: (result: SendResult) => void;
+    jest.spyOn(client, 'send').mockReturnValue(
+      new Promise(resolve => {
+        answer = resolve;
+      }),
+    );
+    const slow =
+      'bitcoin:bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq?amount=0.000042&label=scene-slow';
+    const other =
+      'bitcoin:bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq?amount=0.00001&label=scene-next';
+    const tree = await mount(<OnCanvas />);
+    await act(async () => stage.actions.openSend(slow));
+    await press(tree, copy.send.review);
+    await activate(tree, copy.send.sendSats(4200));
+    // Let go, and not on its held ring yet.
+    await act(async () => jest.advanceTimersByTime(SEND_GRACE_MS));
+    await act(async () => stage.dispatch({ type: 'link', request: other }));
+    const review = () => find(tree, copy.send.review);
+    expect(review()).toBeDefined();
+    // The held ring's own time passes, and then the payment answers.
+    await act(async () => jest.advanceTimersByTime(SEND_HELD_MS));
+    expect(review()).toBeDefined();
+    await act(async () =>
+      answer({
+        id: quote.id,
+        status: 'uncertain',
+        amountSats: 4200,
+        feeSats: 1,
+        message: '',
+      }),
+    );
+    expect(review()).toBeDefined();
+    expect(heldRequest(slow)).toEqual({ status: 'uncertain' });
+    expect(heldRequest(other)).toBeNull();
     await act(async () => tree.unmount());
   } finally {
     jest.useRealTimers();

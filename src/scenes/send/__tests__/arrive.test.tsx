@@ -13,7 +13,7 @@ import { clearHeldRequests } from '../../../stage/heldRequests';
 import { activate, press } from '../../../../test-support/query';
 import { Amount } from '../Amount';
 import { Commit } from '../Commit';
-import { HOME_AFTER_MS, SEND_GRACE_MS } from '../model';
+import { HOME_AFTER_MS, SEND_HELD_MS } from '../model';
 import { ResultMark } from '../ResultMark';
 
 jest.mock('../../../design/announce', () => ({ announce: jest.fn() }));
@@ -216,12 +216,12 @@ test('a warned hold hands over its honey, and a result goes home as before', asy
   await act(async () => tree.unmount());
 });
 
-test('the held ring a payment past its grace moves to grows out of the hold too', async () => {
+test('the held ring a payment still out moves to grows out of the hold too', async () => {
   const { send } = deferred();
   const client = { prepareSend: jest.fn().mockResolvedValue(quote()), send };
   const tree = await reviewed(client);
   await activate(tree, HOLD);
-  await act(async () => jest.advanceTimersByTime(SEND_GRACE_MS));
+  await act(async () => jest.advanceTimersByTime(SEND_HELD_MS));
   const mark = tree.root.findByType(ResultMark);
   expect(mark.props.visual.shape).toBe('held');
   expect(mark.props.arrival?.from).toEqual(CENTRE);
@@ -253,7 +253,7 @@ test("a held ring gone before the hold's look has given way lets the arrival go 
   const client = { prepareSend: jest.fn().mockResolvedValue(quote()), send };
   const tree = await reviewed(client);
   await activate(tree, HOLD);
-  await act(async () => jest.advanceTimersByTime(SEND_GRACE_MS));
+  await act(async () => jest.advanceTimersByTime(SEND_HELD_MS));
   expect(tree.root.findByType(ResultMark).props.arrival).not.toBeNull();
   // The chip tapped within the half second opens compose again: the ring
   // goes, nothing is left growing out of a hold that is gone, and compose

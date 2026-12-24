@@ -1,3 +1,4 @@
+import { fs, path, ROOT } from '../test-support/node';
 import { createPortableRuntime } from '@beignet/portable-engine';
 
 // Exercise the installed engine, rather than mocking the wallet adapter. A
@@ -43,3 +44,24 @@ test('the installed engine reports the verified upstream release', async () => {
     await runtime.close();
   }
 });
+
+// The app loads portable.mjs and Jest loads portable.cjs, so a change patched
+// into one alone passes here and is missing on the phone. These are what keep
+// a payment from deriving its keys over again on the JavaScript thread.
+test.each(['portable.mjs', 'portable.cjs'])(
+  "%s derives a payment's keys once, and ahead of it",
+  file => {
+    const bundle: string = fs.readFileSync(
+      path.join(ROOT, 'node_modules/@beignet/portable-engine/dist', file),
+      'utf8',
+    );
+    // Every build of a commitment takes the keys kept for it.
+    expect(bundle.match(/\bcomputeCommitmentKeys\(/g)).toHaveLength(2);
+    // Each of the three senders hands its onion the secrets it already has.
+    expect(
+      bundle.match(/onionHops,\s+paymentHash,\s+shared\s+\)/g),
+    ).toHaveLength(3);
+    // The quote starts the next commitments' keys.
+    expect(bundle).toMatch(/LIGHTNING_QUOTES\.has\([^)]*\)\)\s+deriveAhead\(/);
+  },
+);

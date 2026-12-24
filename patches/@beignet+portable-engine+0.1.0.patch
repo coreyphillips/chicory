@@ -1,8 +1,246 @@
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
-index 9bb7907..8a6c031 100644
+index 9bb7907..7c93a37 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.cjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
-@@ -212495,6 +212495,9 @@ async function createPortableRuntime(options) {
+@@ -86820,7 +86820,43 @@ function getRemoteCommitmentLeaseBlockheight(state) {
+   }
+   return state.leaseCommitBlockheight;
+ }
++var COMMITMENT_KEYS_KEPT = 32;
++var commitmentKeysKept = /* @__PURE__ */ new Map();
++var copyCommitmentKeys = (keys) => ({
++  revocationPubkey: import_buffer.Buffer.from(keys.revocationPubkey),
++  localDelayedPubkey: import_buffer.Buffer.from(keys.localDelayedPubkey),
++  remotePaymentPubkey: import_buffer.Buffer.from(keys.remotePaymentPubkey),
++  localHtlcPubkey: import_buffer.Buffer.from(keys.localHtlcPubkey),
++  remoteHtlcPubkey: import_buffer.Buffer.from(keys.remoteHtlcPubkey)
++});
+ function deriveCommitmentKeys(localBasepoints, remoteBasepoints, perCommitmentPoint, isLocal) {
++  const id = import_buffer.Buffer.concat([
++    import_buffer.Buffer.from([isLocal ? 1 : 0]),
++    perCommitmentPoint,
++    ...[localBasepoints, remoteBasepoints].flatMap((side) => [
++      side.revocationBasepoint,
++      side.paymentBasepoint,
++      side.delayedPaymentBasepoint,
++      side.htlcBasepoint
++    ])
++  ]).toString("hex");
++  let keys = commitmentKeysKept.get(id);
++  if (keys) commitmentKeysKept.delete(id);
++  else
++    keys = copyCommitmentKeys(
++      computeCommitmentKeys(
++        localBasepoints,
++        remoteBasepoints,
++        perCommitmentPoint,
++        isLocal
++      )
++    );
++  commitmentKeysKept.set(id, keys);
++  if (commitmentKeysKept.size > COMMITMENT_KEYS_KEPT)
++    commitmentKeysKept.delete(commitmentKeysKept.keys().next().value);
++  return copyCommitmentKeys(keys);
++}
++function computeCommitmentKeys(localBasepoints, remoteBasepoints, perCommitmentPoint, isLocal) {
+   if (isLocal) {
+     return {
+       revocationPubkey: deriveRevocationPubkey(
+@@ -95065,6 +95101,7 @@ function computeSharedSecrets(sessionKey, hops) {
+     ephemeralKeys.push(ephemeralPub);
+     const sharedSecret = generateSharedSecret(currentKey, hops[i2]);
+     sharedSecrets.push(sharedSecret);
++    if (i2 === hops.length - 1) break;
+     const blindingFactor = computeBlindingFactor(ephemeralPub, sharedSecret);
+     ephemeralPub = pointMultiply(ephemeralPub, blindingFactor);
+     currentKey = privateMultiply(currentKey, blindingFactor);
+@@ -95324,17 +95361,16 @@ function generateFiller(sharedSecrets, payloadSizes) {
+ function onionPayloadBytes(payloads) {
+   return payloads.reduce((sum, p2) => sum + encodeHopPayload(p2).length + 32, 0);
+ }
+-function constructOnionPacket(sessionKey, hops, associatedData) {
++function constructOnionPacket(sessionKey, hops, associatedData, shared) {
+   if (hops.length === 0) {
+     throw new Error("At least one hop is required");
+   }
+   if (hops.length > 20) {
+     throw new Error("Too many hops (max 20)");
+   }
+-  const hopPubkeys = hops.map((h2) => h2.pubkey);
+-  const { sharedSecrets, ephemeralKeys } = computeSharedSecrets(
++  const { sharedSecrets, ephemeralKeys } = shared ?? computeSharedSecrets(
+     sessionKey,
+-    hopPubkeys
++    hops.map((h2) => h2.pubkey)
+   );
+   const encodedPayloads = hops.map((h2) => encodeHopPayload(h2.payload));
+   const payloadSizes = encodedPayloads.map((p2) => p2.length);
+@@ -107601,6 +107637,36 @@ var _Channel = class _Channel {
+       )
+     );
+   }
++  /**
++   * Steps that derive the keys of the commitments a payment signs next: the
++   * peer's next one, then our own next two (the HTLC's add and its removal).
++   * The peer's second is not known until it revokes its first.
++   */
++  nextCommitmentKeySteps() {
++    const step = (isLocal, point) => () => {
++      const state = this._state;
++      const at = state.remoteBasepoints && point();
++      if (at)
++        deriveCommitmentKeys(
++          state.localBasepoints,
++          state.remoteBasepoints,
++          at,
++          isLocal
++        );
++    };
++    const local = (ahead) => () => getPerCommitmentPoint(
++      this._state.localPerCommitmentSeed,
++      this._state.localCommitmentNumber + ahead
++    );
++    return [
++      step(
++        false,
++        () => this._state.remoteNextPerCommitmentPoint ?? this._state.remoteCurrentPerCommitmentPoint
++      ),
++      step(true, local(1n)),
++      step(true, local(2n))
++    ];
++  }
+   /**
+    * A conservative ceiling on the outbound HTLC value this channel can add
+    * right now, in msat: local balance minus the reserve the peer requires,
+@@ -185312,11 +185378,13 @@ var _LightningNode = class _LightningNode extends TypedEmitter {
+     );
+     const sessionKey = randomBytes2(32);
+     const hopPubkeys = hops.map((h2) => h2.pubkey);
+-    const { sharedSecrets } = computeSharedSecrets(sessionKey, hopPubkeys);
++    const shared = computeSharedSecrets(sessionKey, hopPubkeys);
++    const { sharedSecrets } = shared;
+     const onionPacket = constructOnionPacket(
+       sessionKey,
+       onionHops,
+-      paymentHash
++      paymentHash,
++      shared
+     );
+     const onionBuf = encodeOnionPacket(onionPacket);
+     const firstHopPubkey = hops[0].pubkey.toString("hex");
+@@ -185837,11 +185905,13 @@ var _LightningNode = class _LightningNode extends TypedEmitter {
+     );
+     const sessionKey = randomBytes2(32);
+     const hopPubkeys = hops.map((h2) => h2.pubkey);
+-    const { sharedSecrets } = computeSharedSecrets(sessionKey, hopPubkeys);
++    const shared = computeSharedSecrets(sessionKey, hopPubkeys);
++    const { sharedSecrets } = shared;
+     const onionPacket = constructOnionPacket(
+       sessionKey,
+       onionHops,
+-      paymentHash
++      paymentHash,
++      shared
+     );
+     const onionBuf = encodeOnionPacket(onionPacket);
+     const firstHopPubkey = hops[0].pubkey.toString("hex");
+@@ -186039,11 +186109,13 @@ var _LightningNode = class _LightningNode extends TypedEmitter {
+       );
+       const sessionKey = randomBytes2(32);
+       const hopPubkeys = hops.map((h2) => h2.pubkey);
+-      const { sharedSecrets } = computeSharedSecrets(sessionKey, hopPubkeys);
++      const shared = computeSharedSecrets(sessionKey, hopPubkeys);
++      const { sharedSecrets } = shared;
+       const onionPacket = constructOnionPacket(
+         sessionKey,
+         onionHops,
+-        paymentHash
++        paymentHash,
++        shared
+       );
+       const onionBuf = encodeOnionPacket(onionPacket);
+       const outChannel = this.firstHopChannelFor(partRoute);
+@@ -191644,6 +191716,27 @@ var _LightningNode = class _LightningNode extends TypedEmitter {
+       return null;
+     }
+   }
++  /**
++   * The curve work a payment's first commitments will need, as steps a
++   * caller can run while the payer is still looking at the quote, one at a
++   * time so a single-threaded host stays responsive. Each step only fills
++   * the cache deriveCommitmentKeys keeps: nothing is sent, signed or stored,
++   * and a payment that comes first, or leaves over another channel, derives
++   * its own keys as ever.
++   */
++  prepareCommitmentKeys() {
++    let best;
++    let most = 0n;
++    for (const channel of this.channelManager.listChannels()) {
++      if (!channel.acceptsNewHtlcs()) continue;
++      const outbound = channel.getSpendableOutboundMsat();
++      if (outbound > most) {
++        best = channel;
++        most = outbound;
++      }
++    }
++    return best ? best.nextCommitmentKeySteps() : [];
++  }
+   /**
+    * Estimate payment success probability, fees, and route quality for an invoice.
+    * Uses MissionControl penalty history and route analysis to provide intelligence
+@@ -209246,6 +209339,14 @@ var _BeignetNode = class _BeignetNode extends TypedEmitter {
+     if (!estimate) return null;
+     return { ...estimate, feeMsat: estimate.feeMsat.toString() };
+   }
++  /**
++   * Steps that derive the keys a payment's first commitments will need, for
++   * a host to run between a quote and the payment. Empty without a channel
++   * that can send. See LightningNode.prepareCommitmentKeys.
++   */
++  prepareCommitmentKeys() {
++    return this.node.prepareCommitmentKeys();
++  }
+   estimatePayment(bolt11, amountSats) {
+     const estimate = this.node.estimatePayment(bolt11, amountSats);
+     if (!estimate) return null;
+@@ -211790,6 +211891,11 @@ var ROUTE_FINDING = /* @__PURE__ */ new Set([
+   "POST /invoice/pay-all/quote",
+   "POST /invoice/pay-all"
+ ]);
++var LIGHTNING_QUOTES = /* @__PURE__ */ new Set([
++  "POST /payment/estimate",
++  "POST /invoice/pay-all/quote"
++]);
++var DERIVE_AHEAD_MS = 50;
+ var SUPPORTED_NETWORKS = Object.freeze([
+   "mainnet",
+   "testnet",
+@@ -212173,6 +212279,24 @@ async function createPortableRuntime(options) {
+     }, 0);
+     pendingTimers.add(pending);
+   };
++  const deriveAhead = (n2) => {
++    let steps;
++    const later = () => {
++      const pending = setTimeout(() => {
++        pendingTimers.delete(pending);
++        if (closed || node !== n2) return;
++        try {
++          steps ??= n2.prepareCommitmentKeys();
++          steps.shift()?.();
++        } catch {
++          return;
++        }
++        if (steps.length) later();
++      }, DERIVE_AHEAD_MS);
++      pendingTimers.add(pending);
++    };
++    later();
++  };
+   let setupRunning;
+   const SETUP_RETRY_MS = [5e3, 15e3, 3e4];
+   const retrySetupSoon = (attempt = 0) => {
+@@ -212495,6 +212619,9 @@ async function createPortableRuntime(options) {
          options.onDiagnostic?.((0, import_peer_diagnostics.peerDiagnostic)(event, first, second));
        });
      }
@@ -12,7 +250,7 @@ index 9bb7907..8a6c031 100644
      (0, import_splice_status.watchBroadcastErrors)({
        node: liveNode,
        activity,
-@@ -212847,6 +212850,15 @@ async function createPortableRuntime(options) {
+@@ -212847,6 +212974,15 @@ async function createPortableRuntime(options) {
      return known === void 0 ? channel : { ...channel, fundingConfirmed: known };
    });
    const directFundingStatus = (status) => status === "CONFIRMED" ? "completed" : status === "SIGNED_PENDING" || status === "MEMPOOL_SEEN" ? "pending" : status === "FAILED" || status === "ABORTED" || status === "CREATED" || status === "OFFERED" ? "failed" : null;
@@ -28,7 +266,7 @@ index 9bb7907..8a6c031 100644
    const reconcileActivity = async () => {
      if (!node || reconciling || durabilityFailed || recoveryHold()) return;
      reconciling = true;
-@@ -212857,9 +212869,14 @@ async function createPortableRuntime(options) {
+@@ -212857,9 +212993,14 @@ async function createPortableRuntime(options) {
        for (const row of activity) {
          if (!["pending", "uncertain"].includes(row.status)) continue;
          if (row.method === "direct-funding") {
@@ -44,7 +282,7 @@ index 9bb7907..8a6c031 100644
            const next = directFundingStatus(rec.status);
            if (rec.fundingTxid && !row.txid) {
              row.txid = rec.fundingTxid;
-@@ -213267,6 +213284,12 @@ async function createPortableRuntime(options) {
+@@ -213267,6 +213408,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -57,7 +295,7 @@ index 9bb7907..8a6c031 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
-@@ -213295,15 +213318,17 @@ async function createPortableRuntime(options) {
+@@ -213295,15 +213442,17 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
          } catch (error) {
            activity.pop();
@@ -76,7 +314,7 @@ index 9bb7907..8a6c031 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -213314,9 +213339,16 @@ async function createPortableRuntime(options) {
+@@ -213314,9 +213463,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
@@ -96,7 +334,19 @@ index 9bb7907..8a6c031 100644
            throw error;
          } finally {
            directFundingInFlight -= 1;
-@@ -213590,6 +213622,16 @@ async function createPortableRuntime(options) {
+@@ -213567,7 +213723,10 @@ async function createPortableRuntime(options) {
+     if (wallet) {
+       if (!record2 || wallet[1] !== record2.id)
+         failure("NOT_FOUND", "Wallet not found", 404);
+-      return clone2(await daemon(method, wallet[2], body));
++      const answer = clone2(await daemon(method, wallet[2], body));
++      if (node && LIGHTNING_QUOTES.has(`${method} ${wallet[2]}`))
++        deriveAhead(node);
++      return answer;
+     }
+     failure("NOT_FOUND", "Unknown embedded wallet operation", 404);
+   }
+@@ -213590,6 +213749,16 @@ async function createPortableRuntime(options) {
          node.getNode?.()?.getPeerManager?.()?.setAppBackgrounded(backgrounded);
        }
      },
@@ -114,10 +364,248 @@ index 9bb7907..8a6c031 100644
        if (released) return;
        if (closing) return closing;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
-index d99d5e3..4486e78 100644
+index d99d5e3..eae491a 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.mjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
-@@ -212483,6 +212483,9 @@ async function createPortableRuntime(options) {
+@@ -86808,7 +86808,43 @@ function getRemoteCommitmentLeaseBlockheight(state) {
+   }
+   return state.leaseCommitBlockheight;
+ }
++var COMMITMENT_KEYS_KEPT = 32;
++var commitmentKeysKept = /* @__PURE__ */ new Map();
++var copyCommitmentKeys = (keys) => ({
++  revocationPubkey: import_buffer.Buffer.from(keys.revocationPubkey),
++  localDelayedPubkey: import_buffer.Buffer.from(keys.localDelayedPubkey),
++  remotePaymentPubkey: import_buffer.Buffer.from(keys.remotePaymentPubkey),
++  localHtlcPubkey: import_buffer.Buffer.from(keys.localHtlcPubkey),
++  remoteHtlcPubkey: import_buffer.Buffer.from(keys.remoteHtlcPubkey)
++});
+ function deriveCommitmentKeys(localBasepoints, remoteBasepoints, perCommitmentPoint, isLocal) {
++  const id = import_buffer.Buffer.concat([
++    import_buffer.Buffer.from([isLocal ? 1 : 0]),
++    perCommitmentPoint,
++    ...[localBasepoints, remoteBasepoints].flatMap((side) => [
++      side.revocationBasepoint,
++      side.paymentBasepoint,
++      side.delayedPaymentBasepoint,
++      side.htlcBasepoint
++    ])
++  ]).toString("hex");
++  let keys = commitmentKeysKept.get(id);
++  if (keys) commitmentKeysKept.delete(id);
++  else
++    keys = copyCommitmentKeys(
++      computeCommitmentKeys(
++        localBasepoints,
++        remoteBasepoints,
++        perCommitmentPoint,
++        isLocal
++      )
++    );
++  commitmentKeysKept.set(id, keys);
++  if (commitmentKeysKept.size > COMMITMENT_KEYS_KEPT)
++    commitmentKeysKept.delete(commitmentKeysKept.keys().next().value);
++  return copyCommitmentKeys(keys);
++}
++function computeCommitmentKeys(localBasepoints, remoteBasepoints, perCommitmentPoint, isLocal) {
+   if (isLocal) {
+     return {
+       revocationPubkey: deriveRevocationPubkey(
+@@ -95053,6 +95089,7 @@ function computeSharedSecrets(sessionKey, hops) {
+     ephemeralKeys.push(ephemeralPub);
+     const sharedSecret = generateSharedSecret(currentKey, hops[i2]);
+     sharedSecrets.push(sharedSecret);
++    if (i2 === hops.length - 1) break;
+     const blindingFactor = computeBlindingFactor(ephemeralPub, sharedSecret);
+     ephemeralPub = pointMultiply(ephemeralPub, blindingFactor);
+     currentKey = privateMultiply(currentKey, blindingFactor);
+@@ -95312,17 +95349,16 @@ function generateFiller(sharedSecrets, payloadSizes) {
+ function onionPayloadBytes(payloads) {
+   return payloads.reduce((sum, p2) => sum + encodeHopPayload(p2).length + 32, 0);
+ }
+-function constructOnionPacket(sessionKey, hops, associatedData) {
++function constructOnionPacket(sessionKey, hops, associatedData, shared) {
+   if (hops.length === 0) {
+     throw new Error("At least one hop is required");
+   }
+   if (hops.length > 20) {
+     throw new Error("Too many hops (max 20)");
+   }
+-  const hopPubkeys = hops.map((h2) => h2.pubkey);
+-  const { sharedSecrets, ephemeralKeys } = computeSharedSecrets(
++  const { sharedSecrets, ephemeralKeys } = shared ?? computeSharedSecrets(
+     sessionKey,
+-    hopPubkeys
++    hops.map((h2) => h2.pubkey)
+   );
+   const encodedPayloads = hops.map((h2) => encodeHopPayload(h2.payload));
+   const payloadSizes = encodedPayloads.map((p2) => p2.length);
+@@ -107589,6 +107625,36 @@ var _Channel = class _Channel {
+       )
+     );
+   }
++  /**
++   * Steps that derive the keys of the commitments a payment signs next: the
++   * peer's next one, then our own next two (the HTLC's add and its removal).
++   * The peer's second is not known until it revokes its first.
++   */
++  nextCommitmentKeySteps() {
++    const step = (isLocal, point) => () => {
++      const state = this._state;
++      const at = state.remoteBasepoints && point();
++      if (at)
++        deriveCommitmentKeys(
++          state.localBasepoints,
++          state.remoteBasepoints,
++          at,
++          isLocal
++        );
++    };
++    const local = (ahead) => () => getPerCommitmentPoint(
++      this._state.localPerCommitmentSeed,
++      this._state.localCommitmentNumber + ahead
++    );
++    return [
++      step(
++        false,
++        () => this._state.remoteNextPerCommitmentPoint ?? this._state.remoteCurrentPerCommitmentPoint
++      ),
++      step(true, local(1n)),
++      step(true, local(2n))
++    ];
++  }
+   /**
+    * A conservative ceiling on the outbound HTLC value this channel can add
+    * right now, in msat: local balance minus the reserve the peer requires,
+@@ -185300,11 +185366,13 @@ var _LightningNode = class _LightningNode extends TypedEmitter {
+     );
+     const sessionKey = randomBytes2(32);
+     const hopPubkeys = hops.map((h2) => h2.pubkey);
+-    const { sharedSecrets } = computeSharedSecrets(sessionKey, hopPubkeys);
++    const shared = computeSharedSecrets(sessionKey, hopPubkeys);
++    const { sharedSecrets } = shared;
+     const onionPacket = constructOnionPacket(
+       sessionKey,
+       onionHops,
+-      paymentHash
++      paymentHash,
++      shared
+     );
+     const onionBuf = encodeOnionPacket(onionPacket);
+     const firstHopPubkey = hops[0].pubkey.toString("hex");
+@@ -185825,11 +185893,13 @@ var _LightningNode = class _LightningNode extends TypedEmitter {
+     );
+     const sessionKey = randomBytes2(32);
+     const hopPubkeys = hops.map((h2) => h2.pubkey);
+-    const { sharedSecrets } = computeSharedSecrets(sessionKey, hopPubkeys);
++    const shared = computeSharedSecrets(sessionKey, hopPubkeys);
++    const { sharedSecrets } = shared;
+     const onionPacket = constructOnionPacket(
+       sessionKey,
+       onionHops,
+-      paymentHash
++      paymentHash,
++      shared
+     );
+     const onionBuf = encodeOnionPacket(onionPacket);
+     const firstHopPubkey = hops[0].pubkey.toString("hex");
+@@ -186027,11 +186097,13 @@ var _LightningNode = class _LightningNode extends TypedEmitter {
+       );
+       const sessionKey = randomBytes2(32);
+       const hopPubkeys = hops.map((h2) => h2.pubkey);
+-      const { sharedSecrets } = computeSharedSecrets(sessionKey, hopPubkeys);
++      const shared = computeSharedSecrets(sessionKey, hopPubkeys);
++      const { sharedSecrets } = shared;
+       const onionPacket = constructOnionPacket(
+         sessionKey,
+         onionHops,
+-        paymentHash
++        paymentHash,
++        shared
+       );
+       const onionBuf = encodeOnionPacket(onionPacket);
+       const outChannel = this.firstHopChannelFor(partRoute);
+@@ -191632,6 +191704,27 @@ var _LightningNode = class _LightningNode extends TypedEmitter {
+       return null;
+     }
+   }
++  /**
++   * The curve work a payment's first commitments will need, as steps a
++   * caller can run while the payer is still looking at the quote, one at a
++   * time so a single-threaded host stays responsive. Each step only fills
++   * the cache deriveCommitmentKeys keeps: nothing is sent, signed or stored,
++   * and a payment that comes first, or leaves over another channel, derives
++   * its own keys as ever.
++   */
++  prepareCommitmentKeys() {
++    let best;
++    let most = 0n;
++    for (const channel of this.channelManager.listChannels()) {
++      if (!channel.acceptsNewHtlcs()) continue;
++      const outbound = channel.getSpendableOutboundMsat();
++      if (outbound > most) {
++        best = channel;
++        most = outbound;
++      }
++    }
++    return best ? best.nextCommitmentKeySteps() : [];
++  }
+   /**
+    * Estimate payment success probability, fees, and route quality for an invoice.
+    * Uses MissionControl penalty history and route analysis to provide intelligence
+@@ -209234,6 +209327,14 @@ var _BeignetNode = class _BeignetNode extends TypedEmitter {
+     if (!estimate) return null;
+     return { ...estimate, feeMsat: estimate.feeMsat.toString() };
+   }
++  /**
++   * Steps that derive the keys a payment's first commitments will need, for
++   * a host to run between a quote and the payment. Empty without a channel
++   * that can send. See LightningNode.prepareCommitmentKeys.
++   */
++  prepareCommitmentKeys() {
++    return this.node.prepareCommitmentKeys();
++  }
+   estimatePayment(bolt11, amountSats) {
+     const estimate = this.node.estimatePayment(bolt11, amountSats);
+     if (!estimate) return null;
+@@ -211778,6 +211879,11 @@ var ROUTE_FINDING = /* @__PURE__ */ new Set([
+   "POST /invoice/pay-all/quote",
+   "POST /invoice/pay-all"
+ ]);
++var LIGHTNING_QUOTES = /* @__PURE__ */ new Set([
++  "POST /payment/estimate",
++  "POST /invoice/pay-all/quote"
++]);
++var DERIVE_AHEAD_MS = 50;
+ var SUPPORTED_NETWORKS = Object.freeze([
+   "mainnet",
+   "testnet",
+@@ -212161,6 +212267,24 @@ async function createPortableRuntime(options) {
+     }, 0);
+     pendingTimers.add(pending);
+   };
++  const deriveAhead = (n2) => {
++    let steps;
++    const later = () => {
++      const pending = setTimeout(() => {
++        pendingTimers.delete(pending);
++        if (closed || node !== n2) return;
++        try {
++          steps ??= n2.prepareCommitmentKeys();
++          steps.shift()?.();
++        } catch {
++          return;
++        }
++        if (steps.length) later();
++      }, DERIVE_AHEAD_MS);
++      pendingTimers.add(pending);
++    };
++    later();
++  };
+   let setupRunning;
+   const SETUP_RETRY_MS = [5e3, 15e3, 3e4];
+   const retrySetupSoon = (attempt = 0) => {
+@@ -212483,6 +212607,9 @@ async function createPortableRuntime(options) {
          options.onDiagnostic?.((0, import_peer_diagnostics.peerDiagnostic)(event, first, second));
        });
      }
@@ -127,7 +615,7 @@ index d99d5e3..4486e78 100644
      (0, import_splice_status.watchBroadcastErrors)({
        node: liveNode,
        activity,
-@@ -212835,6 +212838,15 @@ async function createPortableRuntime(options) {
+@@ -212835,6 +212962,15 @@ async function createPortableRuntime(options) {
      return known === void 0 ? channel : { ...channel, fundingConfirmed: known };
    });
    const directFundingStatus = (status) => status === "CONFIRMED" ? "completed" : status === "SIGNED_PENDING" || status === "MEMPOOL_SEEN" ? "pending" : status === "FAILED" || status === "ABORTED" || status === "CREATED" || status === "OFFERED" ? "failed" : null;
@@ -143,7 +631,7 @@ index d99d5e3..4486e78 100644
    const reconcileActivity = async () => {
      if (!node || reconciling || durabilityFailed || recoveryHold()) return;
      reconciling = true;
-@@ -212845,9 +212857,14 @@ async function createPortableRuntime(options) {
+@@ -212845,9 +212981,14 @@ async function createPortableRuntime(options) {
        for (const row of activity) {
          if (!["pending", "uncertain"].includes(row.status)) continue;
          if (row.method === "direct-funding") {
@@ -159,7 +647,7 @@ index d99d5e3..4486e78 100644
            const next = directFundingStatus(rec.status);
            if (rec.fundingTxid && !row.txid) {
              row.txid = rec.fundingTxid;
-@@ -213255,6 +213272,12 @@ async function createPortableRuntime(options) {
+@@ -213255,6 +213396,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -172,7 +660,7 @@ index d99d5e3..4486e78 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
-@@ -213283,15 +213306,17 @@ async function createPortableRuntime(options) {
+@@ -213283,15 +213430,17 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
          } catch (error) {
            activity.pop();
@@ -191,7 +679,7 @@ index d99d5e3..4486e78 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -213302,9 +213327,16 @@ async function createPortableRuntime(options) {
+@@ -213302,9 +213451,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
@@ -211,7 +699,19 @@ index d99d5e3..4486e78 100644
            throw error;
          } finally {
            directFundingInFlight -= 1;
-@@ -213578,6 +213610,16 @@ async function createPortableRuntime(options) {
+@@ -213555,7 +213711,10 @@ async function createPortableRuntime(options) {
+     if (wallet) {
+       if (!record2 || wallet[1] !== record2.id)
+         failure("NOT_FOUND", "Wallet not found", 404);
+-      return clone2(await daemon(method, wallet[2], body));
++      const answer = clone2(await daemon(method, wallet[2], body));
++      if (node && LIGHTNING_QUOTES.has(`${method} ${wallet[2]}`))
++        deriveAhead(node);
++      return answer;
+     }
+     failure("NOT_FOUND", "Unknown embedded wallet operation", 404);
+   }
+@@ -213578,6 +213737,16 @@ async function createPortableRuntime(options) {
          node.getNode?.()?.getPeerManager?.()?.setAppBackgrounded(backgrounded);
        }
      },
@@ -229,7 +729,7 @@ index d99d5e3..4486e78 100644
        if (released) return;
        if (closing) return closing;
 diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
-index 930f696..26feb6c 100644
+index 930f696..0b37496 100644
 --- a/node_modules/@beignet/portable-engine/portable/runtime.ts
 +++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
 @@ -1,6 +1,7 @@
@@ -240,7 +740,53 @@ index 930f696..26feb6c 100644
  import { generateMnemonic, validateMnemonic } from 'bip39';
  import { Buffer } from 'buffer';
  import { configure, release } from './state';
-@@ -950,6 +951,11 @@ export async function createPortableRuntime(options: any) {
+@@ -64,6 +65,13 @@ const ROUTE_FINDING: ReadonlySet<string> = new Set([
+ 	'POST /invoice/pay-all/quote',
+ 	'POST /invoice/pay-all'
+ ]);
++// The quotes a Lightning payment is confirmed on, and the pause before each
++// step of what is derived ahead of it (deriveAhead).
++const LIGHTNING_QUOTES: ReadonlySet<string> = new Set([
++	'POST /payment/estimate',
++	'POST /invoice/pay-all/quote'
++]);
++const DERIVE_AHEAD_MS = 50;
+ // The networks a wallet can be created on. GET /api/config advertises this
+ // same list, so a client that trusts the config can create every wallet the
+ // engine accepts and no other (fork issue #4).
+@@ -531,6 +539,31 @@ export async function createPortableRuntime(options: any) {
+ 		}, 0);
+ 		pendingTimers.add(pending);
+ 	};
++	/**
++	 * Derive the keys the payment just quoted will need while the payer reads
++	 * the quote, so they are not derived after the payment is confirmed. On a
++	 * phone each step holds the only JavaScript thread for a moment, so taps
++	 * and frames get a turn between them. It is a head start and no more: a
++	 * payment derives whatever is not ready, and reports what goes wrong.
++	 */
++	const deriveAhead = (n: any) => {
++		let steps: (() => void)[] | undefined;
++		const later = () => {
++			const pending = setTimeout(() => {
++				pendingTimers.delete(pending);
++				if (closed || node !== n) return;
++				try {
++					steps ??= n.prepareCommitmentKeys() as (() => void)[];
++					steps.shift()?.();
++				} catch {
++					return;
++				}
++				if (steps.length) later();
++			}, DERIVE_AHEAD_MS);
++			pendingTimers.add(pending);
++		};
++		later();
++	};
+ 	let setupRunning: Promise<void> | undefined;
+ 	/**
+ 	 * A primary that did not answer at start (Tor still bootstrapping, a relay
+@@ -950,6 +983,11 @@ export async function createPortableRuntime(options: any) {
  				options.onDiagnostic?.(peerDiagnostic(event, first, second));
  			});
  		}
@@ -252,7 +798,7 @@ index 930f696..26feb6c 100644
  		watchBroadcastErrors({
  			node: liveNode,
  			activity,
-@@ -1352,6 +1358,20 @@ export async function createPortableRuntime(options: any) {
+@@ -1352,6 +1390,20 @@ export async function createPortableRuntime(options: any) {
  					  status === 'OFFERED'
  					? 'failed'
  					: null;
@@ -273,7 +819,7 @@ index 930f696..26feb6c 100644
  	const reconcileActivity = async () => {
  		if (!node || reconciling || durabilityFailed || recoveryHold()) return;
  		reconciling = true;
-@@ -1365,9 +1385,16 @@ export async function createPortableRuntime(options: any) {
+@@ -1365,9 +1417,16 @@ export async function createPortableRuntime(options: any) {
  					// A direct funding pays into the recipient's channel, so there
  					// is no output at an address to look for. The engine keeps its
  					// own durable record of the attempt; its state is the truth.
@@ -291,7 +837,7 @@ index 930f696..26feb6c 100644
  					const next = directFundingStatus(rec.status);
  					if (rec.fundingTxid && !row.txid) {
  						row.txid = rec.fundingTxid;
-@@ -1844,6 +1871,15 @@ export async function createPortableRuntime(options: any) {
+@@ -1844,6 +1903,15 @@ export async function createPortableRuntime(options: any) {
  						fundingTxid: existing.txid
  					};
  				}
@@ -307,7 +853,7 @@ index 930f696..26feb6c 100644
  				const headroom = Number.isSafeInteger(b.feeHeadroomSats)
  					? b.feeHeadroomSats
  					: 1000;
-@@ -1874,15 +1910,19 @@ export async function createPortableRuntime(options: any) {
+@@ -1874,15 +1942,19 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  				} catch (error) {
  					activity.pop();
@@ -328,7 +874,7 @@ index 930f696..26feb6c 100644
  					row.offerId = result.offerId;
  					if (result.fundingTxid) {
  						row.txid = result.fundingTxid;
-@@ -1901,12 +1941,24 @@ export async function createPortableRuntime(options: any) {
+@@ -1901,12 +1973,24 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  					return { ...result, operationId: row.id, status: row.status };
  				} catch (error: any) {
@@ -358,7 +904,19 @@ index 930f696..26feb6c 100644
  					throw error;
  				} finally {
  					directFundingInFlight -= 1;
-@@ -2238,6 +2290,21 @@ export async function createPortableRuntime(options: any) {
+@@ -2215,7 +2299,10 @@ export async function createPortableRuntime(options: any) {
+ 		if (wallet) {
+ 			if (!record || wallet[1] !== record.id)
+ 				failure('NOT_FOUND', 'Wallet not found', 404);
+-			return clone(await daemon(method, wallet[2], body));
++			const answer = clone(await daemon(method, wallet[2], body));
++			if (node && LIGHTNING_QUOTES.has(`${method} ${wallet[2]}`))
++				deriveAhead(node);
++			return answer;
+ 		}
+ 		failure('NOT_FOUND', 'Unknown embedded wallet operation', 404);
+ 	}
+@@ -2238,6 +2325,21 @@ export async function createPortableRuntime(options: any) {
  				node.getNode?.()?.getPeerManager?.()?.setAppBackgrounded(backgrounded);
  			}
  		},
