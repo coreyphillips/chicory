@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { ReceiveRequest, ReceiveStatus } from '@beignet/wallet-core';
+import { subscribePayments } from './paymentSignal';
 import type { WalletAdapter } from './wallet';
 
 /** Consecutive failed reads before the sheet mentions it. */
@@ -40,6 +41,8 @@ export function useReceiveStatus(
     if (!request) return;
     let stopped = false;
     let inFlight = false;
+    /** A payment settled while a read was out, so its answer may predate it. */
+    let again = false;
     let completed = false;
     let detected = false;
     let failures = 0;
@@ -101,6 +104,10 @@ export function useReceiveStatus(
           }));
       } finally {
         inFlight = false;
+        if (again) {
+          again = false;
+          run();
+        }
       }
     }
     run();
@@ -108,8 +115,13 @@ export function useReceiveStatus(
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') run();
     });
+    const unsubscribe = subscribePayments(() => {
+      if (inFlight) again = true;
+      else run();
+    });
     return () => {
       stopped = true;
+      unsubscribe();
       clearInterval(timer);
       subscription.remove();
     };

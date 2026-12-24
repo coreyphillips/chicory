@@ -1,8 +1,18 @@
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
-index 9bb7907..a37c4e1 100644
+index 9bb7907..02392a1 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.cjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
-@@ -212847,6 +212847,15 @@ async function createPortableRuntime(options) {
+@@ -212495,6 +212495,9 @@ async function createPortableRuntime(options) {
+         options.onDiagnostic?.((0, import_peer_diagnostics.peerDiagnostic)(event, first, second));
+       });
+     }
++    for (const event of ["payment:received", "payment:sent", "payment:failed"]) {
++      liveNode.on(event, () => options.onDiagnostic?.({ phase: event, message: "" }));
++    }
+     (0, import_splice_status.watchBroadcastErrors)({
+       node: liveNode,
+       activity,
+@@ -212847,6 +212850,15 @@ async function createPortableRuntime(options) {
      return known === void 0 ? channel : { ...channel, fundingConfirmed: known };
    });
    const directFundingStatus = (status) => status === "CONFIRMED" ? "completed" : status === "SIGNED_PENDING" || status === "MEMPOOL_SEEN" ? "pending" : status === "FAILED" || status === "ABORTED" || status === "CREATED" || status === "OFFERED" ? "failed" : null;
@@ -18,7 +28,7 @@ index 9bb7907..a37c4e1 100644
    const reconcileActivity = async () => {
      if (!node || reconciling || durabilityFailed || recoveryHold()) return;
      reconciling = true;
-@@ -212857,9 +212866,14 @@ async function createPortableRuntime(options) {
+@@ -212857,9 +212869,14 @@ async function createPortableRuntime(options) {
        for (const row of activity) {
          if (!["pending", "uncertain"].includes(row.status)) continue;
          if (row.method === "direct-funding") {
@@ -34,7 +44,7 @@ index 9bb7907..a37c4e1 100644
            const next = directFundingStatus(rec.status);
            if (rec.fundingTxid && !row.txid) {
              row.txid = rec.fundingTxid;
-@@ -213267,6 +213281,12 @@ async function createPortableRuntime(options) {
+@@ -213267,6 +213284,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -47,7 +57,7 @@ index 9bb7907..a37c4e1 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
-@@ -213295,15 +213315,17 @@ async function createPortableRuntime(options) {
+@@ -213295,15 +213318,17 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
          } catch (error) {
            activity.pop();
@@ -66,7 +76,7 @@ index 9bb7907..a37c4e1 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -213314,9 +213336,16 @@ async function createPortableRuntime(options) {
+@@ -213314,9 +213339,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
@@ -87,10 +97,20 @@ index 9bb7907..a37c4e1 100644
          } finally {
            directFundingInFlight -= 1;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
-index d99d5e3..fe1786f 100644
+index d99d5e3..1b4ac53 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.mjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
-@@ -212835,6 +212835,15 @@ async function createPortableRuntime(options) {
+@@ -212483,6 +212483,9 @@ async function createPortableRuntime(options) {
+         options.onDiagnostic?.((0, import_peer_diagnostics.peerDiagnostic)(event, first, second));
+       });
+     }
++    for (const event of ["payment:received", "payment:sent", "payment:failed"]) {
++      liveNode.on(event, () => options.onDiagnostic?.({ phase: event, message: "" }));
++    }
+     (0, import_splice_status.watchBroadcastErrors)({
+       node: liveNode,
+       activity,
+@@ -212835,6 +212838,15 @@ async function createPortableRuntime(options) {
      return known === void 0 ? channel : { ...channel, fundingConfirmed: known };
    });
    const directFundingStatus = (status) => status === "CONFIRMED" ? "completed" : status === "SIGNED_PENDING" || status === "MEMPOOL_SEEN" ? "pending" : status === "FAILED" || status === "ABORTED" || status === "CREATED" || status === "OFFERED" ? "failed" : null;
@@ -106,7 +126,7 @@ index d99d5e3..fe1786f 100644
    const reconcileActivity = async () => {
      if (!node || reconciling || durabilityFailed || recoveryHold()) return;
      reconciling = true;
-@@ -212845,9 +212854,14 @@ async function createPortableRuntime(options) {
+@@ -212845,9 +212857,14 @@ async function createPortableRuntime(options) {
        for (const row of activity) {
          if (!["pending", "uncertain"].includes(row.status)) continue;
          if (row.method === "direct-funding") {
@@ -122,7 +142,7 @@ index d99d5e3..fe1786f 100644
            const next = directFundingStatus(rec.status);
            if (rec.fundingTxid && !row.txid) {
              row.txid = rec.fundingTxid;
-@@ -213255,6 +213269,12 @@ async function createPortableRuntime(options) {
+@@ -213255,6 +213272,12 @@ async function createPortableRuntime(options) {
              fundingTxid: existing.txid
            };
          }
@@ -135,7 +155,7 @@ index d99d5e3..fe1786f 100644
          const headroom = Number.isSafeInteger(b2.feeHeadroomSats) ? b2.feeHeadroomSats : 1e3;
          const row = {
            id: "submission:" + b2.requestId,
-@@ -213283,15 +213303,17 @@ async function createPortableRuntime(options) {
+@@ -213283,15 +213306,17 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
          } catch (error) {
            activity.pop();
@@ -154,7 +174,7 @@ index d99d5e3..fe1786f 100644
            row.offerId = result.offerId;
            if (result.fundingTxid) {
              row.txid = result.fundingTxid;
-@@ -213302,9 +213324,16 @@ async function createPortableRuntime(options) {
+@@ -213302,9 +213327,16 @@ async function createPortableRuntime(options) {
            save("/wallet/activity.json", activity);
            return { ...result, operationId: row.id, status: row.status };
          } catch (error) {
@@ -175,7 +195,7 @@ index d99d5e3..fe1786f 100644
          } finally {
            directFundingInFlight -= 1;
 diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
-index 930f696..7315a35 100644
+index 930f696..b91f3d2 100644
 --- a/node_modules/@beignet/portable-engine/portable/runtime.ts
 +++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
 @@ -1,6 +1,7 @@
@@ -186,7 +206,19 @@ index 930f696..7315a35 100644
  import { generateMnemonic, validateMnemonic } from 'bip39';
  import { Buffer } from 'buffer';
  import { configure, release } from './state';
-@@ -1352,6 +1353,20 @@ export async function createPortableRuntime(options: any) {
+@@ -950,6 +951,11 @@ export async function createPortableRuntime(options: any) {
+ 				options.onDiagnostic?.(peerDiagnostic(event, first, second));
+ 			});
+ 		}
++		// A payment that settles, as bare news with nothing about it: the client
++		// reads the wallet at once instead of at its next poll.
++		for (const event of ['payment:received', 'payment:sent', 'payment:failed']) {
++			liveNode.on(event, () => options.onDiagnostic?.({ phase: event, message: '' }));
++		}
+ 		watchBroadcastErrors({
+ 			node: liveNode,
+ 			activity,
+@@ -1352,6 +1358,20 @@ export async function createPortableRuntime(options: any) {
  					  status === 'OFFERED'
  					? 'failed'
  					: null;
@@ -207,7 +239,7 @@ index 930f696..7315a35 100644
  	const reconcileActivity = async () => {
  		if (!node || reconciling || durabilityFailed || recoveryHold()) return;
  		reconciling = true;
-@@ -1365,9 +1380,16 @@ export async function createPortableRuntime(options: any) {
+@@ -1365,9 +1385,16 @@ export async function createPortableRuntime(options: any) {
  					// A direct funding pays into the recipient's channel, so there
  					// is no output at an address to look for. The engine keeps its
  					// own durable record of the attempt; its state is the truth.
@@ -225,7 +257,7 @@ index 930f696..7315a35 100644
  					const next = directFundingStatus(rec.status);
  					if (rec.fundingTxid && !row.txid) {
  						row.txid = rec.fundingTxid;
-@@ -1844,6 +1866,15 @@ export async function createPortableRuntime(options: any) {
+@@ -1844,6 +1871,15 @@ export async function createPortableRuntime(options: any) {
  						fundingTxid: existing.txid
  					};
  				}
@@ -241,7 +273,7 @@ index 930f696..7315a35 100644
  				const headroom = Number.isSafeInteger(b.feeHeadroomSats)
  					? b.feeHeadroomSats
  					: 1000;
-@@ -1874,15 +1905,19 @@ export async function createPortableRuntime(options: any) {
+@@ -1874,15 +1910,19 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  				} catch (error) {
  					activity.pop();
@@ -262,7 +294,7 @@ index 930f696..7315a35 100644
  					row.offerId = result.offerId;
  					if (result.fundingTxid) {
  						row.txid = result.fundingTxid;
-@@ -1901,12 +1936,24 @@ export async function createPortableRuntime(options: any) {
+@@ -1901,12 +1941,24 @@ export async function createPortableRuntime(options: any) {
  					save('/wallet/activity.json', activity);
  					return { ...result, operationId: row.id, status: row.status };
  				} catch (error: any) {

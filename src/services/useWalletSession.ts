@@ -16,6 +16,8 @@ import type { DeviceSettings } from '../embedded/client';
 import { recordDiagnostic } from './diagnosticLog';
 import { primariesConnected, primaryPubkeys } from '../scenes/home/visual';
 import { mergeSnapshot } from './activityMerge';
+import { settlesPayment, signalPayment } from './paymentSignal';
+import { walletAwake } from './paymentWindow';
 import { markBoot, markEngine, noteRead } from './perf';
 import {
   defaultProfile,
@@ -231,6 +233,14 @@ export function useWalletSession(view: WalletSessionView) {
       // show there as one.
       if (event.phase === 'engine-perf') {
         markEngine(event.message);
+        return;
+      }
+      // A payment has just settled. Read it now rather than at the next poll,
+      // and let a request that is on screen look for itself.
+      if (settlesPayment(event.phase)) {
+        if (!restoreActive.current || !walletAwake()) return;
+        signalPayment();
+        refreshRef.current().catch(() => {});
         return;
       }
       // Only a primary's connection changes what can be spent. A peer
