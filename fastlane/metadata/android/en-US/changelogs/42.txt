@@ -1,0 +1,4 @@
+Chicory 0.7.29
+* Added Channel recovery in Settings with automatic peer-storage restore on 12-word import, guided cooperative close-to-wallet for held channels, and 2-of-3 Quorum Guardians support for live channel resume.
+* Added seed-encrypted .chicory file backup and opt-in automatic file sync in Settings, unlocked with only your recovery phrase.
+* Added manual force-close fallback when your primary node is offline.
