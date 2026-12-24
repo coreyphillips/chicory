@@ -31,6 +31,17 @@ interface NativeIroh {
 // PeerManager reuses its secretKey object when it retries a discarded factory.
 // A weak key keeps cleanup local to that identity without retaining key bytes.
 const retiringBindings = new WeakMap<Uint8Array, Promise<void>>();
+/**
+ * How long behind another app, or with the screen off, before Android may
+ * have cut the app's network: it does so five seconds after the app leaves
+ * the screen. The endpoint is not told. Iroh watches for network changes by
+ * itself on an iPhone, but on Android it only looks once an hour, so after a
+ * cut it holds a relay connection that is gone, finds that out from a ping up
+ * to 15 seconds later, and waits up to 16 more between tries.
+ */
+const CUT_AFTER_MS = 5000;
+/** An endpoint this old is replaced when a dial over it fails. */
+const RETRY_FRESH_MS = 30000;
 let serial = 0;
 const handle = () => `iroh-${Date.now()}-${++serial}`;
 
@@ -64,10 +75,16 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
   const sockets = new Set<IrohTransport>();
   let closed = false;
   let binding: Promise<string> | null = null;
+  let boundAt = 0;
+  /** Dials under way on the endpoint. */
+  let dialing = 0;
+  /** The network may have been cut under the endpoint since it was bound. */
+  let suspect = false;
   let cleanup = retiringBindings.get(options.secretKey) ?? Promise.resolve();
   const bind = () => {
     if (!binding) {
       const current = owner;
+      boundAt = Date.now();
       let cancelled = false;
       const attempt = deadline(
         cleanup.then(() => {
@@ -100,24 +117,54 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
   const endpointId = await bind();
   let backgroundSince =
     AppState.currentState === 'background' ? Date.now() : null;
+  /** Bind the same identity again, once the endpoint it replaces has closed. */
+  const rebind = () => {
+    const previous = owner;
+    owner = handle();
+    binding = null;
+    suspect = false;
+    cleanup = cleanup
+      .then(() => native.closeEndpoint(previous))
+      .catch(() => {});
+    return bind();
+  };
+  const cutSince = () =>
+    Platform.OS === 'android' &&
+    backgroundSince !== null &&
+    Date.now() - backgroundSince >= CUT_AFTER_MS;
   const lifecycle = AppState.addEventListener('change', state => {
     if (state === 'background' && backgroundSince === null)
       backgroundSince = Date.now();
     if (state !== 'active' || backgroundSince === null || closed) return;
     const elapsed = Date.now() - backgroundSince;
+    if (cutSince()) suspect = true;
     backgroundSince = null;
     if (Platform.OS !== 'ios' || elapsed < 30000) return;
     // iOS can suspend sockets without a close event. Rebind the same identity
     // after a prolonged background stay and let the engine reconnect durable peers.
-    const previous = owner;
-    owner = handle();
-    binding = null;
+    const next = rebind();
     for (const socket of sockets) socket.destroy();
-    cleanup = cleanup
-      .then(() => native.closeEndpoint(previous))
-      .catch(() => {});
-    bind().catch(() => {});
+    next.catch(() => {});
   });
+  /**
+   * Replace an endpoint the network was cut under before anything is dialed
+   * over it. A dial over the old one spends its whole ten seconds waiting for
+   * a relay connection that is gone, which is what held a phone whose screen
+   * had been off at yellow for longer than closing the app and opening it.
+   * One that still carries a peer is plainly working and is left alone, so no
+   * live connection is ever closed here.
+   *
+   * It is asked as a dial starts, not as the app returns: the engine's timers
+   * can fire before the app hears that it is back in front.
+   */
+  const refresh = () => {
+    if (closed || sockets.size > 0) return;
+    if (cutSince()) {
+      suspect = true;
+      backgroundSince = Date.now();
+    }
+    if (suspect) rebind().catch(() => {});
+  };
   return {
     address: () => ({ endpointId }),
     // Chicory is an outbound client. The native endpoint advertises no inbound ALPNs.
@@ -125,6 +172,7 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
     stopListening() {},
     async connect(address, timeoutMs) {
       if (closed) throw new Error('Iroh endpoint is closed');
+      refresh();
       let current: string;
       do {
         current = owner;
@@ -135,6 +183,7 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
       const close = () => {
         native.closeConnection(id).catch(() => {});
       };
+      dialing += 1;
       try {
         await deadline(
           native.connect(
@@ -149,6 +198,8 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
         );
         if (closed || current !== owner)
           throw new Error('Iroh endpoint is closed');
+        // It answered, so whatever the network did, the endpoint is sound.
+        suspect = false;
         let diagnostics: IrohDiagnostics = {
           endpointId: address.endpointId,
           path: 'unknown',
@@ -195,7 +246,19 @@ export const createNativeIrohEndpoint: IrohEndpointFactory = async options => {
         return socket;
       } catch (error) {
         close();
+        // The network can also go while the app is in front. When nothing else
+        // is using the endpoint, the next dial starts on a fresh one.
+        if (
+          Platform.OS === 'android' &&
+          current === owner &&
+          dialing === 1 &&
+          sockets.size === 0 &&
+          Date.now() - boundAt >= RETRY_FRESH_MS
+        )
+          suspect = true;
         throw error;
+      } finally {
+        dialing -= 1;
       }
     },
     async close() {

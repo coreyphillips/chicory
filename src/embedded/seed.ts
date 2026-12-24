@@ -229,6 +229,9 @@ export function withDeviceSeedSource(
     setAppBackgrounded(backgrounded) {
       if (!closed) runtime.setAppBackgrounded(backgrounded);
     },
+    redialPrimaries() {
+      if (!closed) runtime.redialPrimaries();
+    },
     request(request) {
       assertOpen();
       if (

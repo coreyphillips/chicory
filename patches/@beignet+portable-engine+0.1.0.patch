@@ -1,5 +1,5 @@
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.cjs b/node_modules/@beignet/portable-engine/dist/portable.cjs
-index 9bb7907..02392a1 100644
+index 9bb7907..8a6c031 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.cjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.cjs
 @@ -212495,6 +212495,9 @@ async function createPortableRuntime(options) {
@@ -96,8 +96,25 @@ index 9bb7907..02392a1 100644
            throw error;
          } finally {
            directFundingInFlight -= 1;
+@@ -213590,6 +213622,16 @@ async function createPortableRuntime(options) {
+         node.getNode?.()?.getPeerManager?.()?.setAppBackgrounded(backgrounded);
+       }
+     },
++    redialPrimaries() {
++      if (closed || stopPromise || startPromise || !node || node.restorePending)
++        return;
++      if (recoveryHold()) return;
++      if (anySetupFailed() && !primaries().some((e2) => peerConnected(e2.pubkey))) {
++        void setup().then(() => channelize());
++        return;
++      }
++      void redialPrimaries();
++    },
+     async close() {
+       if (released) return;
+       if (closing) return closing;
 diff --git a/node_modules/@beignet/portable-engine/dist/portable.mjs b/node_modules/@beignet/portable-engine/dist/portable.mjs
-index d99d5e3..1b4ac53 100644
+index d99d5e3..4486e78 100644
 --- a/node_modules/@beignet/portable-engine/dist/portable.mjs
 +++ b/node_modules/@beignet/portable-engine/dist/portable.mjs
 @@ -212483,6 +212483,9 @@ async function createPortableRuntime(options) {
@@ -194,8 +211,25 @@ index d99d5e3..1b4ac53 100644
            throw error;
          } finally {
            directFundingInFlight -= 1;
+@@ -213578,6 +213610,16 @@ async function createPortableRuntime(options) {
+         node.getNode?.()?.getPeerManager?.()?.setAppBackgrounded(backgrounded);
+       }
+     },
++    redialPrimaries() {
++      if (closed || stopPromise || startPromise || !node || node.restorePending)
++        return;
++      if (recoveryHold()) return;
++      if (anySetupFailed() && !primaries().some((e2) => peerConnected(e2.pubkey))) {
++        void setup().then(() => channelize());
++        return;
++      }
++      void redialPrimaries();
++    },
+     async close() {
+       if (released) return;
+       if (closing) return closing;
 diff --git a/node_modules/@beignet/portable-engine/portable/runtime.ts b/node_modules/@beignet/portable-engine/portable/runtime.ts
-index 930f696..b91f3d2 100644
+index 930f696..26feb6c 100644
 --- a/node_modules/@beignet/portable-engine/portable/runtime.ts
 +++ b/node_modules/@beignet/portable-engine/portable/runtime.ts
 @@ -1,6 +1,7 @@
@@ -324,3 +358,38 @@ index 930f696..b91f3d2 100644
  					throw error;
  				} finally {
  					directFundingInFlight -= 1;
+@@ -2238,6 +2290,21 @@ export async function createPortableRuntime(options: any) {
+ 				node.getNode?.()?.getPeerManager?.()?.setAppBackgrounded(backgrounded);
+ 			}
+ 		},
++		redialPrimaries() {
++			if (closed || stopPromise || startPromise || !node || node.restorePending)
++				return;
++			if (recoveryHold()) return;
++			// A setup that failed is run again only while no primary answers: it
++			// walks through them all, the connected ones too.
++			if (
++				anySetupFailed() &&
++				!primaries().some((e) => peerConnected(e.pubkey))
++			) {
++				void setup().then(() => channelize());
++				return;
++			}
++			void redialPrimaries();
++		},
+ 		async close() {
+ 			if (released) return;
+ 			if (closing) return closing;
+diff --git a/node_modules/@beignet/portable-engine/portable/types.d.ts b/node_modules/@beignet/portable-engine/portable/types.d.ts
+index 186ba13..f667b06 100644
+--- a/node_modules/@beignet/portable-engine/portable/types.d.ts
++++ b/node_modules/@beignet/portable-engine/portable/types.d.ts
+@@ -72,6 +72,8 @@ export interface PortableRuntimeOptions {
+ export interface PortableRuntime {
+ 	/** Notify synchronously at background and foreground transitions so peer deadlines survive suspension. */
+ 	setAppBackgrounded(backgrounded: boolean): void;
++	/** Dial every primary that is not connected now, rather than when its next retry is due. */
++	redialPrimaries(): void;
+ 	request(input: {
+ 		method?: string;
+ 		path: string;

@@ -24,6 +24,8 @@ test('the installed engine reports the verified upstream release', async () => {
     // API that Android uses, including transitions before the node starts.
     runtime.setAppBackgrounded(true);
     runtime.setAppBackgrounded(false);
+    // The redial on return (patches/@beignet+portable-engine).
+    runtime.redialPrimaries();
     const config = await runtime.request({ path: '/api/config' });
     expect(config.engineVersion).toBe('0.41.0-portable');
     expect(config.offlineReceiveAvailable).toBe(true);

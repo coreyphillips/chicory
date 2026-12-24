@@ -249,3 +249,106 @@ test.each([
     await endpoint.close();
   },
 );
+
+describe('on Android, where the network is cut behind another app', () => {
+  const open = async () => {
+    Platform.OS = 'android';
+    const before = jest.mocked(AppState.addEventListener).mock.calls.length;
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    const endpoint = await createNativeIrohEndpoint({ secretKey: key });
+    const go = jest.mocked(AppState.addEventListener).mock.calls[before][1];
+    return { endpoint, now, go };
+  };
+  const owners = () => bridge.connect.mock.calls.map(call => call[0]);
+
+  test('a dial after a cut starts on a fresh endpoint with the same identity', async () => {
+    const { endpoint, now, go } = await open();
+    go('background');
+    now.mockReturnValue(61000);
+    go('active');
+    expect(bridge.bind).toHaveBeenCalledTimes(1);
+    await endpoint.connect({ endpointId: peer }, 1000);
+    expect(bridge.bind).toHaveBeenCalledTimes(2);
+    expect(bridge.bind.mock.calls[1][1]).toBe(bridge.bind.mock.calls[0][1]);
+    expect(bridge.closeEndpoint).toHaveBeenCalledWith(
+      bridge.bind.mock.calls[0][0],
+    );
+    expect(owners()).toEqual([bridge.bind.mock.calls[1][0]]);
+    await endpoint.close();
+  });
+
+  test('a dial that starts before the app hears it is back does the same', async () => {
+    const { endpoint, now, go } = await open();
+    go('background');
+    now.mockReturnValue(61000);
+    await endpoint.connect({ endpointId: peer }, 1000);
+    expect(owners()).toEqual([bridge.bind.mock.calls[1][0]]);
+    now.mockReturnValue(61500);
+    go('active');
+    await endpoint.close();
+  });
+
+  test('two primaries dialed on return share one fresh endpoint', async () => {
+    const { endpoint, now, go } = await open();
+    go('background');
+    now.mockReturnValue(61000);
+    go('active');
+    await Promise.all([
+      endpoint.connect({ endpointId: peer }, 1000),
+      endpoint.connect({ endpointId: id }, 1000),
+    ]);
+    expect(bridge.bind).toHaveBeenCalledTimes(2);
+    expect(new Set(owners())).toEqual(new Set([bridge.bind.mock.calls[1][0]]));
+    await endpoint.close();
+  });
+
+  test('a brief look at another app keeps the endpoint', async () => {
+    const { endpoint, now, go } = await open();
+    go('background');
+    now.mockReturnValue(4000);
+    go('active');
+    now.mockReturnValue(9000);
+    await endpoint.connect({ endpointId: peer }, 1000);
+    expect(bridge.bind).toHaveBeenCalledTimes(1);
+    await endpoint.close();
+  });
+
+  test('an endpoint that still carries a peer is never replaced', async () => {
+    const { endpoint, now, go } = await open();
+    const socket = await endpoint.connect({ endpointId: peer }, 1000);
+    const closed = jest.fn();
+    socket.on('close', closed);
+    go('background');
+    now.mockReturnValue(61000);
+    go('active');
+    await endpoint.connect({ endpointId: id }, 1000);
+    expect(closed).not.toHaveBeenCalled();
+    expect(bridge.bind).toHaveBeenCalledTimes(1);
+    await endpoint.close();
+  });
+
+  test('a dial that fails in front has the next one start afresh', async () => {
+    const { endpoint, now } = await open();
+    now.mockReturnValue(40000);
+    bridge.connect.mockRejectedValueOnce(new Error('no route'));
+    await expect(
+      endpoint.connect({ endpointId: peer }, 1000),
+    ).rejects.toThrow('no route');
+    await endpoint.connect({ endpointId: peer }, 1000);
+    expect(bridge.bind).toHaveBeenCalledTimes(2);
+    expect(owners()).toEqual(bridge.bind.mock.calls.map(call => call[0]));
+    await endpoint.close();
+  });
+
+  test('a fresh endpoint is not replaced for one failed dial', async () => {
+    const { endpoint, now } = await open();
+    now.mockReturnValue(12000);
+    bridge.connect.mockRejectedValueOnce(new Error('no route'));
+    await expect(
+      endpoint.connect({ endpointId: peer }, 1000),
+    ).rejects.toThrow('no route');
+    await endpoint.connect({ endpointId: peer }, 1000);
+    expect(bridge.bind).toHaveBeenCalledTimes(1);
+    await endpoint.close();
+  });
+});

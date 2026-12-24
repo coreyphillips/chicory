@@ -43,6 +43,15 @@ const LEGACY_SERVICE = 'com.beignet.wallet.embedded.settings';
  */
 const CLOSE_DEADLINE_MS = 20000;
 
+/**
+ * How often a primary that is not connected is dialed while the app is in
+ * front. Left alone, the engine looks once a minute, and its own retries wait
+ * twice as long after each failure, up to five minutes, which is a long time
+ * to look at a wallet that cannot be used. It asks nothing of one that is
+ * connected or already being dialed.
+ */
+const REDIAL_MS = 12000;
+
 function withDeadline<T>(
   work: Promise<T>,
   milliseconds: number,
@@ -555,28 +564,36 @@ export async function openDeviceWallet(
         },
       },
     });
-    if (Platform.OS === 'android') {
-      const onAppState = (state: typeof AppState.currentState) => {
-        if (state === 'active' || state === 'background') {
-          // A payment window keeps the network and the timers, so the engine
-          // goes on minding its peers through it as if it were in front.
-          runtime.setAppBackgrounded(
-            state === 'background' && !paymentWindowOpen(),
-          );
-        }
-      };
-      const subscription = AppState.addEventListener('change', onAppState);
-      const unsubscribe = subscribePaymentWindow(() =>
-        onAppState(AppState.currentState),
-      );
-      lifecycle = {
-        remove: () => {
-          unsubscribe();
-          subscription.remove();
-        },
-      };
-      onAppState(AppState.currentState);
-    }
+    const tellEngine = (state: typeof AppState.currentState) => {
+      if (Platform.OS !== 'android') return;
+      if (state === 'active' || state === 'background') {
+        // A payment window keeps the network and the timers, so the engine
+        // goes on minding its peers through it as if it were in front.
+        runtime.setAppBackgrounded(
+          state === 'background' && !paymentWindowOpen(),
+        );
+      }
+    };
+    const subscription = AppState.addEventListener('change', state => {
+      tellEngine(state);
+      // The engine is told first, so it also checks the primaries it still
+      // believes are connected; the ones it knows are gone are dialed now.
+      if (state === 'active') runtime.redialPrimaries();
+    });
+    const unsubscribe = subscribePaymentWindow(() =>
+      tellEngine(AppState.currentState),
+    );
+    const redial = setInterval(() => {
+      if (AppState.currentState === 'active') runtime.redialPrimaries();
+    }, REDIAL_MS);
+    lifecycle = {
+      remove: () => {
+        clearInterval(redial);
+        unsubscribe();
+        subscription.remove();
+      },
+    };
+    tellEngine(AppState.currentState);
     const origCreateWallet = client.createWallet.bind(client);
     const createWalletWithRecovery = async (
       input?: Parameters<typeof client.createWallet>[0] & {
