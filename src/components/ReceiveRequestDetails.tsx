@@ -185,6 +185,7 @@ export function ReceiveRequestDetails({
               value={request.uri}
               glyph={shareable && !busy ? 'copy' : null}
               copyable={shareable && !busy}
+              onCopied={legacy ? undefined : () => offerRequest(request)}
             />
           </View>
         </View>

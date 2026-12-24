@@ -253,6 +253,82 @@ describe('the window', () => {
     );
   });
 
+  test('ends on time however often the wallet is read meanwhile', async () => {
+    offerRequest(request);
+    await show([requestRow()]);
+    await move('background');
+    const ended = await start();
+    const paid = () =>
+      show([requestRow({ kind: 'received', status: 'completed' })]);
+    await paid();
+    // Each read lands a snapshot of its own, whether or not anything changed.
+    for (let read = 0; read < 4; read++) {
+      await act(async () => jest.advanceTimersByTime(SETTLE_MS / 5));
+      await paid();
+    }
+    expect(ended()).toBe(false);
+    await act(async () => jest.advanceTimersByTime(SETTLE_MS / 5));
+    expect(ended()).toBe(true);
+  });
+
+  test('stays when something new is waited for before it has settled', async () => {
+    offerRequest(request);
+    await show([requestRow()]);
+    await move('background');
+    const ended = await start();
+    const done = requestRow({ kind: 'received', status: 'completed' });
+    await show([done]);
+    const other = { ...request, id: 'r2', paymentHash: 'cd'.repeat(32) };
+    offerRequest(other);
+    await show([done]);
+    await act(async () => jest.advanceTimersByTime(SETTLE_MS * 2));
+    expect(ended()).toBe(false);
+  });
+
+  test('says all that has arrived when payments come one after another', async () => {
+    offerRequest(request);
+    await show([requestRow()]);
+    await move('background');
+    await start();
+    const first = requestRow({
+      kind: 'received',
+      status: 'completed',
+      amountSats: 2_000,
+    });
+    await show([first]);
+    await show([
+      first,
+      { ...first, id: 'another', receiveRequest: undefined, amountSats: 500 },
+    ]);
+    expect(window.received.mock.calls).toEqual([
+      ['Payment received', '₿2,000'],
+      [copy.home.notice.received(2), '₿2,500'],
+    ]);
+  });
+
+  test('keeps the amount to itself when the lock cannot be read', async () => {
+    const read = jest.mocked(Keychain.getGenericPassword);
+    const real = read.getMockImplementation()!;
+    read.mockImplementation(async options => {
+      if (options?.service === 'com.beignet.wallet.lock')
+        throw new Error('locked away');
+      return real(options);
+    });
+    try {
+      offerRequest(request);
+      await show([requestRow()]);
+      await move('background');
+      await start();
+      await show([requestRow({ kind: 'received', status: 'completed' })]);
+      expect(window.received).toHaveBeenCalledWith(
+        'Payment received',
+        copy.home.notice.receivedHidden,
+      );
+    } finally {
+      read.mockImplementation(real);
+    }
+  });
+
   test('says nothing of an arrival unless alerts are on', async () => {
     store.delete('com.beignet.wallet.payment-alerts');
     offerRequest(request);

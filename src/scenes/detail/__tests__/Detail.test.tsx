@@ -44,10 +44,15 @@ import {
 import {
   alerts,
   meaning,
+  press,
   visibleText,
   whispers,
 } from '../../../../test-support/query';
 import * as motionPrefs from '../../../services/motion';
+import {
+  clearOfferedRequests,
+  waitingFor,
+} from '../../../services/paymentWindow';
 import { feeShown, ringWords, statusSentence } from '../model';
 import { DETAIL_DROP, DETAIL_FADE } from '../../activity/sheet';
 import {
@@ -579,6 +584,22 @@ describe('the lines', () => {
     // chip that copies nothing.
     const request = tree.root.findAllByType(CopyChip)[0];
     expect(request.props).toMatchObject({ copyable: false, glyph: null });
+    await act(async () => tree.unmount());
+  });
+
+  test('wait for a payment to a request copied here, however old it is', async () => {
+    clearOfferedRequests();
+    const pending = EVERY['request pending'];
+    const { receiveRequest } = pending;
+    const item = {
+      ...pending,
+      receiveRequest: { ...receiveRequest!, expiresAt: Date.now() + 60_000 },
+    };
+    const tree = await render(<DetailScreen item={item} />);
+    expect(waitingFor([item])).toBeNull();
+    await press(tree, copy.receive.copyValue(copy.receive.original));
+    expect(waitingFor([item])).toBe('receiving');
+    clearOfferedRequests();
     await act(async () => tree.unmount());
   });
 

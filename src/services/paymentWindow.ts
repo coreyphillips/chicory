@@ -12,7 +12,7 @@ import type { Seen } from '../stage/useIncoming';
 import { amountText } from '../theme';
 import { recordDiagnostic } from './diagnosticLog';
 import { loadFacePreference } from './facePreference';
-import { isLockEnabled } from './lock';
+import { lockMayBeOn } from './lock';
 import { alertsOn } from './paymentAlerts';
 import { loadBalanceHidden } from './useBalanceVisibility';
 
@@ -223,14 +223,15 @@ export function waitingFor(
 }
 
 /**
- * Says a payment arrived, for someone who is looking at another app. The
+ * Says what has arrived since the app was left, for someone who is looking at
+ * another app: one notification, which each arrival brings up to date. The
  * amount is left out where the wallet would not show it either: while the
- * balance is hidden, or the app asks to be unlocked.
+ * balance is hidden, or the app asks to be unlocked, or may.
  */
 async function announceArrival(paid: Activity[]) {
   const bridge = native();
   if (!bridge || !(await alertsOn())) return;
-  const hidden = (await isLockEnabled()) || (await loadBalanceHidden());
+  const hidden = (await lockMayBeOn()) || (await loadBalanceHidden());
   const face = await loadFacePreference();
   // Back in front meanwhile, where the wallet says it itself.
   if (AppState.currentState === 'active') return;
@@ -261,6 +262,10 @@ export function usePaymentWindow({
   latest.current = { client, snapshot, refresh };
   /** What the history held as the app was left, and what has been said since. */
   const seen = useRef<Seen | null>(null);
+  /** Every payment that has arrived since the app was left. */
+  const arrived = useRef<Activity[]>([]);
+  /** Runs once nothing is waited for, and ends the window. */
+  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const open = useSyncExternalStore(subscribePaymentWindow, paymentWindowOpen);
 
   useEffect(() => {
@@ -276,6 +281,7 @@ export function usePaymentWindow({
       const waiting = wallet && known ? waitingFor(known.activity) : null;
       if (!waiting || !known) return;
       seen.current = seenIn(known.activity);
+      arrived.current = [];
       native()?.open(copy.home.notice[waiting], copy.home.notice.connected);
     });
     return () => {
@@ -289,7 +295,11 @@ export function usePaymentWindow({
     const timer = setInterval(() => {
       latest.current.refresh().catch(() => {});
     }, WINDOW_READ_MS);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(settling.current);
+      settling.current = undefined;
+    };
   }, [open]);
 
   useEffect(() => {
@@ -303,10 +313,19 @@ export function usePaymentWindow({
     if (before) {
       const paid = arrivals(before, snapshot.activity);
       seen.current = seenIn(snapshot.activity);
-      if (paid.length) announceArrival(paid).catch(() => {});
+      if (paid.length) {
+        arrived.current = [...arrived.current, ...paid];
+        announceArrival(arrived.current).catch(() => {});
+      }
     }
-    if (waitingFor(snapshot.activity)) return;
-    const timer = setTimeout(closePaymentWindow, SETTLE_MS);
-    return () => clearTimeout(timer);
+    if (waitingFor(snapshot.activity)) {
+      clearTimeout(settling.current);
+      settling.current = undefined;
+      return;
+    }
+    // Left to run through the reads that follow. They come as often as the
+    // window takes to settle, so starting it again with each could keep the
+    // window open to its limit.
+    settling.current ??= setTimeout(closePaymentWindow, SETTLE_MS);
   }, [open, client, snapshot]);
 }
