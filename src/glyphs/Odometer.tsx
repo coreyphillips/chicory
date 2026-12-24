@@ -121,6 +121,12 @@ export interface OdometerProps {
    * centred. Left out, it is drawn as it is set.
    */
   scaled?: SharedValue<number>;
+  /**
+   * Drawn, but behind another figure at no opacity, as whichever of Home's
+   * two balances is not showing: it keeps its figures right and spends
+   * nothing on rolling or shimmering them.
+   */
+  unseen?: boolean;
   accessibilityLabel?: string;
 }
 
@@ -991,6 +997,7 @@ export function Odometer({
   duration,
   countUp,
   scaled,
+  unseen = false,
   accessibilityLabel,
 }: OdometerProps) {
   const { reduced } = useMotionPrefs();
@@ -1015,7 +1022,12 @@ export function Odometer({
   }));
   let now = seen;
   if (seen.sats !== sats || seen.unit !== unit || seen.masked !== masked) {
-    const phase = nextPhase(seen, { sats, unit, masked }, seen.phase, reduced);
+    const phase = nextPhase(
+      seen,
+      { sats, unit, masked },
+      seen.phase,
+      reduced || unseen,
+    );
     const from = seen.phase === 'roll' ? seen.span : Math.abs(seen.sats);
     const span =
       phase === 'roll' ? Math.max(from, Math.abs(sats)) : Math.abs(sats);
@@ -1099,7 +1111,10 @@ export function Odometer({
     () => ({ color: mixHex(color, palette.steam, dull.get()) }),
     [color],
   );
-  const shimmer = useLoop(durations.shimmer, stale && awake && !reduced);
+  const shimmer = useLoop(
+    durations.shimmer,
+    stale && awake && !reduced && !unseen,
+  );
 
   const dots = masked && phase !== 'scramble';
   // A masked amount is its dots alone: a sign would say which way it went.

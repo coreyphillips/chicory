@@ -206,6 +206,30 @@ describe('a cell', () => {
     expect(flat(odd)).toMatchObject({ position: 'absolute', top: 0 });
     await act(async () => {});
   });
+
+  test('behind another figure it takes a new amount at once, without rolling to it', async () => {
+    const tree = await render(
+      <Odometer sats={1_200} unit="sats" variant="line" unseen />,
+    );
+    act(() =>
+      tree.update(<Odometer sats={1_450} unit="sats" variant="line" unseen />),
+    );
+    const rolling = tree.root.findAll(
+      node =>
+        typeof node.type === 'string' &&
+        (flat(node).transform ?? []).some(
+          (step: object) => 'translateY' in step,
+        ),
+    );
+    expect(rolling).toHaveLength(0);
+    expect(figures(tree.root).map(node => node.children[0])).toEqual([
+      '1',
+      '4',
+      '5',
+      '0',
+    ]);
+    await act(async () => {});
+  });
 });
 
 describe('a rolling digit', () => {

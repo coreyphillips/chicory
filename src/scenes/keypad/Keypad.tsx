@@ -1,6 +1,7 @@
 import React, { memo, useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { AccessibilityActionEvent } from 'react-native';
+import { Pressable } from 'react-native-gesture-handler';
 import Reanimated, {
   useAnimatedStyle,
   useSharedValue,
@@ -56,6 +57,11 @@ const KEY_HEIGHT = 60;
  * as backspace does when holding it clears the amount, and a release that
  * waited for the key to be live again would leave the disc up on a key
  * that does nothing.
+ *
+ * It is the gesture handler's Pressable, which hears each finger on its own.
+ * React Native's gives the touch to one key at a time, so a second thumb
+ * that landed before the first had lifted was never heard: 5 then 0, typed
+ * quickly, entered 5.
  */
 const Key = memo(function KeyView({
   name,

@@ -222,8 +222,10 @@ export function ActivityScreen({
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             removeClippedSubviews
-            initialNumToRender={12}
-            windowSize={9}
+            // At home the sheet shows the first few rows and does not scroll,
+            // so the rest wait until it is opened.
+            initialNumToRender={8}
+            windowSize={opened ? 9 : 3}
             ListEmptyComponent={
               <View style={styles.empty}>
                 <Bloom
