@@ -22,6 +22,7 @@ import { palette } from '../design/palette';
 import { fract, useLoop } from '../motion/loops';
 import { kick } from '../motion/springMath';
 import { curves, durations, shake, springs } from '../motion/tokens';
+import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import type { RingVisual } from '../scenes/activity/visual';
 import { radius } from '../theme';
@@ -237,15 +238,16 @@ function Arc({
   reduced: boolean;
 }) {
   const p = useSharedValue(from);
+  const fills = useAsked(from);
   useEffect(() => {
-    if (p.get() === share) return;
+    if (!fills(share)) return;
     cancelAnimation(p);
     p.set(
       reduced
         ? share
         : withTiming(share, { duration: FILL_MS, easing: curves.standard }),
     );
-  }, [p, share, reduced]);
+  }, [p, fills, share, reduced]);
   const { around, c } = geometry;
   const props = useAnimatedProps(() => ({
     strokeDashoffset: around * (1 - Math.min(1, Math.max(0, p.get()))),

@@ -35,6 +35,7 @@ import { mixHex, palette } from '../design/palette';
 import { fract, useAwake, useLoop } from '../motion/loops';
 import { steady } from '../motion/steady';
 import { curves, durations, springs } from '../motion/tokens';
+import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import {
   MASK,
@@ -1097,8 +1098,9 @@ export function Odometer({
   }, [s, phase, settle]);
 
   const dull = useSharedValue(stale ? 1 : 0);
+  const dulls = useAsked(stale);
   useEffect(() => {
-    if (dull.get() === (stale ? 1 : 0)) return;
+    if (!dulls(stale)) return;
     dull.set(
       withTiming(stale ? 1 : 0, {
         duration: STALE_FADE_MS,
@@ -1106,7 +1108,7 @@ export function Odometer({
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [dull, stale]);
+  }, [dull, dulls, stale]);
   const ink = useAnimatedStyle(
     () => ({ color: mixHex(color, palette.steam, dull.get()) }),
     [color],

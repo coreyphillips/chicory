@@ -38,6 +38,7 @@ import { useFocus } from '../../motion/focus';
 import { dropOut, riseIn, smooth, stagger } from '../../motion/presets';
 import { steady } from '../../motion/steady';
 import { curves, durations, springs } from '../../motion/tokens';
+import { useAsked } from '../../motion/useAsked';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { usePaneActive } from '../../stage/panes/Pane';
 import { radius, space, type } from '../../theme';
@@ -104,14 +105,15 @@ const MARK_GLYPH = 14;
  */
 function useEased(target: number, duration: number, reduced: boolean) {
   const value = useSharedValue(target);
+  const eases = useAsked(target);
   useEffect(() => {
-    if (value.get() === target) return;
+    if (!eases(target)) return;
     value.set(
       reduced
         ? target
         : steady(withTiming(target, { duration, easing: curves.standard })),
     );
-  }, [value, target, duration, reduced]);
+  }, [value, eases, target, duration, reduced]);
   return value;
 }
 

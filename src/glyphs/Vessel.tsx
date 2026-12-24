@@ -24,6 +24,7 @@ import { haptics } from '../design/haptics';
 import { alpha, mixHex, palette } from '../design/palette';
 import { fract, useAwake, useLoop, wave } from '../motion/loops';
 import { curves, durations, springs } from '../motion/tokens';
+import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import { unreachableSats, vesselVisual } from '../scenes/home/visual';
 import type { VesselVisual } from '../scenes/home/visual';
@@ -665,8 +666,9 @@ export function Vessel({
     ? HEIGHTS.swollen
     : HEIGHTS.hairline;
   const tall = useSharedValue(height);
+  const grows = useAsked(height);
   useEffect(() => {
-    if (tall.get() === height) return;
+    if (!grows(height)) return;
     tall.set(
       reduced
         ? withTiming(height, {
@@ -675,30 +677,33 @@ export function Vessel({
           })
         : withSpring(height, opened ? springs.pane : springs.soft),
     );
-  }, [tall, height, opened, reduced]);
+  }, [tall, grows, height, opened, reduced]);
 
   // The spendable share, and whether the solid part shows at all. Held, it
   // grows across the whole pill.
   const solid = split && !held ? visual.solid : 1;
   const share = useSharedValue(solid);
+  const shares = useAsked(solid);
   useEffect(() => {
-    if (share.get() === solid) return;
+    if (!shares(solid)) return;
     share.set(reduced ? solid : withSpring(solid, springs.soft));
-  }, [share, solid, reduced]);
+  }, [share, shares, solid, reduced]);
   // The share out of reach, at the left end, which gives way to the
   // spendable part as its channel comes back.
   const unreachable = split && !held ? visual.unreachable : 0;
   const reach = useSharedValue(unreachable);
+  const reaches = useAsked(unreachable);
   useEffect(() => {
-    if (reach.get() === unreachable) return;
+    if (!reaches(unreachable)) return;
     reach.set(reduced ? unreachable : withSpring(unreachable, springs.soft));
-  }, [reach, unreachable, reduced]);
+  }, [reach, reaches, unreachable, reduced]);
   // The glass and the hairline trade places as money starts and stops
   // moving.
   const glass = split ? 1 : 0;
   const glassShown = useSharedValue(glass);
+  const glazes = useAsked(glass);
   useEffect(() => {
-    if (glassShown.get() === glass) return;
+    if (!glazes(glass)) return;
     glassShown.set(
       withTiming(glass, {
         duration: reduced ? durations.crossfade : durations.enter,
@@ -706,12 +711,13 @@ export function Vessel({
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [glassShown, glass, reduced]);
+  }, [glassShown, glazes, glass, reduced]);
   // Opened, the solid part steps back so cream figures read over it.
   const shown = split ? (opened ? 0.4 : 1) : 0;
   const solidShown = useSharedValue(shown);
+  const shows = useAsked(shown);
   useEffect(() => {
-    if (solidShown.get() === shown) return;
+    if (!shows(shown)) return;
     solidShown.set(
       withTiming(shown, {
         duration: durations.enter,
@@ -719,7 +725,7 @@ export function Vessel({
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [solidShown, shown]);
+  }, [solidShown, shows, shown]);
 
   // Money moving into the channel: the arriving part shrinks while the
   // spendable part grows, and a ripple runs along the seam.
@@ -736,8 +742,9 @@ export function Vessel({
   }, [ripple, availableSats, pendingSats, masked, reduced]);
 
   const dim = useSharedValue(stale ? 1 : 0);
+  const dims = useAsked(stale);
   useEffect(() => {
-    if (dim.get() === (stale ? 1 : 0)) return;
+    if (!dims(stale)) return;
     dim.set(
       withTiming(stale ? 1 : 0, {
         duration: STALE_MS,
@@ -745,7 +752,7 @@ export function Vessel({
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [dim, stale]);
+  }, [dim, dims, stale]);
 
   const sheening = split && visual.sheen !== 'none' && !stale;
   // The sheen and the seeds only decorate, and rest with the ambient clock.

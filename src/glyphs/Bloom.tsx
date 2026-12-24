@@ -41,6 +41,7 @@ import { palette } from '../design/palette';
 import { fract, useAwake, useLoop } from '../motion/loops';
 import { kick, springStep } from '../motion/springMath';
 import { curves, durations, shake, springs } from '../motion/tokens';
+import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 
 /**
@@ -683,8 +684,9 @@ const Petal = memo(function BloomPetal({
     q.set(withDelay(delay, withSpring(target, springs.reveal)));
   }, [q, i, open, folded, reduced, solo]);
 
+  const falls = useAsked(fallen);
   useEffect(() => {
-    if (fall.get() === (fallen ? 1 : 0)) return;
+    if (!falls(fallen)) return;
     cancelAnimation(fall);
     // Reduced, the petals only fade, together and within a crossfade.
     const timing = withTiming(fallen ? 1 : 0, {
@@ -697,7 +699,7 @@ const Petal = memo(function BloomPetal({
       reduceMotion: ReduceMotion.Never,
     });
     fall.set(fallen && !reduced ? withDelay(i * FALL_STEP_MS, timing) : timing);
-  }, [fall, i, fallen, reduced]);
+  }, [fall, falls, i, fallen, reduced]);
 
   const { burst, wilt, chase, chasing } = drives;
   const style = useAnimatedStyle(() => {
@@ -775,15 +777,16 @@ export function Bloom({
   });
   const behindShown = rings?.front === PETALS ? 1 : 0;
   const behind = useSharedValue(behindShown);
+  const backs = useAsked(behindShown);
   useEffect(() => {
-    if (behind.get() === behindShown) return;
+    if (!backs(behindShown)) return;
     behind.set(
       withTiming(behindShown, {
         duration: reduced ? durations.crossfade : durations.enter,
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [behind, behindShown, reduced]);
+  }, [behind, backs, behindShown, reduced]);
 
   // Loops. A breath and a halo only decorate, and rest with the ambient
   // clock; the chase and the ratchet say something is under way.
@@ -796,15 +799,16 @@ export function Bloom({
   // How much of the chase shows, so starting and stopping it fades.
   const chaseShown = mode === 'chase' && !reduced ? 1 : 0;
   const chasing = useSharedValue(chaseShown);
+  const chases = useAsked(chaseShown);
   useEffect(() => {
-    if (chasing.get() === chaseShown) return;
+    if (!chases(chaseShown)) return;
     chasing.set(
       withTiming(chaseShown, {
         duration: durations.enter,
         easing: curves.standard,
       }),
     );
-  }, [chasing, chaseShown]);
+  }, [chasing, chases, chaseShown]);
   const turn = useSharedValue(0);
   const ratcheting = mode === 'ratchet' && awake && !reduced;
   useEffect(() => {
@@ -886,16 +890,17 @@ export function Bloom({
       }
     }
   }, [kind, event?.key, reduced, burst, center, nudge, tint]);
+  const wilts = useAsked(wilted);
   useEffect(() => {
+    if (!wilts(wilted)) return;
     const to = wilted ? 1 : 0;
-    if (wilt.get() === to) return;
     // Reduced, the petals take the droop at once; the dust crossfades in.
     wilt.set(
       reduced
         ? to
         : withTiming(to, { duration: durations.draw, easing: curves.standard }),
     );
-  }, [wilt, wilted, reduced]);
+  }, [wilt, wilts, wilted, reduced]);
 
   const wrapStyle = useAnimatedStyle(() => {
     const b = breathPose(inhale.get(), breath).wrap;
