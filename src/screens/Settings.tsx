@@ -37,6 +37,26 @@ import { durations, springs } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import { unlockGlyph } from '../scenes/phases/visual';
 import { EmptyWallet } from '../scenes/settings/EmptyWallet';
+import { ChannelRecoveryPanel } from '../scenes/settings/ChannelRecovery';
+import {
+  recoveryAdapterOf,
+  recoveryNeedsAttention,
+} from '../services/recovery';
+import type { DetailedRecoveryStatus } from '../services/recovery';
+import {
+  mobileCloudFileSyncAvailable,
+  mobileFileBackupAvailable,
+} from '../services/fullBackup';
+import {
+  disableMobileCloudBackup,
+  enableFilesCloudBackup,
+  loadMobileCloudBackupStatus,
+  setMobileCloudAutoSync,
+  syncMobileCloudBackup,
+  syncMobileCloudBackupIfChanged,
+} from '../services/cloudBackup';
+import type { MobileCloudBackupStatus } from '../services/cloudBackup';
+import type { SeedBackupBundle } from '../services/wallet';
 import { PrimariesPanel } from '../scenes/settings/PrimariesPanel';
 import {
   DEFAULT_FILL_TARGET_SATS,
@@ -136,7 +156,7 @@ import {
 } from '../services/lock';
 import type { BiometryKind } from '../services/lock';
 import { APP_VERSION } from '../version';
-import { space, type } from '../theme';
+import { HIT_SLOP, dateLabel, radius, space, type } from '../theme';
 import type { Unit } from '../theme';
 
 // The new wallet sheet and the picker are drawn in the Settings language
@@ -1132,6 +1152,314 @@ function UmbrelRow({
  *
  * On a test network the page draws in slate wherever it would draw bloom.
  */
+function FileBackupPanel({
+  onExport,
+  buildBundle,
+  cloudStatus,
+  onCloudChange,
+}: {
+  onExport: () => Promise<boolean>;
+  buildBundle?: () => Promise<SeedBackupBundle>;
+  cloudStatus: MobileCloudBackupStatus | null;
+  onCloudChange: (status: MobileCloudBackupStatus) => void;
+}) {
+  const live = usePaneActive();
+  const { accent, soft } = useAccent();
+  const helpIconSize = useGlyphSize(16);
+  const shieldIconSize = useGlyphSize(14);
+
+  const [showHelp, setShowHelp] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  // Opt-in automatic encrypted file backup (local storage, iCloud Drive, Google Drive, Nextcloud via Files).
+  const [editingCloud, setEditingCloud] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudNotice, setCloudNotice] = useState('');
+  const [cloudError, setCloudError] = useState('');
+
+  const canAutoBackup = Boolean(buildBundle) && mobileCloudFileSyncAvailable();
+  const cloudEnabled = cloudStatus?.enabled === true;
+  const showSetup = !cloudEnabled || editingCloud;
+  const syncedAt = cloudStatus?.lastSyncAt
+    ? Date.parse(cloudStatus.lastSyncAt)
+    : Number.NaN;
+  const syncedText = Number.isFinite(syncedAt)
+    ? dateLabel(syncedAt)
+    : 'Enabled';
+
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const saved = await onExport();
+      if (saved) {
+        setNotice(
+          'Backup file saved. Unlock it on any device with your recovery phrase.',
+        );
+        haptics.success();
+      }
+    } catch (e) {
+      haptics.error();
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Could not export the encrypted backup file.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const enableCloud = async () => {
+    if (cloudBusy || !buildBundle || !canAutoBackup) return;
+    setCloudBusy(true);
+    setCloudError('');
+    setCloudNotice('');
+    try {
+      const { payload, mnemonic } = await buildBundle();
+      const autoSync = cloudStatus?.autoSync !== false;
+      const next = await enableFilesCloudBackup(payload, mnemonic, autoSync);
+      if (next) {
+        onCloudChange(next);
+        setEditingCloud(false);
+        setCloudNotice(
+          `Linked to ${next.fileLabel || 'your backup file'} and backed up.`,
+        );
+        haptics.success();
+      }
+    } catch (e) {
+      haptics.error();
+      setCloudError(
+        e instanceof Error ? e.message : 'Could not enable automatic backup.',
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const syncCloudNow = async () => {
+    if (cloudBusy || !buildBundle) return;
+    setCloudBusy(true);
+    setCloudError('');
+    setCloudNotice('');
+    try {
+      const { payload, mnemonic } = await buildBundle();
+      const next = await syncMobileCloudBackup(payload, mnemonic);
+      onCloudChange(next);
+      setCloudNotice('Backup updated.');
+      haptics.success();
+    } catch (e) {
+      haptics.error();
+      setCloudError(
+        e instanceof Error ? e.message : 'Backup sync failed.',
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const toggleAutoSync = async (nextValue: boolean) => {
+    if (cloudBusy) return;
+    setCloudError('');
+    try {
+      const next = await setMobileCloudAutoSync(nextValue);
+      onCloudChange(next);
+    } catch (e) {
+      setCloudError(
+        e instanceof Error ? e.message : 'Could not update auto-sync setting.',
+      );
+    }
+  };
+
+  const disableCloud = async () => {
+    if (cloudBusy) return;
+    setCloudBusy(true);
+    setCloudError('');
+    setCloudNotice('');
+    try {
+      const next = await disableMobileCloudBackup();
+      onCloudChange(next);
+      setEditingCloud(false);
+      setCloudNotice('Automatic backup turned off.');
+    } catch (e) {
+      setCloudError(
+        e instanceof Error ? e.message : 'Could not disable automatic backup.',
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  return (
+    <View style={styles.stack}>
+      <View style={styles.backupHeader}>
+        <View style={styles.backupSummary}>
+          <Glyph name="shield" size={shieldIconSize} color={accent} />
+          <Text style={styles.backupSummaryText}>
+            Seed-encrypted · No password needed
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="How encrypted backup works"
+          accessibilityState={{ expanded: showHelp }}
+          hitSlop={HIT_SLOP}
+          onPress={
+            live
+              ? () => {
+                  haptics.tick();
+                  setShowHelp(v => !v);
+                }
+              : undefined
+          }
+          style={({ pressed }) => [
+            styles.helpButton,
+            showHelp && { backgroundColor: soft, borderColor: accent },
+            pressed && hubStyles.pressed,
+          ]}
+        >
+          <Glyph
+            name="question"
+            size={helpIconSize}
+            color={showHelp ? accent : palette.steam}
+          />
+        </Pressable>
+      </View>
+
+      {showHelp ? (
+        <Note tone="info" glyph="shield">
+          Encrypted on this device with a key derived from your recovery phrase (your phrase is never written to the file). Saves your ranked primaries, Quorum Guardians, and static channel backup, updating automatically when channels open or close or recovery settings change. Routine sends and receives are protected live by your primary node or Quorum Guardians rather than files.
+        </Note>
+      ) : null}
+
+      {canAutoBackup ? (
+        <View style={styles.backupCard}>
+          <View style={styles.backupCardHeader}>
+            <Text style={styles.backupCardTitle}>Automatic backup</Text>
+            <View
+              style={[
+                styles.statusBadge,
+                cloudEnabled
+                  ? cloudStatus?.lastError
+                    ? styles.statusBadgeError
+                    : styles.statusBadgeOn
+                  : styles.statusBadgeOff,
+              ]}
+            >
+              {cloudEnabled && !cloudStatus?.lastError ? (
+                <View style={styles.statusDotOn} />
+              ) : null}
+              <Text
+                style={[
+                  styles.statusBadgeText,
+                  cloudEnabled
+                    ? cloudStatus?.lastError
+                      ? styles.statusTextError
+                      : styles.statusTextOn
+                    : styles.statusTextOff,
+                ]}
+              >
+                {cloudEnabled
+                  ? cloudStatus?.lastError
+                    ? 'Error'
+                    : 'On'
+                  : 'Off'}
+              </Text>
+            </View>
+          </View>
+
+          {!showSetup && cloudStatus ? (
+            <>
+              <Line
+                label="File"
+                value={cloudStatus.fileLabel || 'Selected file'}
+              />
+              <Line label="Last backed up" value={syncedText} />
+              {cloudStatus.lastError ? (
+                <Note tone="error">{cloudStatus.lastError}</Note>
+              ) : null}
+              <Toggle
+                label="Auto-sync on channel or setup changes"
+                accessibilityLabel="Automatically update backup file when channels open or close or recovery settings change"
+                value={cloudStatus.autoSync}
+                disabled={cloudBusy}
+                onValueChange={toggleAutoSync}
+              />
+              {cloudNotice ? <Note tone="success">{cloudNotice}</Note> : null}
+              {cloudError ? <Note tone="error">{cloudError}</Note> : null}
+              <Action
+                label="Back up now"
+                glyph="refresh"
+                tone="quiet"
+                busy={cloudBusy}
+                onPress={syncCloudNow}
+              />
+              <View style={styles.backupLinks}>
+                <Link
+                  label="Change file"
+                  disabled={cloudBusy}
+                  onPress={() => {
+                    setEditingCloud(true);
+                    setCloudNotice('');
+                    setCloudError('');
+                  }}
+                />
+                <Link
+                  label="Turn off"
+                  tone="radish"
+                  disabled={cloudBusy}
+                  onPress={disableCloud}
+                />
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.backupHint}>
+                Local storage, iCloud Drive, Google Drive, or Nextcloud.
+              </Text>
+              {cloudNotice ? <Note tone="success">{cloudNotice}</Note> : null}
+              {cloudError ? <Note tone="error">{cloudError}</Note> : null}
+              <Action
+                label="Choose backup file"
+                glyph="shield"
+                busy={cloudBusy}
+                onPress={enableCloud}
+              />
+              {editingCloud ? (
+                <Link
+                  label="Cancel"
+                  tone="steam"
+                  disabled={cloudBusy}
+                  onPress={() => {
+                    setEditingCloud(false);
+                    setCloudError('');
+                  }}
+                />
+              ) : null}
+            </>
+          )}
+        </View>
+      ) : null}
+
+      {canAutoBackup ? <View style={styles.backupDivider} /> : null}
+
+      {notice ? <Note tone="success">{notice}</Note> : null}
+      {error ? <Note tone="error">{error}</Note> : null}
+      <Action
+        label="Export backup file"
+        glyph="share"
+        tone="quiet"
+        busy={busy}
+        onPress={save}
+      />
+    </View>
+  );
+}
+
 export function SettingsScreen({
   onScanUmbrel,
   onResumeUmbrel,
@@ -1353,9 +1681,104 @@ export function SettingsScreen({
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
   const umbrel = !!(onResumeUmbrel || onScanUmbrel);
+  const recoveryAdapter = useMemo(() => recoveryAdapterOf(client), [client]);
+  const [recoveryInfo, setRecoveryInfo] =
+    useState<DetailedRecoveryStatus | null>(null);
+  const [cloudStatus, setCloudStatus] =
+    useState<MobileCloudBackupStatus | null>(null);
+  useEffect(() => {
+    setRecoveryInfo(null);
+  }, [snapshot.wallet.id]);
+  useEffect(() => {
+    if (!recoveryAdapter) {
+      setRecoveryInfo(null);
+      return;
+    }
+    let active = true;
+    recoveryAdapter
+      .getDetailedRecoveryStatus()
+      .then(next => {
+        if (active) setRecoveryInfo(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [recoveryAdapter, snapshot.wallet.id, snapshot.updatedAt]);
+  useEffect(() => {
+    let active = true;
+    loadMobileCloudBackupStatus()
+      .then(st => {
+        if (active) setCloudStatus(st);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [snapshot.wallet.id]);
+  const cloudFingerprint = [
+    snapshot.wallet.id,
+    snapshot.wallet.lfbw?.primaries?.map(p => p.uri).join(',') ??
+      snapshot.wallet.lfbw?.primaryUri ??
+      '',
+    recoveryInfo?.channels.map(c => `${c.channelId}:${c.status}`).join(',') ??
+      '',
+    recoveryInfo?.mode ?? '',
+    recoveryInfo?.guardians.join(',') ?? '',
+  ].join('|');
+  useEffect(() => {
+    if (
+      !cloudStatus?.enabled ||
+      !cloudStatus.autoSync ||
+      !client.buildSeedBackupBundle
+    ) {
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      client
+        .buildSeedBackupBundle?.()
+        .then(({ payload, mnemonic }) =>
+          syncMobileCloudBackupIfChanged(payload, mnemonic),
+        )
+        .then(next => {
+          if (active && next) setCloudStatus(next);
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [cloudFingerprint, cloudStatus?.enabled, cloudStatus?.autoSync, client]);
+  const channelRecovery = !!recoveryAdapter;
+  const fileBackup =
+    mobileFileBackupAvailable() && typeof client.exportMobileBackup === 'function';
+  const recoveryAttention = recoveryNeedsAttention(recoveryInfo);
+  const recoveryValue = !recoveryInfo
+    ? undefined
+    : recoveryAttention
+    ? recoveryInfo.importPending
+      ? 'Restoring...'
+      : 'Action needed'
+    : recoveryInfo.mode === 'quorum'
+    ? 'Quorum 2-of-3'
+    : recoveryInfo.mode === 'async-remote'
+    ? 'Async 2-of-3'
+    : recoveryInfo.mode === 'off'
+    ? 'Off'
+    : 'Peer storage';
   const items = useMemo(
-    () => hubItems({ lead, drain: drainAvailable, erase: erasable, umbrel }),
-    [lead, drainAvailable, erasable, umbrel],
+    () =>
+      hubItems({
+        lead,
+        drain: drainAvailable,
+        erase: erasable,
+        umbrel,
+        channelRecovery,
+        fileBackup,
+      }),
+    [lead, drainAvailable, erasable, umbrel, channelRecovery, fileBackup],
   );
   const live = answering({ snapshot, connecting, stale });
   const bloom = cardBloom({
@@ -1382,6 +1805,74 @@ export function SettingsScreen({
   const drawRow = (item: HubEntry): ReactNode => {
     const at = { edge: item.edge, step: item.step };
     switch (item.row) {
+      case 'channelRecovery':
+        return recoveryAdapter ? (
+          <DisclosureRow
+            key="channelRecovery"
+            id="channelRecovery"
+            {...at}
+            glyph="shield"
+            tone={recoveryAttention ? 'honey' : undefined}
+            label="Channel recovery"
+            value={recoveryValue}
+            look={
+              recoveryAttention
+                ? recoveryInfo?.importPending
+                  ? 'working'
+                  : 'stopped'
+                : recoveryInfo?.mode === 'quorum'
+                ? 'live'
+                : null
+            }
+            attention={recoveryAttention}
+            open={open === 'channelRecovery'}
+            back={back === 'channelRecovery'}
+            onToggle={toggle}
+          >
+            {open === 'channelRecovery' ? (
+              <ChannelRecoveryPanel
+                adapter={recoveryAdapter}
+                onRefresh={onRead ?? onRefresh}
+              />
+            ) : null}
+          </DisclosureRow>
+        ) : null;
+      case 'fileBackup':
+        return client.exportMobileBackup ? (
+          <DisclosureRow
+            key="fileBackup"
+            id="fileBackup"
+            {...at}
+            glyph="restore"
+            label="Backup & sync"
+            value={
+              cloudStatus?.enabled
+                ? cloudStatus.lastError
+                  ? 'Sync error'
+                  : 'On'
+                : undefined
+            }
+            look={
+              cloudStatus?.enabled
+                ? cloudStatus.lastError
+                  ? 'stopped'
+                  : 'live'
+                : null
+            }
+            open={open === 'fileBackup'}
+            back={back === 'fileBackup'}
+            onToggle={toggle}
+          >
+            {open === 'fileBackup' ? (
+              <FileBackupPanel
+                onExport={client.exportMobileBackup}
+                buildBundle={client.buildSeedBackupBundle}
+                cloudStatus={cloudStatus}
+                onCloudChange={setCloudStatus}
+              />
+            ) : null}
+          </DisclosureRow>
+        ) : null;
       case 'umbrel':
         return (
           <UmbrelRow
@@ -1608,6 +2099,88 @@ export function SettingsScreen({
 
 const styles = StyleSheet.create({
   stack: { gap: space.md },
+  backupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  backupSummary: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+  },
+  backupSummaryText: {
+    ...type.caption,
+    color: palette.steam,
+    flexShrink: 1,
+  },
+  helpButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: palette.mocha,
+    borderWidth: 1,
+    borderColor: palette.husk,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backupCard: {
+    backgroundColor: palette.roast,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: palette.husk,
+    padding: space.md,
+    gap: space.sm,
+  },
+  backupCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  backupCardTitle: {
+    ...type.label,
+    color: palette.cream,
+    flexShrink: 1,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xxs,
+    borderRadius: radius.pill,
+  },
+  statusBadgeOn: { backgroundColor: palette.sageSoft },
+  statusBadgeError: { backgroundColor: palette.radishSoft },
+  statusBadgeOff: { backgroundColor: palette.cocoa },
+  statusDotOn: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: palette.sage,
+  },
+  statusBadgeText: { ...type.meta, fontWeight: '600' },
+  statusTextOn: { color: palette.sage },
+  statusTextError: { color: palette.radish },
+  statusTextOff: { color: palette.dust },
+  backupHint: {
+    ...type.caption,
+    color: palette.steam,
+  },
+  backupLinks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  backupDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: palette.husk,
+  },
   // Auto-pay's limit: the share and its sats on one line that wraps at
   // large text, the share's figures large and tabular.
   limitReadout: {

@@ -48,6 +48,10 @@ import { ReceiveScene } from '../scenes/receive/ReceiveScene';
 import { SendScene } from '../scenes/send/SendScene';
 import { SettingsLayer } from '../scenes/settings/SettingsLayer';
 import { markBoot } from '../services/perf';
+import {
+  loadMobileCloudBackupStatus,
+  syncMobileCloudBackupIfChanged,
+} from '../services/cloudBackup';
 import type { useWalletSession } from '../services/useWalletSession';
 import type { WalletAdapter } from '../services/wallet';
 import { colors, radius, space } from '../theme';
@@ -274,6 +278,49 @@ export function Canvas({
   const [primaries] = useState<Primaries>(() => new Map());
   usePrimaryFocus(primaries, scene, overlay);
   const arrived = useIncoming(snapshot);
+  // Keep opt-in automatic encrypted backups fresh when structural wallet or
+  // channel state changes (new channel open/splice/close, primary updates, or
+  // guardian changes) even while Settings is closed. Hash comparison inside
+  // syncMobileCloudBackupIfChanged skips writes on routine payments.
+  const backupSignal = [
+    snapshot.wallet.id,
+    snapshot.wallet.name,
+    snapshot.wallet.lfbw?.primaries
+      ?.map(p => `${p.uri ?? ''}:${p.fallbackUri ?? ''}`)
+      .join(',') ??
+      snapshot.wallet.lfbw?.primaryUri ??
+      '',
+    snapshot.wallet.lfbw?.retainedPeers
+      ?.map(p => `${p.pubkey}:${p.channelCount}`)
+      .join(',') ?? '',
+    snapshot.balance.pending?.openingSats ?? 0,
+    snapshot.balance.pending?.splicingSats ?? 0,
+    snapshot.balance.pending?.closingSats ?? 0,
+    snapshot.activity.length,
+  ].join('|');
+  useEffect(() => {
+    if (!client.buildSeedBackupBundle) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      loadMobileCloudBackupStatus()
+        .then(st => {
+          if (!active || !st.enabled || !st.autoSync) return null;
+          return client.buildSeedBackupBundle?.();
+        })
+        .then(bundle => {
+          if (!active || !bundle) return null;
+          return syncMobileCloudBackupIfChanged(
+            bundle.payload,
+            bundle.mnemonic,
+          );
+        })
+        .catch(() => {});
+    }, 3000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [backupSignal, client]);
   // Counted once for the whole canvas, so every region agrees on when a
   // cached launch's first read is overdue. A return on figures that went
   // old while the app was away waits for its first read the same way.

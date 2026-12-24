@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { Buffer } from 'buffer';
 import { Platform, StyleSheet, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 import type {
@@ -18,6 +19,19 @@ import {
 } from '../../services/networks';
 import type { NetworkProfile } from '../../services/networks';
 import type { WalletAdapter } from '../../services/wallet';
+import {
+  mobileFileBackupAvailable,
+  pickBackupFileBytes,
+} from '../../services/fullBackup';
+import {
+  isPassphraseBackupArchive,
+  openMobileBackup,
+  openSeedBackup,
+} from '../../embedded/fullBackup';
+import type {
+  MobileBackupPayload,
+  SeedBackupPayload,
+} from '../../embedded/fullBackup';
 import { space } from '../../theme';
 import { countWords, phraseBloom } from './motion';
 import { PhraseBloom } from './PhraseBloom';
@@ -31,6 +45,7 @@ import {
   Note,
   Section,
   Title,
+  Toggle,
   testNetwork,
 } from './ui';
 
@@ -81,11 +96,33 @@ export function CreateWalletScreen({
   const phraseWords = countWords(phrase);
   const phraseReady = phraseBloom(phraseWords).ready;
   const [config, setConfig] = useState<HostConfig | null>(null);
+  const [restoreChannels, setRestoreChannels] = useState(true);
+  const [useGuardians, setUseGuardians] = useState(false);
+  const [guardians, setGuardians] = useState<[string, string, string]>([
+    '',
+    '',
+    '',
+  ]);
+  const [fileRestore, setFileRestore] = useState(false);
+  const [pendingLegacyArchive, setPendingLegacyArchive] =
+    useState<Buffer | null>(null);
+  const [legacyPassphrase, setLegacyPassphrase] = useState('');
+  const [fileRestoreChannels, setFileRestoreChannels] = useState(true);
   // Which existing wallet, if any, will supply this one's recovery phrase.
   // Creating a wallet on another network reuses the original seed, but the flow
   // said nothing about it, so it read as an entirely new wallet.
   const [seedSource, setSeedSource] = useState<DeviceNetwork | null>(null);
   const working = useRef(false);
+  const autoApplyAvailable = config?.recoveryAutoApplyAvailable === true;
+  const guardiansReady =
+    !useGuardians || guardians.every(g => g.trim().length > 0);
+  const setGuardianSlot = (index: 0 | 1 | 2, value: string) => {
+    setGuardians(prev => {
+      const next: [string, string, string] = [prev[0], prev[1], prev[2]];
+      next[index] = value;
+      return next;
+    });
+  };
   useEffect(() => {
     let active = true;
     seedSourceNetwork()
@@ -151,8 +188,20 @@ export function CreateWalletScreen({
         ...(profile?.electrum.host.trim()
           ? { electrum: profile.electrum }
           : {}),
-        ...(restoring ? { mnemonic: phrase } : {}),
-      });
+        ...(restoring
+          ? {
+              mnemonic: phrase,
+              ...(useGuardians
+                ? {
+                    recoveryMode: 'quorum',
+                    recoveryGuardians: guardians.map(g => g.trim()),
+                  }
+                : restoreChannels && autoApplyAvailable
+                ? { recoveryAutoApply: true }
+                : {}),
+            }
+          : {}),
+      } as Parameters<WalletAdapter['createWallet']>[0]);
       if (restoring) {
         // The phrase came from the owner; there is nothing new to write down.
         setPhrase('');
@@ -176,6 +225,163 @@ export function CreateWalletScreen({
           : restoring
           ? words.restoreFailed
           : words.createFailed,
+      );
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+  async function applySeedBackup(
+    payload: SeedBackupPayload,
+    recoveryMnemonic: string,
+  ) {
+    const entry = payload.wallet;
+    if (entry.network !== network) {
+      throw new Error(
+        `This backup is for ${entry.network}, not ${network}. Switch networks in Settings first.`,
+      );
+    }
+    const hasQuorum =
+      entry.recovery?.mode === 'quorum' &&
+      ((Array.isArray(entry.recoveryGuardianEntries) &&
+        entry.recoveryGuardianEntries.length === 3) ||
+        (Array.isArray(entry.recovery.guardians) &&
+          entry.recovery.guardians.length === 3));
+    const guardianList =
+      Array.isArray(entry.recoveryGuardianEntries) &&
+      entry.recoveryGuardianEntries.length === 3
+        ? entry.recoveryGuardianEntries
+        : entry.recovery?.guardians;
+    const primariesList = Array.isArray(entry.lfbw?.primaries)
+      ? entry.lfbw.primaries.filter(
+          p => typeof p?.uri === 'string' && p.uri.trim(),
+        )
+      : undefined;
+    const primaryUri =
+      primariesList?.[0]?.uri || entry.lfbw?.primaryUri || primary.trim();
+    const wallet = await client.createWallet({
+      name: entry.name || name.trim(),
+      network,
+      primaryUri,
+      ...(primariesList && primariesList.length > 0
+        ? { primaries: primariesList }
+        : {}),
+      ...(profile?.electrum.host.trim()
+        ? { electrum: profile.electrum }
+        : entry.electrum
+        ? { electrum: entry.electrum }
+        : {}),
+      mnemonic: recoveryMnemonic,
+      ...(hasQuorum && guardianList
+        ? {
+            recoveryMode: 'quorum',
+            recoveryGuardians: guardianList,
+          }
+        : fileRestoreChannels && autoApplyAvailable
+        ? { recoveryAutoApply: true }
+        : {}),
+    } as Parameters<WalletAdapter['createWallet']>[0]);
+    setPhrase('');
+    setPendingLegacyArchive(null);
+    setLegacyPassphrase('');
+    const record = { ...wallet };
+    delete record.mnemonic;
+    haptics.success();
+    if (record.warnings?.length) setCreated(record);
+    else await onCreated(record);
+  }
+  async function applyOpenedBackup(payload: MobileBackupPayload) {
+    const matching = payload.wallets.filter(w => w.record.network === network);
+    if (matching.length === 0) {
+      const networks = Array.from(
+        new Set(payload.wallets.map(w => w.record.network)),
+      ).join(', ');
+      throw new Error(
+        `This backup is for ${networks}, not ${network}. Switch networks in Settings first.`,
+      );
+    }
+    const entry = matching[0];
+    const hasQuorum =
+      entry.record.recovery?.mode === 'quorum' &&
+      ((Array.isArray(entry.recoveryGuardianEntries) &&
+        entry.recoveryGuardianEntries.length === 3) ||
+        (Array.isArray(entry.record.recovery.guardians) &&
+          entry.record.recovery.guardians.length === 3));
+    const guardianList =
+      Array.isArray(entry.recoveryGuardianEntries) &&
+      entry.recoveryGuardianEntries.length === 3
+        ? entry.recoveryGuardianEntries
+        : entry.record.recovery?.guardians;
+    const primariesList = Array.isArray(entry.record.lfbw?.primaries)
+      ? entry.record.lfbw.primaries.filter(p => typeof p?.uri === 'string' && p.uri.trim())
+      : undefined;
+    const primaryUri =
+      primariesList?.[0]?.uri || entry.record.lfbw?.primaryUri || primary.trim();
+    const wallet = await client.createWallet({
+      name: entry.record.name || name.trim(),
+      network,
+      primaryUri,
+      ...(primariesList && primariesList.length > 0
+        ? { primaries: primariesList }
+        : {}),
+      ...(profile?.electrum.host.trim()
+        ? { electrum: profile.electrum }
+        : entry.record.electrum
+        ? { electrum: entry.record.electrum }
+        : {}),
+      mnemonic: entry.mnemonic,
+      ...(hasQuorum && guardianList
+        ? {
+            recoveryMode: 'quorum',
+            recoveryGuardians: guardianList,
+          }
+        : fileRestoreChannels && autoApplyAvailable
+        ? { recoveryAutoApply: true }
+        : {}),
+    } as Parameters<WalletAdapter['createWallet']>[0]);
+    setPendingLegacyArchive(null);
+    setLegacyPassphrase('');
+    const record = { ...wallet };
+    delete record.mnemonic;
+    if (matching.length > 1) {
+      record.warnings = [
+        ...(record.warnings ?? []),
+        `This backup contained ${matching.length} ${network} wallets; restored "${entry.record.name || entry.id}".`,
+      ];
+    }
+    haptics.success();
+    if (record.warnings?.length) setCreated(record);
+    else await onCreated(record);
+  }
+  async function restoreBackupFile() {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      if (pendingLegacyArchive) {
+        const opened = await openMobileBackup(
+          pendingLegacyArchive,
+          legacyPassphrase,
+        );
+        await applyOpenedBackup(opened);
+        return;
+      }
+      const bytes = await pickBackupFileBytes();
+      if (!bytes) return;
+      if (isPassphraseBackupArchive(bytes)) {
+        setPendingLegacyArchive(bytes);
+        setLegacyPassphrase('');
+        return;
+      }
+      const opened = openSeedBackup(bytes, phrase);
+      await applySeedBackup(opened, phrase);
+    } catch (e) {
+      haptics.error();
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Could not restore from that backup.',
       );
     } finally {
       working.current = false;
@@ -250,6 +456,99 @@ export function CreateWalletScreen({
       </View>
     );
   }
+  if (fileRestore) {
+    const canRestoreBackup = pendingLegacyArchive
+      ? [...legacyPassphrase.normalize('NFKC')].length >= 12
+      : phraseReady;
+    return (
+      <View style={styles.stack}>
+        <Title>Restore from backup file</Title>
+        <Note tone="info" glyph="shield">
+          {pendingLegacyArchive
+            ? `That file is a passphrase-encrypted Desktop or Umbrel full backup. Enter its backup passphrase to restore onto ${network}.`
+            : `Restoring onto ${network}. Enter your 12-word or 24-word recovery phrase and pick your encrypted .chicory backup file (local storage, iCloud Drive, Google Drive, or Nextcloud). No extra password is needed.`}
+        </Note>
+        {pendingLegacyArchive ? (
+          <Section>
+            <Field
+              label="Backup passphrase"
+              value={legacyPassphrase}
+              onChangeText={setLegacyPassphrase}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!busy}
+            />
+          </Section>
+        ) : (
+          <>
+            <PhraseBloom
+              count={phraseWords}
+              test={testNetwork(network)}
+              wilted={refused}
+            />
+            <Field
+              label={words.phrase}
+              accessibilityHint={words.phraseHint}
+              value={phrase}
+              onChangeText={typePhrase}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              keyboardType={
+                Platform.OS === 'android' ? 'visible-password' : 'default'
+              }
+              secureTextEntry={false}
+              editable={!busy}
+            />
+            {autoApplyAvailable ? (
+              <Section>
+                <Toggle
+                  label="Previous device is stopped (restore channels from primary node)"
+                  accessibilityLabel="Confirm the previous device is stopped and ask the primary node for channel backups if Quorum Guardians are not configured"
+                  value={fileRestoreChannels}
+                  disabled={busy}
+                  onValueChange={setFileRestoreChannels}
+                />
+              </Section>
+            ) : null}
+          </>
+        )}
+        {error ? <Note tone="error">{error}</Note> : null}
+        <Action
+          label={
+            pendingLegacyArchive
+              ? 'Unlock and restore backup'
+              : 'Choose backup file'
+          }
+          glyph="restore"
+          busy={busy}
+          disabled={!canRestoreBackup}
+          onPress={restoreBackupFile}
+        />
+        <Link
+          label={
+            pendingLegacyArchive
+              ? 'Choose a different backup file'
+              : words.toRestore
+          }
+          glyph="restore"
+          disabled={busy}
+          onPress={() => {
+            if (pendingLegacyArchive) {
+              setPendingLegacyArchive(null);
+              setLegacyPassphrase('');
+              setError('');
+              return;
+            }
+            setFileRestore(false);
+            setError('');
+          }}
+        />
+      </View>
+    );
+  }
   const test = testNetwork(network);
   return (
     <View style={styles.stack}>
@@ -262,7 +561,11 @@ export function CreateWalletScreen({
           style={styles.stack}
         >
           <Note tone="warning" glyph="bolt">
-            {words.restoreNote}
+            {useGuardians
+              ? 'With 3 Quorum Guardians, Chicory fences the old device and resumes spending and receiving on your existing channels without closing them.'
+              : restoreChannels && autoApplyAvailable
+              ? 'Chicory will ask your primary node for your encrypted channel backup to restore channel balances without force-closing, and detect Quorum Guardians automatically if configured. Make sure the previous device is stopped.'
+              : words.restoreNote}
           </Note>
           <PhraseBloom count={phraseWords} test={test} wilted={refused} />
           <Field
@@ -281,6 +584,45 @@ export function CreateWalletScreen({
             secureTextEntry={false}
             editable={!busy}
           />
+          {autoApplyAvailable && !useGuardians ? (
+            <Section>
+              <Toggle
+                label="Previous device is stopped (restore channels from primary node)"
+                accessibilityLabel="Confirm the previous device is stopped and ask the primary node for your encrypted channel backup on restore"
+                value={restoreChannels}
+                disabled={busy}
+                onValueChange={setRestoreChannels}
+              />
+            </Section>
+          ) : null}
+          {useGuardians ? (
+            <Section>
+              {([0, 1, 2] as const).map(idx => (
+                <Field
+                  key={idx}
+                  label={`Quorum guardian ${idx + 1}`}
+                  value={guardians[idx]}
+                  onChangeText={val => setGuardianSlot(idx, val)}
+                  mono
+                  multiline
+                  autoCapitalize="none"
+                  editable={!busy}
+                  placeholder="64-hex-pubkey@https://... or bolt8://..."
+                />
+              ))}
+            </Section>
+          ) : null}
+          {autoApplyAvailable ? (
+            <Link
+              label={
+                useGuardians
+                  ? 'Discover guardians automatically from primary node instead'
+                  : 'Enter 3 Quorum Guardians manually'
+              }
+              disabled={busy}
+              onPress={() => setUseGuardians(value => !value)}
+            />
+          ) : null}
         </Reanimated.View>
       ) : null}
       <Section>
@@ -334,10 +676,24 @@ export function CreateWalletScreen({
         glyph={restoring ? 'restore' : 'sprout'}
         busy={busy}
         disabled={
-          !name.trim() || !primary.trim() || (restoring && !phraseReady)
+          !name.trim() ||
+          !primary.trim() ||
+          (restoring && (!phraseReady || !guardiansReady))
         }
         onPress={create}
       />
+      {restoring && mobileFileBackupAvailable() ? (
+        <Link
+          label="Restore from backup file"
+          glyph="shield"
+          disabled={busy}
+          onPress={() => {
+            setFileRestore(true);
+            setRefused(false);
+            setError('');
+          }}
+        />
+      ) : null}
       <Link
         label={restoring ? words.toCreate : words.toRestore}
         glyph={restoring ? 'sprout' : 'restore'}

@@ -30,6 +30,8 @@ export { answering };
 /** The rows of the hub: each is a setting, a way to look, or a way out. */
 export type HubRow =
   | 'recovery'
+  | 'channelRecovery'
+  | 'fileBackup'
   | 'primary'
   | 'network'
   | 'umbrel'
@@ -77,6 +79,10 @@ export interface HubEntry {
 export interface HubShape {
   /** The recovery phrase is still to be saved, so it leads the page. */
   lead: boolean;
+  /** The embedded engine exposes peer-storage and guardian channel recovery. */
+  channelRecovery?: boolean;
+  /** The phone exposes passphrase-encrypted .chicory file backup via OS Files. */
+  fileBackup?: boolean;
   umbrel?: boolean;
   /** The engine can empty the wallet to an address. */
   drain: boolean;
@@ -105,6 +111,8 @@ export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
     case 'wallet':
       return [
         ...(shape.lead ? [] : (['recovery'] as const)),
+        ...(shape.channelRecovery ? (['channelRecovery'] as const) : []),
+        ...(shape.fileBackup ? (['fileBackup'] as const) : []),
         'primary',
         'network',
         ...(shape.umbrel ? (['umbrel'] as const) : []),
