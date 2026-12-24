@@ -1,6 +1,7 @@
 import React, { memo, useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { AccessibilityActionEvent } from 'react-native';
+import { Pressable } from 'react-native-gesture-handler';
 import Reanimated, {
   useAnimatedStyle,
   useSharedValue,
@@ -48,6 +49,21 @@ const CLEAR_ACTIONS = [
 const KEY_HEIGHT = 60;
 
 /**
+ * Lets a key be pressed while another is held. The gesture handler's button
+ * takes `exclusive` and its Pressable hands it on, but its types leave it
+ * out, and it is on unless told otherwise. On Android it also takes the patch
+ * in `patches/`: as published, a button is refused while anything else is
+ * being touched, whatever this says.
+ */
+const SHARED = { exclusive: false } as object;
+
+/**
+ * How far a finger may slide off a key and still press it, as React Native's
+ * own Pressable allows. Without it a press that slips over the edge is lost.
+ */
+const SLIP = { top: 20, left: 20, right: 20, bottom: 30 };
+
+/**
  * One key: a button labelled with its digit, or backspace with its words.
  * While it would do nothing, as zero and backspace do to an empty amount
  * (`idle`), it is dimmed and disabled, and a screen reader hears so.
@@ -56,6 +72,11 @@ const KEY_HEIGHT = 60;
  * as backspace does when holding it clears the amount, and a release that
  * waited for the key to be live again would leave the disc up on a key
  * that does nothing.
+ *
+ * It is the gesture handler's Pressable, told to share the touch (`SHARED`),
+ * so each finger is heard on its own. React Native's gives the touch to one
+ * key at a time, so a second thumb that landed before the first had lifted
+ * was never heard: 5 then 0, typed quickly, entered 5.
  */
 const Key = memo(function KeyView({
   name,
@@ -88,6 +109,8 @@ const Key = memo(function KeyView({
   }, [live, pressed]);
   return (
     <Pressable
+      {...SHARED}
+      pressRetentionOffset={SLIP}
       accessible
       accessibilityRole="button"
       accessibilityLabel={

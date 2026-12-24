@@ -5,7 +5,8 @@ import * as Keychain from 'react-native-keychain';
 const SERVICE = 'com.beignet.wallet.balance-visibility';
 let lastWrite = Promise.resolve();
 
-async function readHidden(): Promise<boolean> {
+/** Whether the balance is masked, for a reader outside the wallet page. */
+export async function loadBalanceHidden(): Promise<boolean> {
   await lastWrite;
   try {
     const entry = await Keychain.getGenericPassword({ service: SERVICE });
@@ -41,7 +42,7 @@ export function useBalanceVisibility() {
 
   useEffect(() => {
     let active = true;
-    readHidden().then(saved => {
+    loadBalanceHidden().then(saved => {
       if (active && choice.current === null) showMask(saved);
     });
     return () => {

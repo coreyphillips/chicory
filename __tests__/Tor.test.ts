@@ -107,6 +107,12 @@ const ONION = 'ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ln2ad.onion';
 /** A successful SOCKS5 reply for an IPv4-shaped bind address. */
 const grantReply = Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]);
 
+/** Closed after each test: an open wallet keeps dialing on a timer. */
+const opened: Awaited<ReturnType<DeviceClient['openDeviceWallet']>>[] = [];
+afterEach(async () => {
+  await Promise.allSettled(opened.splice(0).map(client => client.close()));
+});
+
 beforeEach(() => {
   jest.resetModules();
   TcpSocket = require('react-native-tcp-socket');
@@ -114,8 +120,13 @@ beforeEach(() => {
   ({ ensureTorReady, isOnionHost, stopTor, torPhase, TOR_SOCKS_PORT } =
     require('../src/services/tor') as TorService);
   ({ NativeWalletSocket } = require('../src/embedded/network'));
-  ({ openDeviceWallet, validateDeviceSettings } =
-    require('../src/embedded/client') as DeviceClient);
+  const device = require('../src/embedded/client') as DeviceClient;
+  ({ validateDeviceSettings } = device);
+  openDeviceWallet = async (...input) => {
+    const client = await device.openDeviceWallet(...input);
+    opened.push(client);
+    return client;
+  };
   ({ recentDiagnostics } = require('../src/services/diagnosticLog'));
   jest.clearAllMocks();
   jest.mocked(RnTor.startTorIfNotRunning).mockResolvedValue({
@@ -448,6 +459,7 @@ const mockRuntime = {
   request: jest.fn(),
   close: jest.fn(),
   setAppBackgrounded: jest.fn(),
+  redialPrimaries: jest.fn(),
 };
 const mockStorage = {
   openPaymentNotes: jest.fn(),
@@ -526,6 +538,49 @@ describe('opening a device wallet', () => {
       AppState.currentState = originalState;
     }
   });
+
+  test.each(['android', 'ios'])(
+    'a primary that dropped is dialed on return, and often while in front (%s)',
+    async os => {
+      const { AppState, Platform } = require('react-native');
+      const originalOs = Platform.OS;
+      const originalState = AppState.currentState;
+      Platform.OS = os;
+      AppState.currentState = 'active';
+      mockRuntime.redialPrimaries.mockClear();
+      const subscribe = jest
+        .spyOn(AppState, 'addEventListener')
+        .mockReturnValue({ remove: jest.fn() });
+      const every = jest.spyOn(globalThis, 'setInterval');
+      try {
+        const client = await openDeviceWallet(
+          profile({ host: '127.0.0.1', port: 60001, tls: false }),
+        );
+        const change = subscribe.mock.calls.at(-1)![1] as (s: string) => void;
+        const [again] = every.mock.calls.at(-1)!;
+        const calls = () => mockRuntime.redialPrimaries.mock.calls.length;
+        expect(calls()).toBe(0);
+        AppState.currentState = 'background';
+        change('background');
+        again();
+        expect(calls()).toBe(0);
+        AppState.currentState = 'active';
+        change('active');
+        expect(calls()).toBe(1);
+        again();
+        expect(calls()).toBe(2);
+        const cleared = jest.spyOn(globalThis, 'clearInterval');
+        await client.close();
+        expect(cleared).toHaveBeenCalledWith(every.mock.results.at(-1)!.value);
+        cleared.mockRestore();
+      } finally {
+        every.mockRestore();
+        subscribe.mockRestore();
+        Platform.OS = originalOs;
+        AppState.currentState = originalState;
+      }
+    },
+  );
 
   test('an onion Electrum server waits for Tor before the chain check runs', async () => {
     await openDeviceWallet(profile({ host: ONION, port: 50001, tls: false }));

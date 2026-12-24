@@ -22,6 +22,7 @@ import { detailFace, requestRails } from '../scenes/receive/model';
 import { TestNetwork, bloomFor } from '../scenes/receive/tone';
 import { useNow } from '../services/clock';
 import { recordDiagnostic } from '../services/diagnosticLog';
+import { offerRequest } from '../services/paymentWindow';
 import { usePaneActive } from '../stage/panes/Pane';
 import { duringSystemPrompt } from '../stage/systemPrompt';
 import { radius, space, type as typography } from '../theme';
@@ -143,7 +144,14 @@ export function ReceiveRequestDetails({
     // iOS may ask whether to allow the paste: a prompt the app raised, which
     // the privacy cover leaves the detail in place behind.
     const text = await duringSystemPrompt(() => Clipboard.getString());
-    if (current.active && text) setOriginal(text.trim());
+    if (!current.active) return;
+    if (text?.trim()) {
+      setOriginal(text.trim());
+      return;
+    }
+    // Nothing to paste: felt and said, so the tap is not simply ignored.
+    haptics.warning();
+    announce(copy.receive.pasteEmpty);
   }
 
   return (
@@ -177,6 +185,7 @@ export function ReceiveRequestDetails({
               value={request.uri}
               glyph={shareable && !busy ? 'copy' : null}
               copyable={shareable && !busy}
+              onCopied={legacy ? undefined : () => offerRequest(request)}
             />
           </View>
         </View>
@@ -211,10 +220,11 @@ export function ReceiveRequestDetails({
                 size={48}
                 disabled={busy}
                 onPress={() => {
-                  if (!working.current)
-                    Share.share({ message: request.uri }).catch(() =>
-                      fail(copy.receive.shareFailed),
-                    );
+                  if (working.current) return;
+                  if (!legacy) offerRequest(request);
+                  Share.share({ message: request.uri }).catch(() =>
+                    fail(copy.receive.shareFailed),
+                  );
                 }}
               />
             </>

@@ -561,6 +561,7 @@ export function HomeScreen({
                         variant="hero"
                         room={room}
                         scaled={heroScale}
+                        unseen={spendable}
                         accessibilityLabel={label}
                       />
                     </Reanimated.View>
@@ -577,6 +578,7 @@ export function HomeScreen({
                         variant="hero"
                         room={room}
                         scaled={heroScale}
+                        unseen={!spendable}
                         accessibilityLabel={label}
                       />
                     </Reanimated.View>

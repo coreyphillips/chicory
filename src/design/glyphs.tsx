@@ -269,6 +269,13 @@ export const GLYPHS = {
     { id: 'left', d: 'M4 9v6' },
     { id: 'right', d: 'M20 9v6' },
   ],
+  // Settings > Payment alerts.
+  bell: [
+    {
+      id: 'bell',
+      d: 'M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5zM10.3 21a2 2 0 0 0 3.4 0',
+    },
+  ],
   // The scan frame's corners round a small bolt: a code that pays itself,
   // apart so Settings can close the frame and pop the bolt as Auto-pay turns
   // on.

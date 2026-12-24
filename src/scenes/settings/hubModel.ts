@@ -38,6 +38,7 @@ export type HubRow =
   | 'applock'
   | 'haptics'
   | 'autopay'
+  | 'alerts'
   | 'empty'
   | 'erase'
   | 'diagnostics';
@@ -84,6 +85,8 @@ export interface HubShape {
   /** The phone exposes passphrase-encrypted .chicory file backup via OS Files. */
   fileBackup?: boolean;
   umbrel?: boolean;
+  /** This phone can say a payment arrived while another app is in front. */
+  alerts?: boolean;
   /** The engine can empty the wallet to an address. */
   drain: boolean;
   /** This phone can erase its wallets (device mode). */
@@ -118,7 +121,12 @@ export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
         ...(shape.umbrel ? (['umbrel'] as const) : []),
       ];
     case 'phone':
-      return ['applock', 'haptics', 'autopay'];
+      return [
+        'applock',
+        'haptics',
+        'autopay',
+        ...(shape.alerts ? (['alerts'] as const) : []),
+      ];
     case 'funds':
       return [
         ...(shape.drain ? (['empty'] as const) : []),

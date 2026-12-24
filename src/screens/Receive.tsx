@@ -33,7 +33,9 @@ import { QuoteStep } from '../scenes/receive/QuoteStep';
 import { RequestStep } from '../scenes/receive/RequestStep';
 import { TestNetwork } from '../scenes/receive/tone';
 import { useNow } from '../services/clock';
+import { SEND_GRACE_MS } from '../scenes/send/model';
 import { recordDiagnostic } from '../services/diagnosticLog';
+import { offerRequest } from '../services/paymentWindow';
 import { useReceiveStatus } from '../services/useReceiveStatus';
 import { errorMessage as message } from '../services/useWalletSession';
 import type { WalletAdapter } from '../services/wallet';
@@ -235,10 +237,30 @@ export function ReceiveScreen({
       amountError.current = '';
     }
   }, [receivableSats]);
+  // The stage waits for a request to be made as long as it waits for a
+  // payment to go out, then is let go: a primary that is slow to answer must
+  // not leave Receive with no way out. The call goes on, and its answer still
+  // lands here if this is still here. An offline request keeps the stage: its
+  // draft is saved until it is made, so Receive opened again beside the call
+  // would resume the same request while it was still being made.
   useEffect(() => {
     onBusy(busy);
-    return () => onBusy(false);
-  }, [busy, onBusy]);
+    const timer =
+      busy && !offline
+        ? setTimeout(() => onBusy(false), SEND_GRACE_MS)
+        : undefined;
+    return () => {
+      clearTimeout(timer);
+      onBusy(false);
+    };
+  }, [busy, offline, onBusy]);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const working = useRef(false);
   const tracking = useReceiveStatus(client, request, onRefresh || (() => {}));
   const receipt =
@@ -316,6 +338,12 @@ export function ReceiveScreen({
     const raw = message(e);
     const code = codeOf(e);
     const { said, amount: refusedAmount } = receiveRefusal(raw, code);
+    // Receive has gone since: written down, and nothing felt or said over
+    // the screen that came next.
+    if (!mounted.current) {
+      recordDiagnostic({ phase: 'ui', message: raw, code });
+      return { message: said, code, amount: refusedAmount };
+    }
     const look = refusalLook(code);
     if (refusedAmount) {
       // The readout plays its own as it turns radish.
@@ -384,6 +412,8 @@ export function ReceiveScreen({
       setQuotedAt(Date.now());
       setLapsed(false);
     } catch (e) {
+      // A quote being refreshed is no use now: back to the amount, with why.
+      setQuote(null);
       // The infinity shakes to a sprout instead: an amount is needed after all.
       const needsAmount = codeOf(e) === 'AMOUNT_REQUIRED';
       if (needsAmount) setCapacityChanged(true);
@@ -419,7 +449,9 @@ export function ReceiveScreen({
         await saveOfflineReceiveDraft(walletId, draft);
         pendingOffline.current = draft;
       }
-      setRequest(await client.receive(quote));
+      const made = await client.receive(quote);
+      setRequest(made);
+      if (mounted.current) offerRequest(made);
       if (offline && walletId) {
         try {
           await clearOfflineReceiveDraft(walletId);
@@ -498,9 +530,11 @@ export function ReceiveScreen({
     Clipboard.setString(uri);
     announce(copy.receive.copied);
     setCopies(count => count + 1);
-  }, [shareable, uri]);
+    if (request) offerRequest(request);
+  }, [shareable, uri, request]);
   function share() {
     if (!shareable || !uri) return;
+    if (request) offerRequest(request);
     Share.share({ message: uri }).catch(refuse);
   }
   // On Android the request is presented over NFC as well, to a phone held
@@ -619,10 +653,9 @@ export function ReceiveScreen({
               error={error}
               shake={refusals}
               onCreate={create}
-              onRequote={() => {
-                setQuote(null);
-                price();
-              }}
+              // The old quote stays up, turning, until the new one takes its
+              // place, rather than dropping back to the amount and returning.
+              onRequote={price}
               onEdit={() => {
                 setQuote(null);
                 setError(null);

@@ -69,6 +69,15 @@ export const home = {
       "Your balance was restored after a payer's funding was spent elsewhere. Nothing of yours was lost.",
     unpaired: "Moving. A payer's transfer locks after three confirmations.",
   },
+  /** Said by the phone's own notifications while another app is in front. */
+  notice: {
+    sending: 'Finishing your payment',
+    receiving: 'Waiting to be paid',
+    connected: 'Chicory stays connected for up to three minutes.',
+    received: (count: number) =>
+      count === 1 ? 'Payment received' : `${count} payments received`,
+    receivedHidden: 'Open Chicory to see it.',
+  },
 };
 
 /** How the wallet is doing, which the status row and the mark carry. */

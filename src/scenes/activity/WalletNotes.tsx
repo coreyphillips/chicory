@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import type { PropsWithChildren } from 'react';
 import type { Activity, WalletRecord } from '@beignet/wallet-core';
+import { useStableActivity } from '../../stage/useStableActivity';
 import { noteMoves, paymentNoteKeys } from '../../services/paymentNotes';
 import type { NoteMap, PaymentNoteStore } from '../../services/paymentNotes';
 
@@ -36,7 +37,10 @@ export function WalletNotesProvider({
   activity: readonly Activity[];
   open?: () => PaymentNoteStore;
 }>) {
-  const keys = useMemo(() => paymentNoteKeys(activity), [activity]);
+  // A poll that changed nothing keeps the keys it had, and with them the list
+  // they are read in: a new map had the whole history laid out again.
+  const steady = useStableActivity(activity);
+  const keys = useMemo(() => paymentNoteKeys(steady), [steady]);
   const scope = JSON.stringify([wallet.network, wallet.id]);
   const [loaded, setLoaded] = useState<{
     open: typeof open;

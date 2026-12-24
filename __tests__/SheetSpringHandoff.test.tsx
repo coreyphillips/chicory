@@ -1,16 +1,19 @@
 import React from 'react';
+import { Dimensions } from 'react-native';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import { usePanGesture } from 'react-native-gesture-handler';
 import type { PanGestureConfig } from 'react-native-gesture-handler';
 import * as Worklets from 'react-native-worklets';
 import { useSheetDrag } from '../src/scenes/activity/useSheetDrag';
+import { EdgeBack, FLING } from '../src/stage/panes/EdgeBack';
 import { PanesProvider } from '../src/stage/panes/Pane';
 import type { Panes } from '../src/stage/panes/Pane';
 import { StageProvider, useStageStore } from '../src/stage/StageContext';
 
 jest.mock('react-native-gesture-handler', () => ({
   usePanGesture: jest.fn(config => config),
+  GestureDetector: ({ children }: { children: unknown }) => children,
 }));
 jest.mock('../src/motion/useMotionPrefs', () => ({
   useMotionPrefs: () => ({ reduced: false }),
@@ -149,5 +152,63 @@ test.each([
     seam.frame();
     expect(seam.get()).toBeGreaterThan(before.current);
     await act(async () => tree.unmount());
+  },
+);
+
+test.each([
+  ['back, flung', 0.2, 1200, 0],
+  ['over again, thrown the other way', 0.6, 200, 1],
+] as const)(
+  'a layer let go to carry on %s sets off at once, at the speed of the finger',
+  async (_, across, speed, rest) => {
+    const pending: (() => void)[] = [];
+    jest.spyOn(Worklets, 'scheduleOnRN').mockImplementation((fn, ...args) => {
+      pending.push(() => fn(...args));
+    });
+    /** The cover some frames after a finger let go, before JavaScript hears. */
+    async function after(velocityX: number) {
+      let now = 1000;
+      const cover = pane(1, () => now);
+      function Host() {
+        const stage = useStageStore();
+        return (
+          <StageProvider value={stage}>
+            <PanesProvider value={{ cover } as unknown as Panes}>
+              <EdgeBack />
+            </PanesProvider>
+          </StageProvider>
+        );
+      }
+      let tree!: ReactTestRenderer;
+      await act(async () => {
+        tree = create(<Host />);
+      });
+      const { width } = Dimensions.get('window');
+      const config = jest.mocked(usePanGesture).mock
+        .lastCall![0] as PanGestureConfig;
+      const event = {
+        translationX: across * width,
+        velocityX,
+        canceled: rest === 1,
+      } as never;
+      config.onActivate!(event);
+      const from = cover.get();
+      expect(from).toBeCloseTo(1 - across);
+      config.onDeactivate!(event);
+      for (let frame = 0; frame < 3; frame++) {
+        now += 16;
+        cover.frame();
+      }
+      const moved = cover.get() - from;
+      await act(async () => tree.unmount());
+      return moved;
+    }
+    const slow = await after(rest === 0 ? FLING + 1 : 0);
+    const fast = await after(rest === 0 ? FLING + speed : -speed);
+    expect(pending).toHaveLength(2);
+    // Toward where it rests, and further for a faster finger.
+    const way = rest === 0 ? -1 : 1;
+    expect(way * slow).toBeGreaterThan(0);
+    expect(way * fast).toBeGreaterThan(way * slow);
   },
 );

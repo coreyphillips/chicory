@@ -1,7 +1,10 @@
 import 'react-native-url-polyfill/auto';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import {
+  SafeAreaProvider,
+  initialWindowMetrics,
+} from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Reanimated, {
   useAnimatedStyle,
@@ -17,6 +20,7 @@ import { loadHapticsPreference } from './src/services/hapticsPreference';
 import { loadAutoPayPreference } from './src/services/autoPayPreference';
 import { useReducedMotion } from './src/services/motion';
 import { useAppLock } from './src/services/useAppLock';
+import { usePaymentWindow } from './src/services/paymentWindow';
 import { PaymentLaunchContext, usePaymentLinks } from './src/services/links';
 import { derivePhase, phaseInput } from './src/stage/phase';
 import { tabOf } from './src/stage/scene';
@@ -69,6 +73,10 @@ function WalletApp({
     onCloseSheet,
     paused: lock.checking || lock.locked,
   });
+
+  // A payment on its way, or a request waiting to be paid, keeps the wallet
+  // connected for a few minutes after the app is left.
+  usePaymentWindow(session);
 
   const onLink = useCallback(
     (request: string, source?: 'tap') =>
@@ -150,7 +158,9 @@ export default function App() {
   const launch = useRef(false);
   return (
     <GestureHandlerRootView style={styles.root}>
-      <SafeAreaProvider>
+      {/* Without the window's insets to start from, nothing under this is
+          mounted until native code has measured them. */}
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <ToastProvider>
           <Root>
             <PaymentLaunchContext.Provider value={launch}>

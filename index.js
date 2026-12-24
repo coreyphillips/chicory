@@ -3,7 +3,7 @@
  */
 
 import { AppRegistry } from 'react-native';
-import { startBootPerf } from './src/services/perf';
+import { markBoot, startBootPerf } from './src/services/perf';
 import { name as appName } from './app.json';
 
 // The boot report (src/services/perf.ts) times the launch from here. The app
@@ -11,6 +11,10 @@ import { name as appName } from './app.json';
 // evaluated before this file's own code runs, so an imported App, and the
 // wallet code it brings with it, would load before the clock started.
 startBootPerf();
+// The secure store answers on its own thread, so it is asked before the app's
+// code is loaded rather than once each screen that needs it has mounted.
+require('./src/services/readAhead').readAhead();
 const App = require('./App').default;
+markBoot('app-loaded');
 
 AppRegistry.registerComponent(appName, () => App);

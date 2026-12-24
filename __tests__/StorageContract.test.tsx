@@ -32,6 +32,7 @@ const ADDED_BY_REDESIGN = [
   'com.beignet.wallet.balance-face',
   'com.beignet.wallet.balance-visibility',
   'com.beignet.wallet.auto-pay',
+  'com.beignet.wallet.payment-alerts',
 ];
 
 type Write = string;

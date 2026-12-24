@@ -2,11 +2,12 @@ import React, {
   memo,
   useCallback,
   useEffect,
-  useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import type { ViewStyle } from 'react-native';
 import Reanimated, {
   ReduceMotion,
   cancelAnimation,
@@ -18,15 +19,8 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
-import Svg, {
-  Defs,
-  LinearGradient,
-  RadialGradient,
-  Rect,
-  Stop,
-} from 'react-native-svg';
 import type { WalletSnapshot } from '@beignet/wallet-core';
-import { gradients, palette } from '../../design/palette';
+import { alpha, gradients, palette } from '../../design/palette';
 import { useAmbientRest } from '../../motion/ambient';
 import { REST_CURVE, restEase } from '../../motion/loops';
 import { curves } from '../../motion/tokens';
@@ -234,11 +228,9 @@ export function Backdrop({
       importantForAccessibility="no-hide-descendants"
       style={styles.ground}
     >
-      <Wash width={width} height={height} />
+      <Wash />
       <Reanimated.View style={[styles.layer, spill, g1]}>
         <Glow
-          width={width + 2 * bleed}
-          height={height + 2 * bleed}
           cx={bleed + G1.cx * width}
           cy={bleed + G1.cy * height}
           radius={G1.r * width}
@@ -247,8 +239,6 @@ export function Backdrop({
       </Reanimated.View>
       <Reanimated.View style={[styles.layer, spill, g2]}>
         <Glow
-          width={width + 2 * bleed}
-          height={height + 2 * bleed}
           cx={bleed + G2.cx * width}
           cy={bleed + G2.cy * height}
           radius={G2.r * width}
@@ -359,60 +349,58 @@ function useFailures(snapshot: WalletSnapshot, error: string): number {
   return count;
 }
 
+/**
+ * The ground's light is drawn as native gradients rather than as SVG. On
+ * Android an SVG is painted by the processor into a bitmap of its own: six at
+ * the screen's size and more, all filled in the frame that first showed the
+ * canvas. Without them the app holds about 70 MB less on a 1080 by 2400 phone.
+ */
+const stopsOf = (stops: Stops) =>
+  stops.map(({ offset, color, opacity }) => ({
+    color: alpha(color, opacity),
+    positions: [`${offset * 100}%`],
+  }));
+
 /** G0: the still wash, a touch of violet at the top down to roast. */
-const Wash = memo(function WashSvg({
-  width,
-  height,
-}: {
-  width: number;
-  height: number;
-}) {
-  const id = `wash${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
-  return (
-    <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-      <Defs>
-        <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-          {stopsOf(G0.stops)}
-        </LinearGradient>
-      </Defs>
-      <Rect width={width} height={height} fill={`url(#${id})`} />
-    </Svg>
-  );
+const Wash = memo(function WashView() {
+  return <View style={[styles.layer, styles.wash]} />;
 });
 
-/** A radial glow `radius` points wide, centred `cx`, `cy` points in. */
-const Glow = memo(function GlowSvg({
-  width,
-  height,
+/**
+ * A radial glow `radius` points wide, centred `cx`, `cy` points in. Its last
+ * stop is clear, so it is no larger than its own circle.
+ */
+const Glow = memo(function GlowView({
   cx,
   cy,
   radius,
   stops,
 }: {
-  width: number;
-  height: number;
   cx: number;
   cy: number;
   radius: number;
   stops: Stops;
 }) {
-  const id = `glow${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
-  return (
-    <Svg width={width} height={height}>
-      <Defs>
-        <RadialGradient
-          id={id}
-          gradientUnits="userSpaceOnUse"
-          cx={cx}
-          cy={cy}
-          r={radius}
-        >
-          {stopsOf(stops)}
-        </RadialGradient>
-      </Defs>
-      <Rect width={width} height={height} fill={`url(#${id})`} />
-    </Svg>
+  const style = useMemo<ViewStyle>(
+    () => ({
+      position: 'absolute',
+      left: cx - radius,
+      top: cy - radius,
+      width: 2 * radius,
+      height: 2 * radius,
+      backgroundImage: [
+        {
+          type: 'radial-gradient',
+          shape: 'circle',
+          size: { x: radius, y: radius },
+          position: { left: radius, top: radius },
+          colorStops: stopsOf(stops),
+        },
+      ],
+    }),
+    [cx, cy, radius, stops],
   );
+  return <View style={style} />;
 });
 
 /** One G3 tint, fading out from `at`, shown as far as `style` lets it. */
@@ -432,8 +420,6 @@ function Tint({
   return (
     <Reanimated.View style={[styles.layer, style]}>
       <Glow
-        width={width}
-        height={height}
         cx={at.cx * width}
         cy={at.cy * height}
         radius={0.9 * width}
@@ -443,17 +429,6 @@ function Tint({
   );
 }
 
-/** The stops of a gradient, as react-native-svg takes them. */
-const stopsOf = (stops: Stops) =>
-  stops.map(stop => (
-    <Stop
-      key={stop.offset}
-      offset={stop.offset}
-      stopColor={stop.color}
-      stopOpacity={stop.opacity}
-    />
-  ));
-
 const styles = StyleSheet.create({
   ground: {
     ...StyleSheet.absoluteFill,
@@ -461,6 +436,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   layer: StyleSheet.absoluteFill,
+  wash: {
+    backgroundImage: [
+      {
+        type: 'linear-gradient',
+        direction: '180deg',
+        colorStops: stopsOf(G0.stops),
+      },
+    ],
+  },
   // Night is a flat wash; its strength is the most its layer's opacity
   // reaches.
   night: { backgroundColor: G3.night.color },

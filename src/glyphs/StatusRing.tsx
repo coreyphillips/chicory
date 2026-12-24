@@ -19,9 +19,10 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { GLYPHS, GLYPH_LENGTHS, Glyph, strokeFor } from '../design/glyphs';
 import type { GlyphName } from '../design/glyphs';
 import { palette } from '../design/palette';
-import { fract, useAwake, useLoop } from '../motion/loops';
+import { fract, useLoop } from '../motion/loops';
 import { kick } from '../motion/springMath';
 import { curves, durations, shake, springs } from '../motion/tokens';
+import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import type { RingVisual } from '../scenes/activity/visual';
 import { radius } from '../theme';
@@ -237,15 +238,16 @@ function Arc({
   reduced: boolean;
 }) {
   const p = useSharedValue(from);
+  const fills = useAsked(from);
   useEffect(() => {
-    if (p.get() === share) return;
+    if (!fills(share)) return;
     cancelAnimation(p);
     p.set(
       reduced
         ? share
         : withTiming(share, { duration: FILL_MS, easing: curves.standard }),
     );
-  }, [p, share, reduced]);
+  }, [p, fills, share, reduced]);
   const { around, c } = geometry;
   const props = useAnimatedProps(() => ({
     strokeDashoffset: around * (1 - Math.min(1, Math.max(0, p.get()))),
@@ -548,7 +550,6 @@ const RingGlyph = memo(function StatusGlyph({
 
 export function StatusRing({ size, visual, test = false }: StatusRingProps) {
   const { reduced } = useMotionPrefs();
-  const awake = useAwake();
 
   // The state last drawn, and how the ring came into the one it is in. A
   // change is read during the render that brings it, so the new state's
@@ -614,7 +615,9 @@ export function StatusRing({ size, visual, test = false }: StatusRingProps) {
 
   const geometry = ringGeometry(size);
   const color = ringColor(visual.tone, test);
-  const moving = awake && !reduced;
+  // `useLoop` rests by itself while nobody would see the ring move, so a ring
+  // with nothing turning in it does not draw again as its pane comes and goes.
+  const moving = !reduced;
   const glyphSize = GLYPH[size];
   const badge = visual.badge;
   const badgeSize = Math.round(size * 0.3);

@@ -14,7 +14,7 @@ There is nowhere else a wallet could run, so the app does not ask:
 - **Restore from recovery phrase** and **Network settings** are links under the opening state, for the two cases that need a form. The picker's **Create wallet** creates with the same defaults. A network whose profile has no primary node opens the create form instead, since a wallet cannot be made without one.
 - Selecting a stopped wallet starts it.
 
-Keep the app open for payments and channel updates. Chicory does not run as a background node and has no independent watchtower. **Lock device wallet** stops the engine and closes storage without deleting the wallet.
+Keep the app open for payments and channel updates. On Android the wallet stays connected for up to about three minutes after you leave it, while a payment is on its way or a request is waiting to be paid ([Payments while the app is away](BACKGROUND-PAYMENTS.md)). Beyond that, Chicory does not run as a background node and has no independent watchtower. **Lock device wallet** stops the engine and closes storage without deleting the wallet.
 
 ## Connections
 
@@ -25,6 +25,7 @@ Keep the app open for payments and channel updates. Chicory does not run as a ba
 - An onion server connects without TLS, because its address is already the server's key.
 - After a long stay in the background on Android, the wallet reads its balance at once and checks its primary connection. A peer that answers keeps its socket; a silent one is dialled again.
 - `react-native-tcp-socket` is patched on install, from `patches/` through `patch-package`. Its Android client started two threads per socket and never stopped them, so every closed connection left two parked threads behind, and a day of Electrum checks and reconnects grew the process past a thousand threads (#69). The patch releases both in `destroy()` and after a failed connect.
+- `react-native-gesture-handler` is patched the same way, for the keypad. Its Android button refuses a touch while anything else is being touched, even when told not to be `exclusive`, so the second of two quick thumbs was lost. The patch makes a button that is not exclusive give way only to a gesture inside itself. The keys are the only such buttons here.
 
 ### Tor
 

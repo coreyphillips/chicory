@@ -7,6 +7,7 @@ import React, {
 } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ViewStyle } from 'react-native';
+import type { PropsWithChildren, Ref } from 'react';
 import Reanimated, {
   useAnimatedStyle,
   useSharedValue,
@@ -127,7 +128,6 @@ export const ActivityRow = React.memo(function ActivityRowItem({
   /** Where the row sits in the list, for the rows to stagger in by. */
   index?: number;
 }) {
-  const live = usePaneActive();
   const list = useContext(RowListContext);
   const ref = useRef<RowNode>(null);
   // Decided once, as the row mounts. As the canvas builds in, each row in
@@ -184,29 +184,18 @@ export const ActivityRow = React.memo(function ActivityRowItem({
     .filter(Boolean)
     .join(', ');
 
-  const press = () => {
-    haptics.tick();
-    onPress(item, measureNode(ref.current) ?? undefined);
-  };
-
   return (
     <Reanimated.View entering={entering}>
       <Reanimated.View style={returning}>
-        <Pressable
-          ref={ref}
-          accessibilityRole="button"
+        <RowPress
+          rowRef={ref}
           // Hiding the balance has to hide it from the screen reader too, or
           // the amount is simply announced out loud instead of shown.
-          accessibilityLabel={label}
-          accessibilityHint={copy.activity.rowHint}
-          accessibilityValue={{ text: value }}
-          onPress={live ? press : undefined}
-          style={({ pressed }) => [
-            styles.row,
-            band && [styles.band, BANDS[band]],
-            item.status === 'expired' && styles.expired,
-            pressed && styles.pressed,
-          ]}
+          label={label}
+          value={value}
+          onPress={() => onPress(item, measureNode(ref.current) ?? undefined)}
+          band={band}
+          expired={item.status === 'expired'}
         >
           {/* Held, the ring whispers what it shows (REDESIGN.md rule 3). */}
           <Whisper label={[status, ...ringFlags(ring)].join('. ')}>
@@ -269,12 +258,75 @@ export const ActivityRow = React.memo(function ActivityRowItem({
               color={palette.dust}
             />
           </View>
-        </Pressable>
+        </RowPress>
       </Reanimated.View>
     </Reanimated.View>
   );
 });
 ActivityRow.displayName = 'ActivityRow';
+
+/** How the wash behind a row comes in under a finger, and goes after it. */
+const WASH_IN_MS = 90;
+const WASH_OUT_MS = 220;
+/** A finger that sets off to scroll within this long never lights a row. */
+const WASH_AFTER_MS = 60;
+
+/**
+ * The part of a row that answers a finger. It alone knows whether its pane
+ * is in use, which changes on every trip to another scene and back, so those
+ * redraw this and not the ring, the amount and the note inside it.
+ *
+ * Under a finger a wash fades in behind the row, as wide and as round as the
+ * honey band, and fades out after it.
+ */
+function RowPress({
+  rowRef,
+  label,
+  value,
+  onPress,
+  band,
+  expired,
+  children,
+}: PropsWithChildren<{
+  rowRef: Ref<RowNode>;
+  label: string;
+  value: string;
+  onPress: () => void;
+  band?: Band;
+  expired: boolean;
+}>) {
+  const live = usePaneActive();
+  const lit = useSharedValue(0);
+  const wash = useAnimatedStyle(() => ({ opacity: lit.get() }));
+  const press = () => {
+    haptics.tick();
+    onPress();
+  };
+  return (
+    <Pressable
+      ref={rowRef}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={copy.activity.rowHint}
+      accessibilityValue={{ text: value }}
+      unstable_pressDelay={WASH_AFTER_MS}
+      onPressIn={() => lit.set(withTiming(1, { duration: WASH_IN_MS }))}
+      onPressOut={() => lit.set(withTiming(0, { duration: WASH_OUT_MS }))}
+      onPress={live ? press : undefined}
+      style={[
+        styles.row,
+        band && [styles.band, BANDS[band]],
+        expired && styles.expired,
+      ]}
+    >
+      <Reanimated.View
+        pointerEvents="none"
+        style={[styles.wash, band ? styles.washBand : null, wash]}
+      />
+      {children}
+    </Pressable>
+  );
+}
 
 /**
  * A line through an amount that never moved. It draws across when a payment
@@ -323,7 +375,17 @@ const styles = StyleSheet.create({
     backgroundColor: palette.honeyWash,
   },
   expired: { opacity: EXPIRED_OPACITY },
-  pressed: { backgroundColor: palette.mocha },
+  wash: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: -ROW_BAND,
+    right: -ROW_BAND,
+    borderRadius: radius.md,
+    backgroundColor: palette.mocha,
+  },
+  // The band already reaches that far.
+  washBand: { left: 0, right: 0 },
   middle: { flex: 1, gap: NOTE_GAP, justifyContent: 'center' },
   amount: { alignSelf: 'flex-start' },
   figure: { ...typography.row },

@@ -4,14 +4,14 @@ import { View, useWindowDimensions } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import type { PanGestureConfig } from 'react-native-gesture-handler';
-import { withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { haptics } from '../../design/haptics';
-import { springs } from '../../motion/tokens';
+import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { stageReducer } from '../scene';
 import type { StageAction } from '../scene';
 import { useStage } from '../StageContext';
 import { usePaneActive, usePanes } from './Pane';
+import { moveCover } from './usePaneMotion';
 
 /** How far in from the left edge a finger can start the swipe, in points. */
 export const EDGE = 28;
@@ -46,8 +46,13 @@ export function swipeGoesBack(
  * under it recedes by: the layer follows the finger across, the canvas
  * grows and brightens and the cog unwinds under it. Let go far enough or
  * fast enough, the stage goes back and the layer carries on off the edge
- * from where the finger left it; short of that, or when back would be
- * refused, both spring back.
+ * from where the finger left it, at the finger's speed; short of that, or
+ * when back would be refused, both spring back.
+ *
+ * The layer sets off on the UI thread as the finger lifts, as the Activity
+ * sheet does (`settleOnRelease`): waiting for the JavaScript thread to hear
+ * of it left it hanging there, and then starting from a standstill. The move
+ * that follows from JavaScript carries on from wherever it has got to.
  */
 export function EdgeBack({
   style,
@@ -57,6 +62,7 @@ export function EdgeBack({
   const { state, actions, panes: motion } = useStage();
   const live = usePaneActive();
   const { width } = useWindowDimensions();
+  const { reduced } = useMotionPrefs();
 
   // The stage as of this render, to tell whether back would be refused.
   const latest = useRef(state);
@@ -74,9 +80,9 @@ export function EdgeBack({
         actions.back();
         return;
       }
-      panes.cover.set(withSpring(1, springs.pane));
+      moveCover(panes.cover, 1, reduced);
     },
-    [motion, actions, panes],
+    [motion, actions, panes, reduced],
   );
 
   const config = useMemo<PanGestureConfig>(() => {
@@ -103,10 +109,13 @@ export function EdgeBack({
         const x = Math.max(0, event.translationX);
         const goes =
           !event.canceled && swipeGoesBack(x, width, event.velocityX);
+        // Under Reduce Motion the move is a crossfade the canvas runs.
+        if (!reduced)
+          moveCover(panes.cover, goes ? 0 : 1, false, -event.velocityX / width);
         scheduleOnRN(release, goes);
       },
     };
-  }, [live, width, panes, release]);
+  }, [live, width, panes, release, reduced]);
   const swipe = usePanGesture(config);
 
   return (

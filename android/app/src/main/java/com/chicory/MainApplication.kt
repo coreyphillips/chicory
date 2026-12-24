@@ -23,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
           add(NfcReaderPackage())
           add(NfcPresenterPackage())
           add(BackupFilePackage())
+          add(PaymentWindowPackage())
         },
     )
   }

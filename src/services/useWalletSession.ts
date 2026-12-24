@@ -16,6 +16,8 @@ import type { DeviceSettings } from '../embedded/client';
 import { recordDiagnostic } from './diagnosticLog';
 import { primariesConnected, primaryPubkeys } from '../scenes/home/visual';
 import { mergeSnapshot } from './activityMerge';
+import { settlesPayment, signalPayment } from './paymentSignal';
+import { walletAwake } from './paymentWindow';
 import { markBoot, markEngine, noteRead } from './perf';
 import {
   defaultProfile,
@@ -24,12 +26,12 @@ import {
 } from './networks';
 import type { NetworkProfile } from './networks';
 import {
-  loadWalletSession,
   saveWalletSession,
   hasSavedDeviceHint,
   clearWalletSession,
 } from './session';
 import type { WalletSession } from './session';
+import { takeNetworks, takeSession } from './readAhead';
 import {
   clearCachedSnapshot,
   loadCachedSnapshot,
@@ -231,6 +233,14 @@ export function useWalletSession(view: WalletSessionView) {
       // show there as one.
       if (event.phase === 'engine-perf') {
         markEngine(event.message);
+        return;
+      }
+      // A payment has just settled. Read it now rather than at the next poll,
+      // and let a request that is on screen look for itself.
+      if (settlesPayment(event.phase)) {
+        if (!restoreActive.current || !walletAwake()) return;
+        signalPayment();
+        refreshRef.current().catch(() => {});
         return;
       }
       // Only a primary's connection changes what can be spent. A peer
@@ -1030,11 +1040,11 @@ export function useWalletSession(view: WalletSessionView) {
     restoreStarted.current = true;
     const active = restoreActive;
     const restore = async () => {
-      const preferencesPromise = loadNetworkPreferences().then(
+      const preferencesPromise = takeNetworks().then(
         value => ({ ok: true as const, value }),
         err => ({ ok: false as const, error: err }),
       );
-      const saved = await loadWalletSession();
+      const saved = await takeSession();
       if (!active.current) return;
       setRememberedSession(saved);
       if (saved) {

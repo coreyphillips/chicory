@@ -641,10 +641,13 @@ describe('the tag Receive presents on Android', () => {
         .sort(),
     ).toEqual([
       'android.permission.CAMERA',
+      // The payment window's (docs/BACKGROUND-PAYMENTS.md).
+      'android.permission.FOREGROUND_SERVICE',
       'android.permission.INTERNET',
       'android.permission.NFC',
       'android.permission.POST_NOTIFICATIONS',
       'android.permission.USE_BIOMETRIC',
+      'android.permission.WAKE_LOCK',
     ]);
     // Without this the store would hide the wallet from a phone that cannot
     // act as a tag.

@@ -46,6 +46,8 @@ export interface CopyChipProps {
   value: string;
   glyph?: GlyphName | null;
   copyable?: boolean;
+  /** Told as the value is copied, for a caller that acts on it. */
+  onCopied?: () => void;
 }
 
 /** The copied look, in ms: the wash comes in, holds, and goes. */
@@ -166,6 +168,7 @@ export function CopyChip({
   value,
   glyph = 'copy',
   copyable = true,
+  onCopied,
 }: CopyChipProps) {
   const live = usePaneActive();
   const { reduced } = useMotionPrefs();
@@ -214,6 +217,7 @@ export function CopyChip({
                 Clipboard.setString(value);
                 announce(copy.receive.valueCopied(label));
                 setCopies(count => count + 1);
+                onCopied?.();
               }
             : undefined
         }

@@ -66,13 +66,21 @@ export async function supportedBiometry(): Promise<BiometryKind | null> {
   }
 }
 
+const readLock = async () => {
+  const saved = await Keychain.getGenericPassword({ service: PREFERENCE });
+  return !!saved && saved.password === 'on';
+};
+
 export async function isLockEnabled(): Promise<boolean> {
-  try {
-    const saved = await Keychain.getGenericPassword({ service: PREFERENCE });
-    return !!saved && saved.password === 'on';
-  } catch {
-    return false;
-  }
+  return readLock().catch(() => false);
+}
+
+/**
+ * For what is shown outside the app, such as an amount in a notification: a
+ * preference that cannot be read is taken to be on.
+ */
+export async function lockMayBeOn(): Promise<boolean> {
+  return readLock().catch(() => true);
 }
 
 /**

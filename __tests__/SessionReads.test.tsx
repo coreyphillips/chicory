@@ -11,6 +11,7 @@ import {
   recentDiagnostics,
 } from '../src/services/diagnosticLog';
 import { defaultPreferences } from '../src/services/networks';
+import { subscribePayments } from '../src/services/paymentSignal';
 import {
   primaryPubkey,
   useWalletSession,
@@ -263,6 +264,31 @@ function rankedDevice() {
   );
   return client;
 }
+
+describe('reads after a payment', () => {
+  test.each(['payment:received', 'payment:sent', 'payment:failed'])(
+    '%s is read at once, and told to whoever is watching a request',
+    async phase => {
+      const client = device();
+      const { tree, report } = await open(client);
+      const previous = AppState.currentState;
+      AppState.currentState = 'active';
+      const heard = jest.fn();
+      const stop = subscribePayments(heard);
+      const opened = reads(client);
+      await report(phase, '');
+      expect(reads(client)).toBe(opened + 1);
+      expect(heard).toHaveBeenCalledTimes(1);
+      // Behind another app with no payment window, nothing is read.
+      AppState.currentState = 'background';
+      await report(phase, '');
+      expect(reads(client)).toBe(opened + 1);
+      stop();
+      AppState.currentState = previous;
+      await act(async () => tree.unmount());
+    },
+  );
+});
 
 describe('reads after a connection', () => {
   test('a confirmed primary disconnect is visible while the replacement handshake is pending', async () => {

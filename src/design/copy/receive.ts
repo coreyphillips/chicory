@@ -126,6 +126,7 @@ export const receive = {
   originalHint:
     'Paste the full original bitcoin: request, including its Lightning invoice. Chicory checks the invoice and wallet address. Without that original request, this link cannot be recovered.',
   paste: 'Paste from clipboard',
+  pasteEmpty: 'The clipboard is empty.',
   link: 'Link request',
   cancelLink: 'Cancel linking',
   linkFailed: 'Could not link the original request.',

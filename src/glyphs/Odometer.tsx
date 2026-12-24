@@ -35,6 +35,7 @@ import { mixHex, palette } from '../design/palette';
 import { fract, useAwake, useLoop } from '../motion/loops';
 import { steady } from '../motion/steady';
 import { curves, durations, springs } from '../motion/tokens';
+import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import {
   MASK,
@@ -121,6 +122,12 @@ export interface OdometerProps {
    * centred. Left out, it is drawn as it is set.
    */
   scaled?: SharedValue<number>;
+  /**
+   * Drawn, but behind another figure at no opacity, as whichever of Home's
+   * two balances is not showing: it keeps its figures right and spends
+   * nothing on rolling or shimmering them.
+   */
+  unseen?: boolean;
   accessibilityLabel?: string;
 }
 
@@ -991,6 +998,7 @@ export function Odometer({
   duration,
   countUp,
   scaled,
+  unseen = false,
   accessibilityLabel,
 }: OdometerProps) {
   const { reduced } = useMotionPrefs();
@@ -1015,7 +1023,12 @@ export function Odometer({
   }));
   let now = seen;
   if (seen.sats !== sats || seen.unit !== unit || seen.masked !== masked) {
-    const phase = nextPhase(seen, { sats, unit, masked }, seen.phase, reduced);
+    const phase = nextPhase(
+      seen,
+      { sats, unit, masked },
+      seen.phase,
+      reduced || unseen,
+    );
     const from = seen.phase === 'roll' ? seen.span : Math.abs(seen.sats);
     const span =
       phase === 'roll' ? Math.max(from, Math.abs(sats)) : Math.abs(sats);
@@ -1085,8 +1098,9 @@ export function Odometer({
   }, [s, phase, settle]);
 
   const dull = useSharedValue(stale ? 1 : 0);
+  const dulls = useAsked(stale);
   useEffect(() => {
-    if (dull.get() === (stale ? 1 : 0)) return;
+    if (!dulls(stale)) return;
     dull.set(
       withTiming(stale ? 1 : 0, {
         duration: STALE_FADE_MS,
@@ -1094,12 +1108,15 @@ export function Odometer({
         reduceMotion: ReduceMotion.Never,
       }),
     );
-  }, [dull, stale]);
+  }, [dull, dulls, stale]);
   const ink = useAnimatedStyle(
     () => ({ color: mixHex(color, palette.steam, dull.get()) }),
     [color],
   );
-  const shimmer = useLoop(durations.shimmer, stale && awake && !reduced);
+  const shimmer = useLoop(
+    durations.shimmer,
+    stale && awake && !reduced && !unseen,
+  );
 
   const dots = masked && phase !== 'scramble';
   // A masked amount is its dots alone: a sign would say which way it went.

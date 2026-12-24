@@ -34,10 +34,8 @@ import {
   controllerScope,
   controllerStatus,
 } from '../../services/controllerWallet';
-import {
-  loadWalletLocation,
-  saveWalletLocation,
-} from '../../services/controllerSelection';
+import { saveWalletLocation } from '../../services/controllerSelection';
+import { takeLocation } from '../../services/readAhead';
 import type {
   ControllerProfile,
   WalletLocation,
@@ -299,7 +297,7 @@ export function WalletLocationGate({
   useEffect(() => {
     if (blocked || saved) return;
     let active = true;
-    loadWalletLocation()
+    takeLocation()
       .then(location => {
         if (active) {
           setSaved(location);

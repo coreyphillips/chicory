@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { authenticate, isLockEnabled, onLockChanged } from './lock';
+import { authenticate, onLockChanged } from './lock';
+import { takeLock } from './readAhead';
 
 /**
  * The app-open gate for the optional biometric / passcode lock.
@@ -57,7 +58,7 @@ export function useAppLock() {
   useEffect(() => {
     mounted.current = true;
     let active = true;
-    isLockEnabled()
+    takeLock()
       .then(on => {
         if (!active) return;
         enabled.current = on;

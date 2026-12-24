@@ -425,6 +425,21 @@ export function completedHere(request: string): HeldOutcome | null {
   return key ? completions.get(key) ?? null : null;
 }
 
+/** How long a call to pay is taken to be on its way without an answer. */
+const CALL_MS = 10 * 60_000;
+
+/**
+ * Whether a call to pay something has gone out and not answered yet. One
+ * that has gone unanswered for CALL_MS no longer counts, though its request
+ * stays held.
+ */
+export function callingOut(now = Date.now()): boolean {
+  for (const entry of held.values()) {
+    if (entry.calling && now - (entry.since ?? now) < CALL_MS) return true;
+  }
+  return false;
+}
+
 /**
  * Forgets every request this process has held. For tests only, so each one
  * starts with nothing held: the app itself lets a request go only once the

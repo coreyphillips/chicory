@@ -34,19 +34,24 @@ const FADE = {
  * as a move of the panes does: a spring, or under Reduce Motion a fade. A
  * worklet, so a tap can start it on the UI thread as it lands (the corner
  * cog's), and the move that follows on the JavaScript thread carries on
- * from wherever it has got to.
+ * from wherever it has got to. `velocity` is a finger's, in covers a second,
+ * where one has just let go of it.
  */
 export function moveCover(
   cover: SharedValue<number>,
   covered: number,
   reduced: boolean,
+  velocity = 0,
 ): void {
   'worklet';
   cover.set(
     steady(
       reduced
         ? withTiming(covered, FADE)
-        : withSpring(covered, springs.pane),
+        : withSpring(
+            covered,
+            velocity ? { ...springs.pane, velocity } : springs.pane,
+          ),
     ),
   );
 }
