@@ -60,12 +60,12 @@ const coded = (code: string, message = code) =>
   Object.assign(new Error(message), { code });
 
 /** The paired wallet over a transport whose answers a test gives. */
-function paired(spends = true) {
+function paired(canSpend = () => true) {
   const request = jest.fn();
   const wallet = controllerWallet(
     profile,
     { request, close: jest.fn() },
-    () => spends,
+    canSpend,
   );
   return { request, wallet };
 }
@@ -130,7 +130,7 @@ describe('what goes to the Umbrel', () => {
   });
 
   test('a price and a start need spending permission, and reading does not', async () => {
-    const { request, wallet } = paired(false);
+    const { request, wallet } = paired(() => false);
     request.mockResolvedValue([]);
     await expect(wallet.quoteConversion({ to: null })).rejects.toThrow(
       'permission',
@@ -263,6 +263,44 @@ describe('a switch whose start got no answer', () => {
     await expect(wallet.convert(review)).resolves.toEqual(uncertain);
   });
 
+  test('may have begun even when this phone may no longer spend', async () => {
+    let spends = true;
+    const { request, wallet } = paired(() => spends);
+    request.mockRejectedValueOnce(coded('RESULT_UNCERTAIN'));
+    await expect(wallet.convert(review)).resolves.toEqual(uncertain);
+    spends = false;
+    await expect(wallet.convert(review)).resolves.toEqual(uncertain);
+    await expect(
+      wallet.convert({ ...review, id: 'quote-0002' }),
+    ).rejects.toThrow('permission');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  test('is said to have been returned by the question alone, not by a start that is refused', async () => {
+    const { request, wallet } = await lost();
+    jest.setSystemTime(review.expiresAt + MINUTE);
+    // Out of date, which says nothing of what the first one began.
+    request.mockRejectedValueOnce(coded('QUOTE_EXPIRED'));
+    await expect(wallet.convert(review)).resolves.toEqual(uncertain);
+    await expect(wallet.getConversion(review.id)).resolves.toMatchObject({
+      phase: 'returned',
+    });
+  });
+
+  test('is one too that the Umbrel could not tell of, and has forgotten', async () => {
+    const { request, wallet } = paired();
+    request.mockResolvedValueOnce(uncertain);
+    await expect(wallet.convert(review)).resolves.toEqual(uncertain);
+    // It has started again, and refuses what it no longer knows.
+    request.mockRejectedValue(coded('NOT_FOUND', 'No such switch.'));
+    await expect(wallet.convert(review)).resolves.toEqual(uncertain);
+    await expect(wallet.getConversion(review.id)).resolves.toEqual(uncertain);
+    jest.setSystemTime(review.expiresAt + MINUTE);
+    await expect(wallet.getConversion(review.id)).resolves.toMatchObject({
+      phase: 'returned',
+    });
+  });
+
   test('is what the Umbrel says of it as soon as it knows of it', async () => {
     const { request, wallet } = await lost();
     // No better known there, and forgotten when the Umbrel starts again.
@@ -272,6 +310,15 @@ describe('a switch whose start got no answer', () => {
     request.mockResolvedValueOnce(confirming);
     await expect(wallet.getConversion(review.id)).resolves.toEqual(confirming);
     // It has been heard of, so what the Umbrel says next stands by itself.
+    await expect(wallet.getConversion(review.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
+  test('is known once a second start of it is answered', async () => {
+    const { request, wallet } = await lost();
+    request.mockResolvedValueOnce(confirming);
+    await expect(wallet.convert(review)).resolves.toEqual(confirming);
     await expect(wallet.getConversion(review.id)).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });

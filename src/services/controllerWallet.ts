@@ -106,24 +106,26 @@ export function controllerWallet(
     if (conversion.phase !== 'uncertain') starts.delete(id);
     return conversion;
   }
+  /** A switch that may have begun, as wallet-core tells it. */
+  const unsure = (review: ConversionReview): Conversion => ({
+    id: review.id,
+    gives: review.gives,
+    gets: review.getsAbout,
+    feeSats: review.feeSats,
+    phase: 'uncertain',
+    message: assetMessage('uncertain'),
+  });
   /**
-   * A switch whose start got no answer: not known yet, or one that never began
-   * and cannot any more, each as wallet-core tells it.
+   * A switch whose start got no answer and that the Umbrel does not know: not
+   * known yet, or one that never began and cannot any more.
    */
   function unheard(id: string): Conversion | undefined {
     const start = starts.get(id);
     if (!start) return undefined;
-    const { gives, getsAbout: gets, feeSats } = start.review;
-    const asked = { id, gives, gets, feeSats };
-    if (Date.now() < start.until)
-      return {
-        ...asked,
-        phase: 'uncertain',
-        message: assetMessage('uncertain'),
-      };
+    if (Date.now() < start.until) return unsure(start.review);
     const reason = 'QUOTE_EXPIRED';
     return {
-      ...asked,
+      ...unsure(start.review),
       phase: 'returned',
       reason,
       message: assetMessage('returned') + ' ' + assetMessage(reason),
@@ -212,21 +214,26 @@ export function controllerWallet(
       spend();
       return action('quoteConversion', [input]);
     },
-    // An error says that no switch of this review began, or still can.
+    // An error says that no switch of this review began, or still can, but for
+    // one that the Umbrel has told of before.
     async convert(review) {
-      spend();
-      const { id } = review;
+      const { id, expiresAt } = review;
+      const mayBegin = () => {
+        const until = Math.max(expiresAt, Date.now()) + MAY_BEGIN_MS;
+        starts.set(id, { review, until });
+      };
       try {
-        return await told(id, action('convert', [review]));
+        spend();
+        const started = await told(id, action('convert', [review]));
+        // The Umbrel cannot tell either, and forgets that when it restarts.
+        if (started.phase === 'uncertain') mayBegin();
+        return started;
       } catch (error) {
-        if (NO_WORD.has(codeOf(error) ?? '')) {
-          const until = Math.max(review.expiresAt, Date.now()) + MAY_BEGIN_MS;
-          starts.set(id, { review, until });
-        }
+        if (NO_WORD.has(codeOf(error) ?? '')) mayBegin();
         // Refused now, it may still have begun when it was asked for before.
-        const start = unheard(id);
-        if (!start) throw error;
-        return start;
+        // That it never did is for `getConversion` to say, which asks.
+        if (!starts.has(id)) throw error;
+        return unsure(review);
       }
     },
     async getConversion(id) {
