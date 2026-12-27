@@ -24,6 +24,14 @@ export const STATUS_ROW = 56;
 export const HERO_MINI = 0.34;
 
 /**
+ * How much wider than that scale draws it the unit beside the strip's figures
+ * may be, in points, so that it can be read: "sats" at the largest text, and
+ * a little over. A longer name is held to it (`unitScaleFor`), so what stands
+ * beside the strip can count on its width (`miniWidth`).
+ */
+export const UNIT_GROWS = 30;
+
+/**
  * The band under the status row that Send and Receive leave clear, where the
  * balance rests as the mini strip while either is open (REDESIGN.md 7, T1).
  * Activity and a payment's detail leave no band, since the sheet's compact

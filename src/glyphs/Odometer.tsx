@@ -39,6 +39,7 @@ import { steady } from '../motion/steady';
 import { curves, durations, springs } from '../motion/tokens';
 import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
+import { UNIT_GROWS } from '../stage/layout';
 import {
   MASK,
   SYMBOL_SCALE,
@@ -619,11 +620,6 @@ const UNIT_SIZE = 15;
 const UNIT_GAP = 6;
 /** The unit to the figures it sits beside, as the line figures have it. */
 const UNIT_TO_FIGURE = 15 / 20;
-/**
- * How much wider than its container draws it a unit may be, in points: "sats"
- * in the mini strip, at the largest text, and a little over.
- */
-export const UNIT_GROWS = 30;
 
 /**
  * How much the unit is scaled against its container's `scaled`, beside

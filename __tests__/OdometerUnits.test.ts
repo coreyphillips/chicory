@@ -1,6 +1,5 @@
 import { formatUnits } from '@beignet/wallet-core';
 import {
-  UNIT_GROWS,
   halvesOf,
   leadingZero,
   reached,
@@ -19,7 +18,8 @@ import type {
   Roll,
 } from '../src/glyphs/Odometer';
 import { LEAST_DRAWN, fitUnits } from '../src/glyphs/fitUnits';
-import { HERO_MINI } from '../src/stage/layout';
+import { miniWidth } from '../src/scenes/home/motion';
+import { HERO_MINI, UNIT_GROWS } from '../src/stage/layout';
 import { space, type as typography } from '../src/theme';
 import { assetUnitOf } from '../test-support/fixtures';
 
@@ -425,8 +425,8 @@ describe('the fit of an asset', () => {
     'on a page %s across the strip has room for any name, as it has for "sats"',
     page => {
       const room = page - 2 * space.xl;
-      // The hero shrunk, and what "sats" grows by beside it to be read.
-      const most = HERO_MINI * room + 30;
+      // What stands beside the strip counts on this and no more.
+      const most = miniWidth(page);
       const { fontSize: figure, letterSpacing } = typography.hero;
       const tracking = letterSpacing / figure;
       // What San Francisco takes for each letter of a name, at the most.
