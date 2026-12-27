@@ -5,7 +5,11 @@ import Reanimated from 'react-native-reanimated';
 import type { AnimatedStyle, SharedValue } from 'react-native-reanimated';
 import type { Stops } from '../layout';
 
-const PaneActive = createContext(true);
+/**
+ * Whether what is drawn here is in use. `Pane` provides it; the app provides
+ * it too, false for all its screens while a payment sheet is over another app.
+ */
+export const PaneActive = createContext(true);
 
 /**
  * Whether the pane this is drawn in is the one in use. A control reads it and

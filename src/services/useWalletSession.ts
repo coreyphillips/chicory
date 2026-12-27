@@ -129,6 +129,12 @@ export interface WalletSessionView {
    * the screen without tearing a running wallet down.
    */
   paused?: boolean;
+  /**
+   * Restore a saved wallet or nothing. The app's own launch makes a first
+   * wallet when the phone has none; the payment sheet, which a link in a web
+   * page opens, must not.
+   */
+  savedOnly?: boolean;
 }
 
 /** Consecutive failed background reads before the wallet page says so. */
@@ -181,7 +187,7 @@ function timeRead<T>(read: Promise<T>, out: { current: number }): Promise<T> {
 }
 
 export function useWalletSession(view: WalletSessionView) {
-  const { onTab, onCloseSheet, paused = false } = view;
+  const { onTab, onCloseSheet, paused = false, savedOnly = false } = view;
   // Read through a ref so the action callbacks do not have to be rebuilt on
   // every tab change, which would restart the snapshot poll.
   const tabRef = useRef(view.tab);
@@ -1067,7 +1073,7 @@ export function useWalletSession(view: WalletSessionView) {
       const hint = await hasSavedDeviceHint();
       if (!active.current) return;
       setDeviceHint(hint);
-      if (hint) return;
+      if (hint || savedOnly) return;
       // Nothing is saved and no vault exists. There is no choice left to put
       // to anyone, so the wallet opens itself rather than asking permission to
       // be the only thing it can be.
@@ -1089,7 +1095,7 @@ export function useWalletSession(view: WalletSessionView) {
       .finally(() => {
         if (active.current) setInitializing(false);
       });
-  }, [paused, openDevice]);
+  }, [paused, savedOnly, openDevice]);
 
   const openWallet = useCallback(
     async (options?: { restore?: boolean }) => {

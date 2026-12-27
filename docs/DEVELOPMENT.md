@@ -176,6 +176,7 @@ Jest covers:
 - storage: native randomness failure, SQLite commit ordering, rollback and reopen, and recovery BLOB handling;
 - the screens: entering sats (separators shown, digits reported), Activity search, the Requests filter and day grouping, balance masking including the screen reader label, the fresh-balance check, the biometric lock (including a device that cannot satisfy the prompt), the three settings outcomes, the wallet page's channelize line, and that a background read sets no visible state;
 - `bitcoin:` and `lightning:` links, with every other scheme refused;
+- the payment sheet: whose wallet it pays from, that it pays only for a hold, the app and the sheet never opening the wallet at once, and what it leaves to the app. How it looks and moves over another app is checked on a device;
 - paying a pubky, at the lookup's interface (`src/services/paykit.ts`), which the suites stub: the three forms and the refusals beside them, endpoint choice per network with expired invoices dropped, every Send entry path, the looking, empty, unpayable and failed states, the deadline, a late answer, the held set, and Auto-pay staying off. The native binding itself is checked on a device.
 
 These tests do not replace native integration checks.

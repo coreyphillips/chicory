@@ -18,3 +18,9 @@ const App = require('./App').default;
 markBoot('app-loaded');
 
 AppRegistry.registerComponent(appName, () => App);
+// The payment sheet over another app (docs/PAYMENT-SHEET.md), which only
+// Android opens. PaymentSheetActivity.kt asks for it by this name.
+AppRegistry.registerComponent(
+  'chicoryPaymentSheet',
+  () => require('./src/sheet/PaymentSheet').default,
+);
