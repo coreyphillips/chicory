@@ -318,8 +318,9 @@ describe('the fit of an asset', () => {
       const text = `+${formatUnits(MOST, decimals)}`;
       for (const figure of [64, 48, 40, 20, 16, 12]) {
         for (const scale of [1, 1.2, 1.4]) {
-          // A page, a small phone's, a row's middle and half of the pill.
-          for (const room of [364, 312, 272, 200, 144]) {
+          // Pages of 430, 360 and 320, a row's middle on them, and half of the
+          // pill, beside another amount.
+          for (const room of [382, 312, 272, 243, 173, 133, 141, 106, 86]) {
             const fit = fitUnits(text, long, { figure, unit: 15, room, scale });
             expect(wide(text, fit, scale)).toBeLessThanOrEqual(room);
             expect(fit.size).toBeLessThanOrEqual(figure);

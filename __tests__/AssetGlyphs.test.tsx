@@ -520,7 +520,8 @@ describe('the vessel', () => {
         totalSats: of(MOST, longest),
       }),
     );
-    await open(both, 312);
+    // On the smallest page, where the pill is 208 wide.
+    await open(both, 208);
     const figures = texts(both);
     expect(figures).toHaveLength(2);
     let width = 0;
@@ -529,7 +530,8 @@ describe('the vessel', () => {
       expect(run.startsWith('92,233,720,368.54775807')).toBe(true);
       width += [...run].length * 0.6 * flat(at).fontSize * 1.4;
     }
-    expect(width).toBeLessThanOrEqual(312);
+    // With 12 at each end and 12 between them.
+    expect(width).toBeLessThanOrEqual(208 - 3 * 12);
   });
 
   test('hidden, it says nothing of the asset, the split or the wait', async () => {
@@ -758,7 +760,7 @@ describe('an activity row', () => {
         typeof node.type === 'string' &&
         typeof node.props.onLayout === 'function',
     )[0];
-    for (const width of [220, 180]) {
+    for (const width of [220, 180, 133]) {
       await act(async () =>
         measure.props.onLayout({ nativeEvent: { layout: { width } } }),
       );

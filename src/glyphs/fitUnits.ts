@@ -14,12 +14,13 @@ import { TICKER_MOST, unitLabel } from '../amount';
  */
 
 /** The sizes, largest first. A place starts from its own. */
-const SIZES = [64, 56, 48, 40, 32, 26, 20, 16, 14, 12, 10, 8, 7, 6];
+const SIZES = [64, 56, 48, 40, 32, 26, 20, 16, 14, 12, 10, 8, 7, 6, 5, 4, 3];
 
 /**
  * The least that is read easily, in points as drawn, with the phone's text
  * size in it. Under 10 the sizes are for the largest text, which draws them as
- * large as 10 is drawn at the usual one.
+ * large as 10 is drawn at the usual one, and for the longest amounts in half of
+ * the pill, which is 86pt on the smallest page.
  */
 export const LEAST_DRAWN = 9.6;
 
