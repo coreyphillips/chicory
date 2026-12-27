@@ -4,6 +4,7 @@ import {
   addPairing,
   changePairings,
   chosenPairing,
+  forgetFurther,
   forgetPairing,
   loadFurtherPairings,
   openPairing,
@@ -285,9 +286,9 @@ describe('each change, stopped after each of its writes', () => {
       change: 'forgetting a further one',
       from: { mode: 'umbrel', first: A, further: [B, C], open: 'B' },
       plan: now => forgetPairing(now, scopeOf('B')),
-      writes: [FURTHER, FIRST],
-      leaves: ['B (A B C)', 'A (A C)', 'phone (A C)'],
-      older: ['A', 'A', 'phone (A)'],
+      writes: [FIRST, FURTHER],
+      leaves: ['B (A B C)', 'phone (A B C)', 'phone (A C)'],
+      older: ['A', 'phone (A)', 'phone (A)'],
     },
     {
       change: "forgetting the first entry's",
@@ -413,152 +414,160 @@ describe('each change, stopped after each of its writes', () => {
   });
 });
 
-describe('every state, every change, every stop', () => {
-  const LETTERS = ['A', 'B', 'C', 'D', 'E'];
+const LETTERS = ['A', 'B', 'C', 'D', 'E'];
 
-  /** Every way up to five pairings can lie in the two entries. */
-  function* states(): Generator<State & { name: string }> {
-    for (let count = 0; count <= MAX_PAIRINGS; count++) {
-      const held = LETTERS.slice(0, count);
-      const [first, ...rest] = held;
-      const several = count > 1;
-      for (const mode of ['phone', 'umbrel'] as const)
-        for (const open of several ? [undefined, ...held] : [undefined])
-          for (const copy of several ? [false, true] : [false])
-            if (count || mode === 'phone')
-              yield {
-                name: `${mode}, ${held.join('') || 'none'}, open ${open}${
-                  copy ? ', with an old copy' : ''
-                }`,
-                mode,
-                first: first ? pairing(first) : undefined,
-                further: several
-                  ? [
-                      ...rest.map(letter => pairing(letter)),
-                      // What a stop can leave: the first entry's, an old key.
-                      ...(copy ? [pairing(first, 2)] : []),
-                    ]
-                  : undefined,
-                open,
-              };
-    }
-    // An older app forgot the only pairing it knew of.
-    for (const open of [undefined, 'B', 'C'])
-      yield {
-        name: `phone, none in the first entry, open ${open}`,
-        mode: 'phone',
-        further: [pairing('B'), pairing('C')],
-        open,
-      };
+/** Every way up to `most` pairings can lie in the two entries. */
+function* states(most: number): Generator<State & { name: string }> {
+  for (let count = 0; count <= most; count++) {
+    const held = LETTERS.slice(0, count);
+    const [first, ...rest] = held;
+    const several = count > 1;
+    for (const mode of ['phone', 'umbrel'] as const)
+      for (const open of several ? [undefined, ...held] : [undefined])
+        for (const copy of several ? [false, true] : [false])
+          if (count || mode === 'phone')
+            yield {
+              name: `${mode}, ${held.join('') || 'none'}, open ${open}${
+                copy ? ', with an old copy' : ''
+              }`,
+              mode,
+              first: first ? pairing(first) : undefined,
+              further: several
+                ? [
+                    ...rest.map(letter => pairing(letter)),
+                    // What a stop can leave: the first entry's, an old key.
+                    ...(copy ? [pairing(first, 2)] : []),
+                  ]
+                : undefined,
+              open,
+            };
   }
+  // An older app forgot the only pairing it knew of.
+  for (const open of [undefined, 'B', 'C'])
+    yield {
+      name: `phone, none in the first entry, open ${open}`,
+      mode: 'phone',
+      further: [pairing('B'), pairing('C')],
+      open,
+    };
+}
 
-  /** The wallets either entry holds, whether or not a launch looks at them. */
-  const heldNow = (): string[] => [
-    ...new Set(
-      [
-        JSON.parse(records.get(FIRST)!).profile,
-        ...JSON.parse(records.get(FURTHER) ?? '{"pairings":[]}').pairings,
+/** The wallets either entry holds, whether or not a launch looks at them. */
+const heldNow = (): string[] => [
+  ...new Set(
+    [
+      JSON.parse(records.get(FIRST) ?? '{}').profile,
+      ...JSON.parse(records.get(FURTHER) ?? '{"pairings":[]}').pairings,
+    ]
+      .filter(Boolean)
+      .map((p: ControllerProfile) => p.name),
+  ),
+];
+/** What a launch opens: a wallet's letter, or the phone. */
+const opens = async () => (await shown()).split(' ')[0];
+
+interface Change {
+  name: string;
+  plan: Plan;
+  forgets?: string;
+  adds?: string;
+}
+/** All an owner can do with the wallets `listed`, where `held` are stored. */
+const changesOf = (listed: string[], held = listed): Change[] => [
+  ...(listed.length ? [{ name: 'the phone', plan: openPhone }] : []),
+  ...listed.map(letter => ({
+    name: 'open ' + letter,
+    plan: (now: StoredPairings) => openPairing(now, scopeOf(letter)),
+  })),
+  ...listed.map(letter => ({
+    name: 'forget ' + letter,
+    plan: (now: StoredPairings) => forgetPairing(now, scopeOf(letter)),
+    forgets: letter,
+  })),
+  ...held.map(letter => ({
+    name: 'pair again ' + letter,
+    plan: (now: StoredPairings) => addPairing(now, pairing(letter, 1)),
+    adds: letter,
+  })),
+  ...(held.length < MAX_PAIRINGS
+    ? [
+        {
+          name: 'pair N',
+          plan: (now: StoredPairings) => addPairing(now, pairing('N', 1)),
+          adds: 'N',
+        },
       ]
-        .filter(Boolean)
-        .map((p: ControllerProfile) => p.name),
-    ),
-  ];
-  /** What a launch opens: a wallet's letter, or the phone. */
-  const opens = async () => (await shown()).split(' ')[0];
+    : []),
+];
 
-  test.each([...states()].map(state => [state.name, state] as const))(
-    '%s',
-    async (_name, state) => {
+describe('every state, every change, every stop', () => {
+  test.each(
+    [...states(MAX_PAIRINGS)].map(state => [state.name, state] as const),
+  )('%s', async (_name, state) => {
+    put(state);
+    const held = heldNow();
+    const changes = changesOf(state.first ? held : [], held);
+    const before = await opens();
+    for (const { plan, forgets, adds } of changes) {
       put(state);
-      const held = heldNow();
-      const listed = state.first ? held : [];
-      const changes: { plan: Plan; forgets?: string; adds?: string }[] = [
-        ...(state.first ? [{ plan: openPhone }] : []),
-        ...listed.map(letter => ({
-          plan: (now: StoredPairings) => openPairing(now, scopeOf(letter)),
-        })),
-        ...listed.map(letter => ({
-          plan: (now: StoredPairings) => forgetPairing(now, scopeOf(letter)),
-          forgets: letter,
-        })),
-        ...held.map(letter => ({
-          plan: (now: StoredPairings) => addPairing(now, pairing(letter, 1)),
-          adds: letter,
-        })),
-        ...(held.length < MAX_PAIRINGS
-          ? [
-              {
-                plan: (now: StoredPairings) => addPairing(now, pairing('N', 1)),
-                adds: 'N',
-              },
-            ]
-          : []),
-      ];
-      const before = await opens();
-      for (const { plan, forgets, adds } of changes) {
+      await make(plan);
+      const writes = written.length;
+      const done = await opens();
+      const stays = held.filter(letter => letter !== forgets);
+      let gone = false;
+
+      for (let stop = 0; stop <= writes; stop++) {
         put(state);
-        await make(plan);
-        const writes = written.length;
-        const done = await opens();
-        const stays = held.filter(letter => letter !== forgets);
-        let gone = false;
+        await make(plan, stop);
+        const now = { stop, held: heldNow(), opens: await opens() };
+        const older = await olderLoad();
 
-        for (let stop = 0; stop <= writes; stop++) {
-          put(state);
-          await make(plan, stop);
-          const now = { stop, held: heldNow(), opens: await opens() };
-          const older = await olderLoad();
-
-          // Nothing is lost that the owner did not forget.
-          expect(now).toEqual({ ...now, held: expect.arrayContaining(stays) });
-          // Nothing comes back that the owner forgot.
-          const here = !!forgets && now.held.includes(forgets);
-          expect({ ...now, back: gone && here }).toEqual({
+        // Nothing is lost that the owner did not forget.
+        expect(now).toEqual({ ...now, held: expect.arrayContaining(stays) });
+        // Nothing comes back that the owner forgot.
+        const here = !!forgets && now.held.includes(forgets);
+        expect({ ...now, back: gone && here }).toEqual({
+          ...now,
+          back: false,
+        });
+        gone = !!forgets && !here;
+        // An older app finds a pairing whenever there is one, except where
+        // it left the first entry without, until this app writes it.
+        if (state.first || stop > 0)
+          expect({ ...now, older: !!older.profile }).toEqual({
             ...now,
-            back: false,
+            older: now.held.length > 0,
           });
-          gone = !!forgets && !here;
-          // An older app finds a pairing whenever there is one, except where
-          // it left the first entry without, until this app writes it.
-          if (state.first || stop > 0)
-            expect({ ...now, older: !!older.profile }).toEqual({
-              ...now,
-              older: now.held.length > 0,
-            });
-          // To both, an Umbrel's wallet is open or the phone's own is.
-          expect({ ...now, older: older.mode === 'phone' }).toEqual({
-            ...now,
-            older: now.opens === 'phone',
-          });
-          // That is the wallet of before, or the one asked for, or, where
-          // the wallet of before is gone, another that was not forgotten.
-          const choices = [before, done, ...(gone ? stays : [])].filter(
-            choice => !gone || choice !== forgets,
-          );
-          expect({ ...now, choices }).toEqual({
-            ...now,
-            choices: expect.arrayContaining([now.opens]),
-          });
-        }
-
-        // Done, it is what was asked for, each wallet with the key it has.
-        const all = pairingsOf(await launch());
-        expect(all.map(p => p.deviceSecret).sort()).toEqual(
-          [...new Set([...stays, ...(adds ? [adds] : [])])]
-            .map(letter => secretOf(letter, letter === adds ? 1 : 0))
-            .sort(),
-        );
-        if (adds) expect(done).toBe(adds);
-        const everything = [...records.values()].join();
-        if (forgets) {
-          expect(done).toBe('phone');
-          expect(everything).not.toContain('wallet-' + forgets);
-        }
-        // Nor does a key stay that a new one replaced.
-        if (adds) expect(everything).not.toContain(secretOf(adds));
+        // To both, an Umbrel's wallet is open or the phone's own is.
+        expect({ ...now, older: older.mode === 'phone' }).toEqual({
+          ...now,
+          older: now.opens === 'phone',
+        });
+        // That is the wallet of before or the one asked for, and never
+        // one that nobody chose.
+        expect({ ...now, choices: [before, done] }).toEqual({
+          ...now,
+          choices: expect.arrayContaining([now.opens]),
+        });
       }
-    },
-  );
+
+      // Done, it is what was asked for, each wallet with the key it has.
+      const all = pairingsOf(await launch());
+      expect(all.map(p => p.deviceSecret).sort()).toEqual(
+        [...new Set([...stays, ...(adds ? [adds] : [])])]
+          .map(letter => secretOf(letter, letter === adds ? 1 : 0))
+          .sort(),
+      );
+      if (adds) expect(done).toBe(adds);
+      const everything = [...records.values()].join();
+      if (forgets) {
+        expect(done).toBe('phone');
+        expect(everything).not.toContain('wallet-' + forgets);
+      }
+      // Nor does a key stay that a new one replaced.
+      if (adds) expect(everything).not.toContain(secretOf(adds));
+    }
+  });
 });
 
 describe('the entries', () => {
@@ -599,38 +608,6 @@ describe('the entries', () => {
     expect(Keychain.getGenericPassword).toHaveBeenCalledTimes(1);
   });
 
-  test('a write that fails is made good by trying again, even one that took the entry with it', async () => {
-    put({ mode: 'umbrel', first: A, further: [B, pairing('C')], open: 'C' });
-    const stored = { current: await launch() };
-    // An iPhone replaces an entry by deleting it and adding the new one.
-    jest
-      .mocked(Keychain.setGenericPassword)
-      .mockImplementationOnce(async (_user, _value, options) => {
-        records.delete(options!.service!);
-        throw new Error('The phone is locked.');
-      });
-    const forget = (letter: string) =>
-      changePairings(stored, now => forgetPairing(now, scopeOf(letter)));
-    await expect(forget('C')).rejects.toThrow('The phone is locked.');
-    expect(records.has(FURTHER)).toBe(false);
-    await forget('C');
-    expect(await shown()).toBe('phone (A B)');
-
-    // A change that stopped halfway goes on from there.
-    put({ mode: 'umbrel', first: A, further: [B], open: 'B' });
-    stored.current = await launch();
-    const save = jest.mocked(Keychain.setGenericPassword);
-    const works = save.getMockImplementation()!;
-    save.mockImplementationOnce(works).mockResolvedValueOnce(false);
-    await expect(forget('B')).rejects.toThrow(
-      'Could not save the wallet location on this phone.',
-    );
-    written = [];
-    await forget('B');
-    expect(written).toEqual([FIRST]);
-    expect(await shown()).toBe('phone (A)');
-  });
-
   test('a second entry that the store refuses says so', async () => {
     put({ first: A });
     jest.mocked(Keychain.setGenericPassword).mockResolvedValueOnce(false);
@@ -639,6 +616,139 @@ describe('the entries', () => {
     );
     expect(await shown()).toBe('phone (A)');
   });
+});
+
+describe('a write that is refused', () => {
+  const [A, B, C] = ['A', 'B', 'C'].map(letter => pairing(letter));
+
+  /**
+   * Refuses one write, the one after `past` more. An iPhone replaces an entry
+   * by deleting it and adding the new one, so there it `takes` the entry too.
+   */
+  function refuse(past: number, takes: boolean) {
+    let left = past;
+    const save = jest.mocked(Keychain.setGenericPassword);
+    const works = save.getMockImplementation()!;
+    save.mockImplementation(async (user, value, options) => {
+      if (left--) return works(user, value, options);
+      save.mockImplementation(works);
+      if (takes) records.delete(options!.service!);
+      throw new Error('Refused.');
+    });
+    return () => save.mockImplementation(works);
+  }
+
+  test.each<[string, Plan, string, Plan, string]>([
+    [
+      'going back to the phone',
+      openPhone,
+      FIRST,
+      now => openPairing(now, scopeOf('B')),
+      'B (A B C)',
+    ],
+    [
+      'opening another',
+      now => openPairing(now, scopeOf('B')),
+      FURTHER,
+      openPhone,
+      'phone (A B C)',
+    ],
+  ])(
+    '%s: the entry it took is back after a change of the other one',
+    async (_name, plan, taken, other, left) => {
+      put({ mode: 'umbrel', first: A, further: [B, C] });
+      const stored = { current: await launch() };
+      refuse(0, true);
+      await expect(changePairings(stored, plan)).rejects.toThrow('Refused.');
+      expect(records.has(taken)).toBe(false);
+      await changePairings(stored, other);
+      expect(await shown()).toBe(left);
+    },
+  );
+
+  test('and refused again while it is put back, is put back by the change after that', async () => {
+    put({ mode: 'umbrel', first: A, further: [B, C], open: 'C' });
+    const stored = { current: await launch() };
+    for (const plan of [
+      openPhone,
+      (now => openPairing(now, scopeOf('B'))) as Plan,
+    ]) {
+      refuse(0, true);
+      await expect(changePairings(stored, plan)).rejects.toThrow('Refused.');
+      expect(records.has(FIRST)).toBe(false);
+      expect(records.has(FURTHER)).toBe(true);
+    }
+    await changePairings(stored, now => openPairing(now, scopeOf('A')));
+    expect(await shown()).toBe('A (A B C)');
+  });
+
+  test('puts back only what was there, once', async () => {
+    put({ mode: 'umbrel', first: A, further: [B, C], open: 'C' });
+    const stored = { current: await launch() };
+    refuse(0, true);
+    const plan: Plan = now => openPairing(now, scopeOf('B'));
+    await expect(changePairings(stored, plan)).rejects.toThrow('Refused.');
+    written = [];
+    // Put back it is as it was, so a stop now leaves the choice of before.
+    lives = 1;
+    changePairings(stored, plan);
+    await settle();
+    lives = Infinity;
+    expect(await shown()).toBe('C (A B C)');
+    stored.current = await launch();
+    written = [];
+    await changePairings(stored, plan);
+    await changePairings(stored, openPhone);
+    expect(written).toEqual([FURTHER, FIRST]);
+  });
+
+  test.each([...states(3)].map(state => [state.name, state] as const))(
+    'and then any change, from %s, loses no pairing',
+    async (_name, state) => {
+      put(state);
+      const held = heldNow();
+      for (const first of changesOf(state.first ? held : [], held))
+        for (const takes of [false, true])
+          for (let past = 0; ; past++) {
+            put(state);
+            const stored = { current: await launch() };
+            const mend = refuse(past, takes);
+            const refused = await changePairings(stored, first.plan).then(
+              () => false,
+              () => true,
+            );
+            mend();
+            if (!refused) break;
+            const entries = new Map(records);
+            const listed = pairingsOf(stored.current).map(p => p.name);
+            for (const next of changesOf(listed)) {
+              // The phone's own wallet is only opened from a paired one.
+              if (next.plan === openPhone && !stored.current.first.profile)
+                continue;
+              records = new Map(entries);
+              await changePairings({ current: stored.current }, next.plan);
+              const at = `${first.name}, refused at ${past}, ${next.name}`;
+              // What the owner did not forget is there, and is listed.
+              const gone = [first.forgets, next.forgets];
+              const stays = held.filter(letter => !gone.includes(letter));
+              const has = pairingsOf(await launch()).map(p => p.name);
+              if (listed.length)
+                expect([at, has]).toEqual([at, expect.arrayContaining(stays)]);
+              // What was asked for last is done.
+              const done = next.adds ?? next.name.replace(/^open /, '');
+              expect([at, await opens()]).toEqual([
+                at,
+                next.forgets || next.name === 'the phone' ? 'phone' : done,
+              ]);
+              if (next.forgets)
+                expect([at, [...records.values()].join()]).toEqual([
+                  at,
+                  expect.not.stringContaining('wallet-' + next.forgets),
+                ]);
+            }
+          }
+    },
+  );
 });
 
 describe('a second entry that is not what this app writes', () => {
@@ -651,14 +761,19 @@ describe('a second entry that is not what this app writes', () => {
     ['a list', '[]'],
     ['no list of pairings', JSON.stringify({ open: scopeOf('B') })],
     ['something else for a list', '{"pairings":{"0":{}}}'],
-  ])('%s is no further pairing, and stays as it is', async (_name, text) => {
+  ])('%s cannot be read, and stays until it is forgotten', async (_n, text) => {
     put({ mode: 'umbrel', first: A });
     records.set(FURTHER, text);
+    await expect(loadFurtherPairings()).rejects.toThrow();
     expect(await shown()).toBe('A (A)');
     await make(openPhone);
     await make(now => openPairing(now, scopeOf('A')));
+    await expect(make(now => addPairing(now, B))).rejects.toThrow(
+      'The other paired wallets on this phone could not be read. Try again.',
+    );
     expect(records.get(FURTHER)).toBe(text);
-    // Pairing another writes it anew.
+    await make(forgetFurther);
+    expect(await shown()).toBe('A (A)');
     await make(now => addPairing(now, B));
     expect(await shown()).toBe('B (A B)');
   });
@@ -782,6 +897,41 @@ describe('a second entry that is not what this app writes', () => {
       await make(now => addPairing(now, C));
       expect(await shown()).toBe('C (A B C)');
     });
+
+    test('the further pairings can be forgotten unread, and what is open stays', async () => {
+      put({ mode: 'umbrel', first: A, further: [B], open: 'B' });
+      await make(forgetFurther);
+      expect(written).toEqual([FURTHER]);
+      // It was written with a key of its own, so it reads again.
+      failing = false;
+      expect(await shown()).toBe('A (A)');
+      await make(now => addPairing(now, C));
+      expect(await shown()).toBe('C (A C)');
+    });
+
+    test.each([
+      ['as it was', false],
+      ['without the entry', true],
+    ])(
+      'forgetting them can be refused, which leaves the store %s and other changes working',
+      async (_name, takes) => {
+        put({ mode: 'umbrel', first: A, further: [B], open: 'B' });
+        const stored = { current: await launch() };
+        jest
+          .mocked(Keychain.setGenericPassword)
+          .mockImplementationOnce(async (_user, _value, options) => {
+            if (takes) records.delete(options!.service!);
+            throw new Error('Refused.');
+          });
+        await expect(changePairings(stored, forgetFurther)).rejects.toThrow(
+          'Refused.',
+        );
+        // Nothing was read that could be put back.
+        await changePairings(stored, openPhone);
+        expect(written).toEqual([FIRST]);
+        expect(await shown()).toBe('phone (A)');
+      },
+    );
   });
 });
 

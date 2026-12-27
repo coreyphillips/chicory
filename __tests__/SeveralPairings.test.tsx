@@ -1,5 +1,14 @@
 import React from 'react';
-import { Alert, AppState, Linking, NativeModules } from 'react-native';
+import {
+  Alert,
+  AppState,
+  Dimensions,
+  Linking,
+  NativeModules,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import * as Keychain from 'react-native-keychain';
@@ -9,6 +18,8 @@ import type { WalletSnapshot } from '@beignet/wallet-core';
 import App from '../App';
 import { Scanner } from '../src/components/Scanner';
 import * as Embedded from '../src/embedded/client';
+import { miniWidth } from '../src/scenes/home/motion';
+import { StatusRow } from '../src/scenes/home/StatusRow';
 import { LockScreen } from '../src/scenes/phases/Locked';
 import type { ControllerProfile } from '../src/services/controllerSelection';
 import {
@@ -70,6 +81,9 @@ let connections: Connection[];
 /** The keys Umbrel has approved, and who waits to hear of one. */
 let approved: Set<string>;
 let waiting: Map<string, () => void>;
+/** The keys whose Umbrel cannot be reached, and whether the rest may spend. */
+let offline: Set<string>;
+let spends: boolean;
 /** Who hears of a payment link, and of the app coming and going. */
 let links: Set<unknown>;
 let states: Set<(state: string) => void>;
@@ -126,6 +140,21 @@ const rows = () => [
       .map(node => node.props.accessibilityLabel),
   ),
 ];
+/** What Home's status row says of the wallet that is open. */
+const said = () =>
+  tree!.root
+    .findByType(StatusRow)
+    .findAllByType(Text)
+    .map(node => node.props.children);
+/** Where the row's left part, the label its last, has to end, if anywhere. */
+const ends = () => {
+  const [row, identity] = tree!.root
+    .findByType(StatusRow)
+    .findAllByType(View)
+    .map(node => StyleSheet.flatten(node.props.style));
+  const { maxWidth } = identity;
+  return maxWidth && Number(row.paddingLeft) + Number(maxWidth);
+};
 const cameras = () => tree!.root.findAllByType(Scanner);
 const point = (code: string) =>
   act(async () => {
@@ -154,6 +183,52 @@ const unlock = () =>
     records.set(GUARD, 'guard');
     await tree!.root.findByType(LockScreen).props.onUnlock();
   });
+/** Taps `text` in the alert that came last. */
+const choose = (text: string) =>
+  act(async () =>
+    alert.mock
+      .lastCall![2].find((choice: { text: string }) => choice.text === text)
+      .onPress(),
+  );
+/** Title and text of each alert there was. */
+const alerts = () => alert.mock.calls.map(call => call.slice(0, 2));
+
+/** Has the store fail to read the second entry, `times` times or until told. */
+function unread(times = Infinity) {
+  let left = times;
+  const store = jest.mocked(Keychain.getGenericPassword);
+  const works = store.getMockImplementation()!;
+  store.mockImplementation(async options => {
+    if (options!.service !== FURTHER || left <= 0) return works(options);
+    left -= 1;
+    throw new Error('The store failed.');
+  });
+  return () => {
+    left = 0;
+  };
+}
+/** Has it refuse the next write of `service`, which can take the entry. */
+function refuse(service: string, takes = false) {
+  const save = jest.mocked(Keychain.setGenericPassword);
+  const works = save.getMockImplementation()!;
+  save.mockImplementation(async (user, value, options) => {
+    if (options!.service !== service) return works(user, value, options);
+    save.mockImplementation(works);
+    // An iPhone replaces an entry by deleting it and adding the new one.
+    if (takes) records.delete(service);
+    return false;
+  });
+}
+const asked = (service: string) =>
+  jest
+    .mocked(Keychain.getGenericPassword)
+    .mock.calls.filter(([options]) => options!.service === service).length;
+/** The overview of a wallet that the phone keeps between launches. */
+const overview = (p: ControllerProfile): WalletSnapshot => ({
+  ...demo,
+  demo: false,
+  wallet: { ...demo.wallet, id: p.walletId, network: p.network },
+});
 
 /** The phone's notices, turned on for no wallet. */
 function notices() {
@@ -185,6 +260,8 @@ beforeEach(async () => {
   connections = [];
   approved = new Set([kitchen, savings, travel].map(p => p.deviceSecret));
   waiting = new Map();
+  offline = new Set();
+  spends = true;
   links = new Set();
   states = new Set();
   tree = undefined;
@@ -234,11 +311,12 @@ beforeEach(async () => {
       name: names.get(walletId),
       network: 'regtest',
       state: 'approved',
-      permissions: { spend: true },
+      permissions: { spend: spends },
     });
     return {
       request: async (p: { op: string; walletId: string }) => {
         made.asked.push(p.op);
+        if (offline.has(made.key)) throw new Error('Umbrel is offline.');
         if (p.op === 'claim') return { pending: true, code: '086429' };
         if (p.op === 'status')
           return approved.has(made.key)
@@ -338,6 +416,87 @@ test('a lone pairing keeps the words of its row, and another can be scanned besi
   expect(records.has(FURTHER)).toBe(false);
 });
 
+test.each<[string, ControllerProfile[], string]>([
+  ['one pairing', [kitchen], 'Umbrel'],
+  ['several', [kitchen, savings], 'Kitchen'],
+  [
+    'several of one name',
+    [kitchen, { ...savings, name: 'Kitchen' }],
+    'Kitchen · regtest · wallet-K',
+  ],
+])('Home says which wallet is open, with %s', async (_name, list, name) => {
+  put('umbrel', list);
+  await saveControllerSnapshot(kitchen, overview(kitchen));
+  approved.delete(kitchen.deviceSecret);
+  await launch();
+  expect(said()).toEqual([`Connecting to ${name}`]);
+  await approve(kitchen.deviceSecret);
+  expect(said()).toEqual([name]);
+  const again = async () => {
+    await move('background');
+    await move('active');
+  };
+  spends = false;
+  await again();
+  expect(said()).toEqual([`${name} · View and receive`]);
+  offline.add(kitchen.deviceSecret);
+  await again();
+  expect(said()).toEqual([`${name} offline`]);
+  await tap('Settings');
+  await tap(PHONE);
+  expect(said()).toEqual([]);
+  // Of several, the row that opens it says the same.
+  await tap('Settings');
+  expect(rows()[0]).toBe(
+    list.length > 1 ? `Open ${name}` : 'Open paired Umbrel wallet',
+  );
+});
+
+test.each<[string, ControllerProfile[], string | undefined]>([
+  ['one pairing says what it says on Home', [kitchen], undefined],
+  ['several says the name alone, cut before it', [kitchen, savings], 'Kitchen'],
+])(
+  'where the balance rests in its row, the label of %s',
+  async (_name, list, name) => {
+    put('umbrel', list);
+    spends = false;
+    await launch();
+    const home = said();
+    expect(home).toEqual([`${name ?? 'Umbrel'} · View and receive`]);
+    expect(ends()).toBeUndefined();
+
+    await tap('Activity');
+    expect(said()).toEqual(name ? [name] : home);
+    const { width } = Dimensions.get('window');
+    if (name) expect(ends()).toBeLessThan((width - miniWidth(width)) / 2);
+    else expect(ends()).toBeUndefined();
+
+    await tap('Close');
+    expect(said()).toEqual(home);
+    expect(ends()).toBeUndefined();
+    // Receive leaves the balance a band of its own.
+    await tap('Receive');
+    expect(said()).toEqual(home);
+    expect(ends()).toBeUndefined();
+  },
+);
+
+test('a second tap while a wallet is being opened says so, and opens nothing more', async () => {
+  put('phone', [kitchen, savings, travel]);
+  await launch();
+  await tap('Settings');
+  await act(async () => {
+    const { onPress } = button('Open Savings')!.props;
+    onPress();
+    onPress();
+  });
+  expect(wallet()).toEqual([savings.walletId]);
+  expect(connections.map(({ key }) => key)).toEqual([savings.deviceSecret]);
+  expect(alerts()).toEqual([
+    ['Could not open Umbrel wallet', 'A wallet change is already in progress.'],
+  ]);
+});
+
 test('first-run network setup offers the same rows', async () => {
   put('phone', [kitchen, savings]);
   jest
@@ -433,13 +592,136 @@ describe('a scan from a paired wallet', () => {
     expect(tree!.root.findAllByType(LockScreen)).toHaveLength(0);
   });
 
+  describe('when the other pairings could not be read', () => {
+    const claims = () => connections.filter(({ key }) => key === made);
+
+    test('reads them again before the camera opens', async () => {
+      put('phone', [kitchen, savings]);
+      // At launch, and as Settings would list them.
+      const mend = unread();
+      await launch();
+      await tap('Settings');
+      expect(rows()).toEqual(['Open paired Umbrel wallet', SCAN]);
+      mend();
+      await tap(SCAN);
+      expect(cameras()).toHaveLength(1);
+      expect(alert).not.toHaveBeenCalled();
+      expect(rows()).toEqual(['Open Kitchen', 'Open Savings', SCAN]);
+      await point(codeOf(travel));
+      await approve(made);
+      expect(wallet()).toEqual([travel.walletId]);
+      expect(read(FURTHER).pairings).toHaveLength(2);
+    });
+
+    test('and there are five, it says so then', async () => {
+      const more = [paired('X', 'Fourth'), paired('Y', 'Fifth')];
+      put('phone', [kitchen, savings, travel, ...more]);
+      const mend = unread();
+      await launch();
+      await tap('Settings');
+      mend();
+      await tap(SCAN);
+      expect(cameras()).toHaveLength(0);
+      expect(alerts()).toEqual([
+        [
+          'Could not pair with Umbrel',
+          'This phone is paired with five wallets, the most it can hold. Forget one of them first.',
+        ],
+      ]);
+    });
+
+    test('still cannot be, it asks, and nothing was approved for nothing', async () => {
+      put('phone', [kitchen, savings]);
+      const before = records.get(FURTHER);
+      const mend = unread();
+      await launch();
+      await tap('Settings');
+      await tap(SCAN);
+      expect(cameras()).toHaveLength(0);
+      const question = [
+        'Could not pair with Umbrel',
+        'The other paired wallets on this phone could not be read.',
+      ];
+      expect(alerts()).toEqual([question]);
+      expect(
+        alert.mock.lastCall![2].map((at: { text: string }) => at.text),
+      ).toEqual(['Cancel', 'Try again', 'Forget them']);
+      await choose('Try again');
+      expect(alerts()).toEqual([question, question]);
+      expect(cameras()).toHaveLength(0);
+
+      // What forgetting them does is said before it is done.
+      await choose('Forget them');
+      expect(alerts().at(-1)).toEqual([
+        'Forget the other pairings?',
+        'The other pairings on this phone are forgotten, and nothing changes on Umbrel or in the wallets.',
+      ]);
+      expect(
+        alert.mock.lastCall![2].map((at: { text: string }) => at.text),
+      ).toEqual(['Cancel', 'Forget them']);
+      expect(records.get(FURTHER)).toBe(before);
+      expect(claims()).toEqual([]);
+
+      await tap(SCAN);
+      mend();
+      await choose('Try again');
+      expect(cameras()).toHaveLength(1);
+      expect(rows()).toEqual(['Open Kitchen', 'Open Savings', SCAN]);
+    });
+
+    test.each([
+      ["the phone's own wallet", 'phone'],
+      ['a paired wallet', 'umbrel'],
+    ] as const)(
+      'never again, %s can forget them and go on to the scan',
+      async (_name, mode) => {
+        put(mode, [kitchen, savings]);
+        // A key that is lost is made anew with the next write.
+        const mend = unread();
+        const save = jest.mocked(Keychain.setGenericPassword);
+        const works = save.getMockImplementation()!;
+        save.mockImplementation(async (user, value, options) => {
+          if (options!.service === FURTHER) mend();
+          return works(user, value, options);
+        });
+        await launch();
+        await tap('Settings');
+        await tap(SCAN);
+        await choose('Forget them');
+        await choose('Forget them');
+        expect(cameras()).toHaveLength(1);
+        expect(read(FURTHER)).toEqual({ pairings: [] });
+        expect(read(FIRST)).toEqual({ mode, profile: kitchen });
+        await point(codeOf(travel));
+        await approve(made);
+        expect(wallet()).toEqual([travel.walletId]);
+        await tap('Settings');
+        expect(rows()).toEqual([PHONE, 'Open Kitchen', SCAN, FORGET]);
+      },
+    );
+
+    test('a refusal to forget them is said, and leaves them', async () => {
+      put('phone', [kitchen, savings]);
+      const before = records.get(FURTHER);
+      unread();
+      await launch();
+      await tap('Settings');
+      await tap(SCAN);
+      refuse(FURTHER);
+      await choose('Forget them');
+      await choose('Forget them');
+      expect(cameras()).toHaveLength(0);
+      expect(alerts().at(-1)).toEqual([
+        'Could not pair with Umbrel',
+        'Could not save the paired wallets on this phone.',
+      ]);
+      expect(records.get(FURTHER)).toBe(before);
+    });
+  });
+
   test('of the wallet that is open replaces its key, keeps its notes and starts it afresh', async () => {
     put('umbrel', [kitchen, savings], savings);
-    await saveControllerSnapshot(savings, {
-      ...demo,
-      demo: false,
-      wallet: { ...demo.wallet, id: savings.walletId, network: 'regtest' },
-    });
+    await saveControllerSnapshot(savings, overview(savings));
     expect(await loadControllerSnapshot(savings)).not.toBeNull();
     await launch();
     const [before] = tree!.root.findAllByType(Canvas);
@@ -522,13 +804,7 @@ test('a pairing that could not be opened is kept, listed and opens later', async
 /** Forgets the paired wallet that is open, from its Settings. */
 async function forget() {
   await tap(FORGET);
-  await act(async () =>
-    alert.mock
-      .lastCall![2].find(
-        (choice: { text: string }) => choice.text === 'Forget on phone',
-      )
-      .onPress(),
-  );
+  await choose('Forget on phone');
 }
 
 test('forgetting that stops halfway stays where it was with its reason, and is done on the next try', async () => {
@@ -536,34 +812,107 @@ test('forgetting that stops halfway stays where it was with its reason, and is d
   await launch();
   await tap('Settings');
   const [canvas] = tree!.root.findAllByType(Canvas);
-  const save = jest.mocked(Keychain.setGenericPassword);
-  const works = save.getMockImplementation()!;
-  // The pairing is gone, and then the store fails to open the phone's wallet.
-  save.mockImplementationOnce(works).mockResolvedValueOnce(false);
+  // The phone's wallet is the open one, and then the pairing does not go.
+  refuse(FURTHER);
   await forget();
-  expect(read(FURTHER)).toEqual({ pairings: [travel] });
+  expect(read(FIRST)).toEqual({ mode: 'phone', profile: kitchen });
+  expect(read(FURTHER).pairings).toEqual([savings, travel]);
   expect(tree!.root.findAllByType(Canvas)).toEqual([canvas]);
   expect(
     tree!.root.findAll(
       node =>
         node.props.children ===
-        'Could not save the wallet location on this phone.',
+        'Could not save the paired wallets on this phone.',
     ),
   ).not.toEqual([]);
   expect(rows()).toEqual([PHONE, 'Open Kitchen', 'Open Travel', SCAN, FORGET]);
+  // A launch now opens no paired wallet, and none that nobody chose.
+  await launch();
+  expect(wallet()).toEqual(['phone']);
+  await tap('Settings');
+  expect(rows()).toEqual(['Open Kitchen', 'Open Savings', 'Open Travel', SCAN]);
+  await tap('Open Savings');
+  await tap('Settings');
   await forget();
   expect(wallet()).toEqual(['phone']);
   await tap('Settings');
   expect(rows()).toEqual(['Open Kitchen', 'Open Travel', SCAN]);
 });
 
+test.each([
+  ['as it was', false],
+  ['without the entry', true],
+])(
+  'a wallet whose pairing is forgotten closes, also when the others could not be saved, which leaves the store %s',
+  async (_name, takes) => {
+    put('umbrel', [kitchen, savings, travel]);
+    await saveControllerSnapshot(kitchen, overview(kitchen));
+    await launch();
+    await tap('Settings');
+    refuse(FURTHER, takes);
+    await forget();
+    expect(wallet()).toEqual(['phone']);
+    expect(alerts().at(-1)).toEqual([
+      'Pairing forgotten',
+      'Could not save the paired wallets on this phone.',
+    ]);
+    // Nothing reaches it any more, or keeps its overview.
+    expect(connections.every(({ closed }) => closed)).toBe(true);
+    await move('background');
+    await move('active');
+    expect(await loadControllerSnapshot(kitchen)).toBeNull();
+    await tap('Settings');
+    expect(rows()).toEqual(['Open Savings', 'Open Travel', SCAN]);
+    // The next change saves them.
+    await tap('Open Savings');
+    await launch();
+    expect(wallet()).toEqual([savings.walletId]);
+    await tap('Settings');
+    expect(rows()).toEqual([PHONE, 'Open Travel', SCAN, FORGET]);
+  },
+);
+
+test.each([
+  [
+    PHONE,
+    FIRST,
+    'Could not open phone wallet',
+    'Could not save the wallet location on this phone.',
+    'Open Savings',
+    [savings.walletId],
+    [PHONE, 'Open Kitchen', 'Open Travel', SCAN, FORGET],
+  ],
+  [
+    'Open Savings',
+    FURTHER,
+    'Could not open Umbrel wallet',
+    'Could not save the paired wallets on this phone.',
+    PHONE,
+    ['phone'],
+    ['Open Kitchen', 'Open Savings', 'Open Travel', SCAN],
+  ],
+])(
+  'after "%s" is refused, and takes %s with it, another change saves that too',
+  async (first, service, title, reason, next, open, listed) => {
+    put('umbrel', [kitchen, savings, travel]);
+    await launch();
+    await tap('Settings');
+    refuse(service, true);
+    await tap(first);
+    expect(alerts()).toEqual([[title, reason]]);
+    expect(wallet()).toEqual([kitchen.walletId]);
+    expect(records.has(service)).toBe(false);
+    await tap(next);
+    expect(wallet()).toEqual(open);
+    await launch();
+    expect(wallet()).toEqual(open);
+    await tap('Settings');
+    expect(rows()).toEqual(listed);
+  },
+);
+
 test('forgetting the first of three removes what is its own, and the others stay', async () => {
   put('umbrel', [kitchen, savings, travel]);
-  const overview = (p: ControllerProfile) => ({
-    ...demo,
-    demo: false,
-    wallet: { ...demo.wallet, id: p.walletId, network: p.network },
-  });
   for (const p of [kitchen, savings, travel])
     await saveControllerSnapshot(p, overview(p));
   const { disable } = notices();
@@ -638,10 +987,11 @@ describe('the second entry at launch', () => {
     });
     return () => act(async () => go());
   }
-  const asked = (service: string) =>
-    jest
-      .mocked(Keychain.getGenericPassword)
-      .mock.calls.filter(([options]) => options!.service === service).length;
+  /** What is said when Kitchen opens because it is the one that can be read. */
+  const OPENED = [
+    'Opened Kitchen',
+    'Chicory could not read your other paired wallets, or which one was open last. Settings lists them once it can.',
+  ];
 
   test('is not read by a phone with no pairing', async () => {
     await launch();
@@ -712,32 +1062,118 @@ describe('the second entry at launch', () => {
     expect(connections.map(({ key }) => key)).toEqual([savings.deviceSecret]);
   });
 
+  test('is asked again if it fails, and nothing has to be said', async () => {
+    put('umbrel', [kitchen, savings, travel], savings);
+    unread(1);
+    await launch();
+    expect(wallet()).toEqual([savings.walletId]);
+    expect(alert).not.toHaveBeenCalled();
+    await tap('Settings');
+    expect(rows()).toEqual([
+      PHONE,
+      'Open Kitchen',
+      'Open Travel',
+      SCAN,
+      FORGET,
+    ]);
+    expect(asked(FURTHER)).toBe(2);
+  });
+
   test.each([
-    ['holds nothing that can be used', async () => ({ password: 'not json' })],
+    ['holds no list of pairings', async () => ({ password: 'not json' })],
     [
       'cannot be read',
       async () => {
         throw new Error('The store failed.');
       },
     ],
-  ])('never keeps the app from opening when it %s', async (_name, answer) => {
-    put('umbrel', [kitchen, savings], savings);
+  ])(
+    'never keeps the app from opening when it %s, which is said',
+    async (_name, answer) => {
+      put('umbrel', [kitchen, savings], savings);
+      const before = records.get(FURTHER);
+      const store = jest.mocked(Keychain.getGenericPassword);
+      const works = store.getMockImplementation()!;
+      store.mockImplementation(async options =>
+        options!.service === FURTHER ? (answer() as never) : works(options),
+      );
+      await launch();
+      expect(wallet()).toEqual([kitchen.walletId]);
+      expect(alert.mock.calls).toEqual([OPENED]);
+      await tap('Settings');
+      await tap(PHONE);
+      expect(alert.mock.calls).toEqual([OPENED]);
+      await tap('Settings');
+      expect(rows()).toEqual(['Open paired Umbrel wallet', SCAN]);
+      await tap('Open paired Umbrel wallet');
+      expect(wallet()).toEqual([kitchen.walletId]);
+      expect(alert.mock.calls).toEqual([OPENED, OPENED]);
+      expect(records.get(FURTHER)).toBe(before);
+    },
+  );
+
+  test('lists the others once it can be read, as the app comes back', async () => {
+    put('umbrel', [kitchen, savings, travel], savings);
     const before = records.get(FURTHER);
-    const store = jest.mocked(Keychain.getGenericPassword);
-    const works = store.getMockImplementation()!;
-    store.mockImplementation(async options =>
-      options!.service === FURTHER ? (answer() as never) : works(options),
-    );
+    const mend = unread();
     await launch();
-    expect(wallet()).toEqual([kitchen.walletId]);
     await tap('Settings');
-    await tap(PHONE);
+    expect(rows()).toEqual([PHONE, SCAN, FORGET]);
+    const [canvas] = tree!.root.findAllByType(Canvas);
+    mend();
+    await move('background');
+    await move('active');
+    expect(rows()).toEqual([
+      PHONE,
+      'Open Savings',
+      'Open Travel',
+      SCAN,
+      FORGET,
+    ]);
+    expect(said()).toEqual(['Kitchen']);
+    // The wallet that is open stays, and what the owner chose last does too.
+    expect(tree!.root.findAllByType(Canvas)).toEqual([canvas]);
+    expect(records.get(FURTHER)).toBe(before);
+    const reads = asked(FURTHER);
+    await move('background');
+    await move('active');
+    expect(asked(FURTHER)).toBe(reads);
+    await tap('Open Savings');
+    expect(wallet()).toEqual([savings.walletId]);
+    expect(alert.mock.calls).toEqual([OPENED]);
+  });
+
+  test('is not read by a locked app, and is once it is unlocked', async () => {
+    records.set(LOCK, 'on');
+    records.set(GUARD, 'guard');
+    put('umbrel', [kitchen, savings]);
+    const mend = unread();
+    await launch();
+    expect(alert.mock.calls).toEqual([OPENED]);
+    mend();
+    const reads = asked(FURTHER);
+    await lock();
+    expect(tree!.root.findAllByType(LockScreen)).toHaveLength(1);
+    expect(asked(FURTHER)).toBe(reads);
+    await unlock();
+    expect(asked(FURTHER)).toBe(reads + 1);
     await tap('Settings');
-    expect(rows()).toEqual(['Open paired Umbrel wallet', SCAN]);
+    expect(rows()).toEqual([PHONE, 'Open Savings', SCAN, FORGET]);
+  });
+
+  test('that could not be read while a wallet was opened still says which was open before', async () => {
+    put('phone', [kitchen, savings], savings);
+    const mend = unread();
+    await launch();
+    await tap('Settings');
     await tap('Open paired Umbrel wallet');
     expect(wallet()).toEqual([kitchen.walletId]);
-    expect(records.get(FURTHER)).toBe(before);
-    expect(alert).not.toHaveBeenCalled();
+    expect(alert.mock.calls).toEqual([OPENED]);
+    mend();
+    await launch();
+    expect(wallet()).toEqual([savings.walletId]);
+    expect(said()).toEqual(['Savings']);
+    expect(alert.mock.calls).toEqual([OPENED]);
   });
 
   test('outlives a first entry that cannot be read', async () => {

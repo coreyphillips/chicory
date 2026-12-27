@@ -22,7 +22,7 @@ import { copy } from '../../src/design/copy';
 import { haptics } from '../../src/design/haptics';
 import { gradients } from '../../src/design/palette';
 import { Bloom, PETALS, pulledPetal } from '../../src/glyphs/Bloom';
-import { Odometer } from '../../src/glyphs/Odometer';
+import { HERO_SIZES, Odometer, unitScaleFor } from '../../src/glyphs/Odometer';
 import { Vessel } from '../../src/glyphs/Vessel';
 import { barFor } from '../../src/scenes/activity/sheet';
 import { ActionCircle } from '../../src/scenes/home/ActionCircle';
@@ -39,6 +39,7 @@ import {
   heroPose,
   launchPose,
   miniLanding,
+  miniWidth,
   pullOffset,
   pullProgress,
   rowBack,
@@ -89,6 +90,7 @@ import {
 } from '../../src/stage/StageContext';
 import type { HeldTint, StageStore } from '../../src/stage/StageContext';
 import { arrivals, seenIn, useIncoming } from '../../src/stage/useIncoming';
+import { space } from '../../src/theme';
 import type { Unit } from '../../src/theme';
 import {
   NOW,
@@ -699,6 +701,20 @@ describe('the motion', () => {
     expect(miniLanding('receive')).toBe(miniLanding('send'));
     expect(miniLanding('none')).toBe(MINI_IN_ROW);
   });
+
+  test.each([320, 360, 411])(
+    'the strip of a page %s across is never wider than miniWidth says',
+    width => {
+      // "sats" at its 15pt and the hero's largest text, 1.2.
+      const unit = 4 * 0.62 * 15 * 1.2;
+      for (const size of HERO_SIZES) {
+        const grown = unit * HERO_MINI * (unitScaleFor(HERO_MINI, size) - 1);
+        const drawn = HERO_MINI * (width - 2 * space.xl) + grown;
+        expect(miniWidth(width)).toBeGreaterThanOrEqual(drawn);
+      }
+      expect(miniWidth(width)).toBeLessThan(width / 2);
+    },
+  );
 
   test('the vessel is gone before the hero has shrunk far', () => {
     expect(vesselOpacity(1)).toBe(1);
@@ -1804,7 +1820,10 @@ describe('several ranked primaries (coreyphillips/beignet#1924)', () => {
     expect(text).toContain(copy.health.primariesCount(2, 3));
     expect(healthText(input())).not.toContain('primaries connected');
     expect(primariesConnected(ranked)).toEqual({ connected: 2, total: 3 });
-    expect(primariesConnected(snapshotOf())).toEqual({ connected: 0, total: 0 });
+    expect(primariesConnected(snapshotOf())).toEqual({
+      connected: 0,
+      total: 0,
+    });
     expect(receiveTargetOfflineAvailable(ranked)).toBe(false);
   });
 
@@ -1819,16 +1838,21 @@ describe('several ranked primaries (coreyphillips/beignet#1924)', () => {
     });
     expect(anyPrimaryConnected(away)).toBe(false);
     expect(receiveTargetOf(away).connected).toBe(false);
-    expect(anyPrimaryConnected(snapshotOf({ primary: { connected: false } }))).toBe(false);
+    expect(
+      anyPrimaryConnected(snapshotOf({ primary: { connected: false } })),
+    ).toBe(false);
     expect(anyPrimaryConnected(snapshotOf())).toBe(true);
     expect(receiveTargetOf(snapshotOf())).toEqual(snapshotOf().primary);
   });
 
-  test('the primaries\' keys are every ranked node\'s, else the one primary\'s', () => {
-    expect([...primaryPubkeys(ranked)]).toEqual(ranked.primaries!.map(p => p.pubkey));
-    expect([...primaryPubkeys(snapshotOf())]).toEqual([snapshotOf().primary.uri.split('@')[0]]);
+  test("the primaries' keys are every ranked node's, else the one primary's", () => {
+    expect([...primaryPubkeys(ranked)]).toEqual(
+      ranked.primaries!.map(p => p.pubkey),
+    );
+    expect([...primaryPubkeys(snapshotOf())]).toEqual([
+      snapshotOf().primary.uri.split('@')[0],
+    ]);
     expect(primaryPubkeys(snapshotOf({ primary: { uri: '' } })).size).toBe(0);
     expect(primaryPubkeys(null).size).toBe(0);
   });
 });
-
