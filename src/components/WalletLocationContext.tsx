@@ -17,7 +17,9 @@ export const WalletLocationContext = createContext<{
   settings?: ReactNode;
   /** What the status row says of a paired wallet, and how it is. */
   label?: string;
-  /** Its name alone, if the phone is paired with others too. */
+  /** Its name alone. A lone one is just "Umbrel". */
   name?: string;
+  /** Whether it is one of several, which go by names of any length. */
+  several?: boolean;
   readOnly?: boolean;
 } | null>(null);

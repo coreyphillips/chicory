@@ -18,7 +18,13 @@ import type { WalletSnapshot } from '@beignet/wallet-core';
 import App from '../App';
 import { Scanner } from '../src/components/Scanner';
 import * as Embedded from '../src/embedded/client';
-import { MAX_SCALE } from '../src/glyphs/Odometer';
+import { copy } from '../src/design/copy';
+import {
+  MAX_SCALE,
+  cellsFor,
+  heroSize,
+  unitScaleFor,
+} from '../src/glyphs/Odometer';
 import { miniWidth } from '../src/scenes/home/motion';
 import { StatusRow } from '../src/scenes/home/StatusRow';
 import { LockScreen } from '../src/scenes/phases/Locked';
@@ -31,6 +37,9 @@ import * as Transport from '../src/services/controllerTransport';
 import { controllerScope } from '../src/services/controllerWallet';
 import { defaultPreferences } from '../src/services/networks';
 import { Canvas } from '../src/stage/Canvas';
+import { HERO_MINI } from '../src/stage/layout';
+import { space, unitAffixes } from '../src/theme';
+import type { Unit } from '../src/theme';
 
 /**
  * A phone paired with several wallets on an Umbrel. Settings opens any of
@@ -47,6 +56,32 @@ const GUARD = 'com.beignet.wallet.lock-guard';
 const SCAN = 'Scan Umbrel pairing code';
 const PHONE = 'Use wallet on this phone';
 const FORGET = 'Forget pairing';
+
+/**
+ * How wide the row's word and the balance are in the systems' own faces, in
+ * ems, as measured: "Umbrel", a light figure, and the two units after figures,
+ * which take more room than the bitcoin sign before them.
+ */
+const ROBOTO = { umbrel: 3.19, figure: 0.555, sats: 1.91, btc: 1.87 };
+const SAN_FRANCISCO = { umbrel: 3.35, figure: 0.608, sats: 1.96, btc: 1.97 };
+/** Of the pages tried here, the one that is an iPhone's is 390 across. */
+const faceOn = (width: number) => (width === 390 ? SAN_FRANCISCO : ROBOTO);
+/** The least an l and a figure leave clear inside their boxes, in points. */
+const CLEAR_INSIDE = 1.5;
+
+/** How wide the balance is in the row, set as the odometer sets it. */
+function strip(sats: number, unit: Unit, width: number, scale: number) {
+  const face = faceOn(width);
+  const cells = cellsFor(sats, unit);
+  const marks = cells.filter(({ kind }) => kind === 'mark').length;
+  const figures = cells.length - marks;
+  const { suffix } = unitAffixes(unit);
+  const room = width - 2 * space.xl;
+  const size = heroSize(figures, marks, suffix, room, scale);
+  const set = figures * (face.figure - 1.5 / 64) + marks * 0.3;
+  const after = face[unit] * 15 * unitScaleFor(HERO_MINI, size);
+  return HERO_MINI * ((set * size + after) * scale + 6);
+}
 
 const paired = (letter: string, name: string): ControllerProfile => ({
   host: 'a'.repeat(64),
@@ -148,15 +183,72 @@ const labels = () =>
     .findAllByType(Text)
     .map(node => node.props);
 const said = () => labels().map(props => props.children);
-/** Where the row's left part, the label its last, has to end, if anywhere. */
-const ends = () => {
+/** What a screen reader says for it. */
+const heard = () =>
+  labels().map(props => props.accessibilityLabel ?? props.children);
+/** The mark before it, and the words of the mark. */
+const mark = () => button(copy.home.refresh)!.props;
+const words = () => mark().accessibilityValue.text;
+/** Where the label starts, and where it has to end, if anywhere. */
+const place = () => {
   const [row, identity] = tree!.root
     .findByType(StatusRow)
     .findAllByType(View)
     .map(node => StyleSheet.flatten(node.props.style));
-  const { maxWidth } = identity;
-  return maxWidth && Number(row.paddingLeft) + Number(maxWidth);
+  const from = Number(row.paddingLeft);
+  const { width } = StyleSheet.flatten(mark().style);
+  return {
+    starts: from + Number(width) + Number(identity.gap),
+    ends: identity.maxWidth && from + Number(identity.maxWidth),
+  };
 };
+/** Opens a payment's detail, from Activity. */
+const openPayment = () =>
+  act(async () => {
+    tree!.root
+      .findAllByProps({ accessibilityHint: copy.activity.rowHint })
+      .find(node => typeof node.props.onPress === 'function')!
+      .props.onPress();
+  });
+/** The scene the row is drawn over. */
+const shown = () => tree!.root.findByType(StatusRow).props.shown;
+/** A page `width` points across, with the phone's text at `fontScale`. */
+const page = (width: number, fontScale: number) =>
+  act(async () => {
+    const window = { ...Dimensions.get('window'), width, fontScale };
+    Dimensions.set({ window, screen: window });
+  });
+/**
+ * Tries `check` where the balance rests in the row, on four pages and at
+ * three text sizes. Everywhere else the label is what it was.
+ */
+async function beside(check: (width: number, text: number) => void) {
+  const home = said();
+  expect(place().ends).toBeUndefined();
+  for (const [scene, open] of [
+    ['activity', () => tap('Activity')],
+    ['detail', openPayment],
+  ] as const) {
+    await open();
+    expect(shown()).toBe(scene);
+    for (const width of [411, 390, 360, 320])
+      for (const text of [1, 1.3, 2]) {
+        await page(width, text);
+        check(width, text);
+      }
+  }
+  await tap('Close');
+  await tap('Close');
+  // Receive leaves the balance a band of its own.
+  for (const scene of ['home', 'receive']) {
+    if (scene === 'receive') await tap('Receive');
+    expect(shown()).toBe(scene);
+    expect(said()).toEqual(home);
+    expect(heard()).toEqual(home);
+    expect(labels()[0].maxFontSizeMultiplier).toBeUndefined();
+    expect(place().ends).toBeUndefined();
+  }
+}
 const cameras = () => tree!.root.findAllByType(Scanner);
 const point = (code: string) =>
   act(async () => {
@@ -433,19 +525,32 @@ test.each<[string, ControllerProfile[], string]>([
   await saveControllerSnapshot(kitchen, overview(kitchen));
   approved.delete(kitchen.deviceSecret);
   await launch();
-  expect(said()).toEqual([`Connecting to ${name}`]);
+  const lone = list.length === 1;
+  /** Home says `label`, and Activity no more of it than the name. */
+  const says = async (label: string) => {
+    expect(said()).toEqual([label]);
+    expect(place().ends).toBeUndefined();
+    await tap('Activity');
+    expect(said()).toEqual([name]);
+    // A lone "Umbrel" is whole however it is, and a screen reader says how.
+    expect(place().ends === undefined).toBe(lone);
+    expect(heard()).toEqual([lone ? label : name]);
+    await tap('Close');
+  };
+  await says(`Connecting to ${name}`);
   await approve(kitchen.deviceSecret);
-  expect(said()).toEqual([name]);
+  await says(name);
   const again = async () => {
     await move('background');
     await move('active');
   };
-  spends = false;
-  await again();
-  expect(said()).toEqual([`${name} · View and receive`]);
   offline.add(kitchen.deviceSecret);
   await again();
-  expect(said()).toEqual([`${name} offline`]);
+  await says(`${name} offline`);
+  offline.clear();
+  spends = false;
+  await again();
+  await says(`${name} · View and receive`);
   await tap('Settings');
   await tap(PHONE);
   expect(said()).toEqual([]);
@@ -456,36 +561,54 @@ test.each<[string, ControllerProfile[], string]>([
   );
 });
 
-test.each<[string, ControllerProfile[], string | undefined]>([
-  ['one pairing says what it says on Home', [kitchen], undefined],
-  ['several says the name alone, cut before it', [kitchen, savings], 'Kitchen'],
-])(
-  'where the balance rests in its row, the label of %s',
-  async (_name, list, name) => {
-    put('umbrel', list);
+describe('where the balance rests in its row', () => {
+  beforeEach(() => {
+    const window = Dimensions.get('window');
+    restore.push(() => Dimensions.set({ window, screen: window }));
     spends = false;
+  });
+
+  test('the name of one of several is cut before it', async () => {
+    put('umbrel', [kitchen, savings]);
     await launch();
-    const home = said();
-    expect(home).toEqual([`${name ?? 'Umbrel'} · View and receive`]);
-    expect(ends()).toBeUndefined();
+    expect(said()).toEqual(['Kitchen · View and receive']);
+    await beside(width => {
+      expect(said()).toEqual(['Kitchen']);
+      expect(place().ends).toBeLessThan((width - miniWidth(width)) / 2);
+      // Nor does large text make it larger than the balance beside it.
+      expect(labels()[0].maxFontSizeMultiplier).toBe(MAX_SCALE.hero);
+    });
+  });
 
-    await tap('Activity');
-    expect(said()).toEqual(name ? [name] : home);
-    const { width } = Dimensions.get('window');
-    if (name) expect(ends()).toBeLessThan((width - miniWidth(width)) / 2);
-    else expect(ends()).toBeUndefined();
-    // Nor does large text make it larger than the balance it is beside.
-    expect(labels()[0].maxFontSizeMultiplier).toBe(name && MAX_SCALE.hero);
-
-    await tap('Close');
-    expect(said()).toEqual(home);
-    expect(ends()).toBeUndefined();
-    // Receive leaves the balance a band of its own.
-    await tap('Receive');
-    expect(said()).toEqual(home);
-    expect(ends()).toBeUndefined();
-  },
-);
+  test('a lone "Umbrel" is whole and clear of it, or left to the mark', async () => {
+    put('umbrel', [kitchen]);
+    await launch();
+    const [home] = said();
+    expect(home).toBe('Umbrel · View and receive');
+    const health = words();
+    await beside((width, text) => {
+      expect(place().ends).toBeUndefined();
+      if (width < 360) {
+        expect(said()).toEqual([]);
+        expect(words()).toBe(`${home}. ${health}`);
+        return;
+      }
+      expect(said()).toEqual(['Umbrel']);
+      expect(heard()).toEqual([home]);
+      expect(words()).toBe(health);
+      expect(labels()[0].maxFontSizeMultiplier).toBe(MAX_SCALE.hero);
+      // Both grow as far as that, and the word is set at 14pt.
+      const scale = Math.min(text, MAX_SCALE.hero);
+      const face = faceOn(width);
+      const ends = place().starts + face.umbrel * 14 * scale;
+      for (const unit of ['sats', 'btc'] as const)
+        for (let sats = 9; sats < 1e7; sats = sats * 10 + 9)
+          expect(
+            (width - strip(sats, unit, width, scale)) / 2 - ends,
+          ).toBeGreaterThan(-CLEAR_INSIDE);
+    });
+  });
+});
 
 test('a second tap while a wallet is being opened says so, and opens nothing more', async () => {
   put('phone', [kitchen, savings, travel]);

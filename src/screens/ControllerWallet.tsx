@@ -418,7 +418,8 @@ function RemoteCanvas({
         choose,
         settings,
         readOnly: !status?.permissions?.spend,
-        name: own,
+        name,
+        several: !!own,
         label: error
           ? `${name} offline`
           : !status

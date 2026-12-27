@@ -38,6 +38,11 @@ const MARK = 28;
 const TARGET = 48;
 /** Where the row starts, so the mark is drawn at the page's edge. */
 const EDGE = space.xl - (TARGET - MARK) / 2;
+/**
+ * The page from which "Umbrel" stays clear of an ordinary balance in the
+ * middle of the row, at any text size.
+ */
+const UMBREL_FROM = 360;
 
 /**
  * The status row, which every scene on the canvas keeps: the bloom mark,
@@ -85,7 +90,6 @@ export function StatusRow({
     backupPending: !!backup?.pending,
   };
   const mark = markVisual(health);
-  const value = healthText(health);
   // A wallet back from offline bursts its mark as the canvas builds in
   // (REDESIGN.md 7, R-5).
   const build = useBuild();
@@ -98,16 +102,22 @@ export function StatusRow({
     session.manualRefresh();
   }, [session]);
   // Under the sheet's compact stop the balance rests in the middle of this
-  // row, so there the name of one of several wallets stands alone, cut
-  // before the balance and grown no more than it is.
+  // row, so there the wallet's name stands alone, grown no more than the
+  // balance is. One of several is cut before it. A lone "Umbrel" is whole,
+  // and a screen reader still says all of its label. On a page too narrow
+  // for it the mark stands alone, and says that label with its own words.
   const name =
     SCENE_LAYOUT[shown].seam === 'compact' ? location?.name : undefined;
+  const cut = name && location?.several;
+  const lone = name && !cut ? location?.label : undefined;
+  const narrow = lone && width < UMBREL_FROM;
   const beside = { maxWidth: (width - miniWidth(width)) / 2 - EDGE - space.xs };
+  const value = (narrow ? `${lone}. ` : '') + healthText(health);
   return (
     <View
       style={[styles.status, { paddingTop: top, height: top + STATUS_ROW }]}
     >
-      <View style={[styles.identity, name ? beside : null]}>
+      <View style={[styles.identity, cut ? beside : null]}>
         <Whisper label={value}>
           <Pressable
             accessibilityRole="button"
@@ -141,9 +151,10 @@ export function StatusRow({
             {mark.droop ? <View style={styles.pip} /> : null}
           </Pressable>
         </Whisper>
-        {location?.label && (
+        {location?.label && !narrow && (
           <Text
             numberOfLines={1}
+            accessibilityLabel={lone}
             maxFontSizeMultiplier={name ? MAX_SCALE.hero : undefined}
             style={styles.remote}
           >
