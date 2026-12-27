@@ -16,11 +16,14 @@ import { controllerScope } from './controllerWallet';
  *
  * Two entries are two writes, and the app can stop between them. So each
  * change is worked out as a list of writes, and their order is the rule: what
- * is kept is written before the write that opens it, what is forgotten goes
- * first, and a pairing that moves to the first entry is written there before
- * it leaves the second. A stop then leaves open what was open before, or,
- * where that was forgotten, a pairing that was not. A wallet that a stop left
- * in both entries counts once, as the first entry has it.
+ * is kept is written before the write that opens it, the phone's own wallet is
+ * opened before a pairing goes, and a pairing that moves to the first entry is
+ * written there before it leaves the second. A stop then leaves open what was
+ * open before or the phone's own wallet, never a paired one that nobody chose.
+ * A wallet that a stop left in both entries counts once, as the first has it.
+ *
+ * A write can also be refused, and on an iPhone that can take the entry with
+ * it, so it is put back before anything else is written (`changePairings`).
  */
 
 const service = 'com.chicory.wallet.pairings';
@@ -41,6 +44,8 @@ export interface StoredPairings {
   first: WalletLocation;
   /** Unset until the second entry has been read, and while it cannot be. */
   further?: FurtherPairings;
+  /** What puts back the entry whose write was refused last. */
+  torn?: PairingWrite[];
 }
 export type PairingWrite =
   | { first: WalletLocation }
@@ -50,16 +55,14 @@ export type PairingChange = (
   now: StoredPairings,
 ) => PairingWrite[] | Promise<PairingWrite[]>;
 
-/** Fails only if the store does. What is no list of pairings holds none. */
+/** Fails if the store does, or if what it holds is no list of pairings. */
 export async function loadFurtherPairings(): Promise<FurtherPairings> {
   const saved = await Keychain.getGenericPassword({ service });
   if (!saved) return { pairings: [] };
-  try {
-    const { open, pairings } = JSON.parse(saved.password);
-    if (Array.isArray(pairings))
-      return { open: typeof open === 'string' ? open : undefined, pairings };
-  } catch {}
-  return { pairings: [] };
+  const { open, pairings } = JSON.parse(saved.password);
+  if (!Array.isArray(pairings))
+    throw new Error('The paired wallets on this phone could not be read.');
+  return { open: typeof open === 'string' ? open : undefined, pairings };
 }
 
 async function saveFurtherPairings(value: FurtherPairings) {
@@ -210,10 +213,10 @@ export function forgetPairing(
   const { profile } = now.first;
   if (profile && !is(scope)(profile))
     return [
+      ...openPhone(now),
       ...(kept.length < all.length
         ? [writeFurther(now, open, kept.slice(1))]
         : []),
-      ...openPhone(now),
     ];
   // A stop can have left a copy of it in the second entry, which goes first.
   const copied = now.further?.pairings.some(p => isPairing(p) && is(scope)(p));
@@ -223,10 +226,32 @@ export function forgetPairing(
   ];
 }
 
+/** Forgets the further pairings, read or not, and leaves open what is open. */
+export const forgetFurther = (): PairingWrite[] => [
+  { further: { pairings: [] } },
+];
+
+/** Makes `writes`, with what puts an entry back at hand while it is replaced. */
+async function make(
+  stored: { current: StoredPairings },
+  writes: PairingWrite[],
+) {
+  for (const write of writes) {
+    const { first, further } = stored.current;
+    const torn = 'first' in write ? [{ first }] : further ? [{ further }] : [];
+    stored.current = { ...stored.current, torn };
+    if ('first' in write) await saveWalletLocation(write.first);
+    else await saveFurtherPairings(write.further);
+    stored.current = { ...after(stored.current, [write]), torn: undefined };
+  }
+}
+
 /**
  * Makes a change, reading the second entry first if that has not worked yet.
  * `stored` holds what has been written, so a change that fails halfway goes
- * on from there when it is tried again.
+ * on from there when it is tried again, and any other change does too: an
+ * iPhone replaces an entry by deleting it and adding the new one, so a write
+ * that was refused may have left nothing of it, and it is put back first.
  */
 export async function changePairings(
   stored: { current: StoredPairings },
@@ -236,9 +261,6 @@ export async function changePairings(
     const further = await loadFurtherPairings().catch(() => undefined);
     stored.current = { ...stored.current, further };
   }
-  for (const write of await change(stored.current)) {
-    if ('first' in write) await saveWalletLocation(write.first);
-    else await saveFurtherPairings(write.further);
-    stored.current = after(stored.current, [write]);
-  }
+  await make(stored, stored.current.torn ?? []);
+  await make(stored, await change(stored.current));
 }
