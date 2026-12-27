@@ -37,7 +37,8 @@ The wallet's primary node opens its channel and carries its payments. Settings >
 The phone can open wallets that run on an Umbrel beside its own. The README has [the steps to pair one](../README.md#pair-with-chicory-on-umbrel).
 
 - **Up to five, one pairing for each.** Pairing a wallet again replaces its key and keeps its private notes. With five, the scan asks you to forget one first.
-- **One tap to any of them.** Settings has a row for each, in the phone's own wallet and in every paired one. A single pairing reads "Open paired Umbrel wallet". Several go by name, with the network added where two would read the same, and then the start of the wallet's ID. The next launch opens the wallet that was open.
+- **One tap to any of them.** Settings has a row for each in the phone's own wallet, and for each of the others in a paired one. A single pairing reads "Open paired Umbrel wallet". Several go by name, with the network added where two would read the same, and then the start of the wallet's ID. Home, Send and Receive show the same name at the top.
+- **The next launch opens the wallet that was open.** If the phone cannot read which one that was, it opens the paired wallet that it can read, and says which one it is.
 - **Forget pairing** takes the open wallet's pairing off the phone, with its saved balance, notifications and private notes. The others stay, and the phone's own wallet opens.
 - **Payment notifications** work for one paired wallet at a time. Tapping one while another wallet is open leaves that wallet open.
 
