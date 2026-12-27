@@ -29,6 +29,7 @@ import { ToastProvider } from '../src/components/Toast';
 import { wakeAmbient } from '../src/motion/ambient';
 import { clearHeldRequests } from '../src/stage/heldRequests';
 import { colors } from '../src/theme';
+import { ASSETS } from './gallery/assets';
 import { Probe, perform, report } from './gallery/drive';
 import { GLYPHS } from './gallery/glyphs';
 import { PAYMENTS } from './gallery/payments';
@@ -38,7 +39,7 @@ import type { Take } from './gallery/shots';
 /** How long a state holds once its steps have brought it about. */
 export const DWELL_MS = 1200;
 
-export const SHOTS = [...GLYPHS, ...SCENES, ...PAYMENTS];
+export const SHOTS = [...GLYPHS, ...SCENES, ...PAYMENTS, ...ASSETS];
 
 export function Gallery() {
   const [cursor, setCursor] = useState({ index: 0, lap: 0 });
