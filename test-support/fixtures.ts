@@ -7,9 +7,12 @@
  * txids and addresses are shaped like the real thing but are not valid; they
  * are for drawing, not for paying.
  */
+import { assetMessage } from '@beignet/wallet-core';
 import type {
   Activity,
+  AssetBalance,
   AssetUnit,
+  Conversion,
   PaymentStatus,
   PrimariesPolicy,
   PrimaryStatus,
@@ -52,6 +55,36 @@ export function assetUnitOf(over: Partial<AssetUnit> = {}): AssetUnit {
   };
 }
 
+/** What a wallet holds of that asset: 1,745.80 of it, 45.80 of them set aside. */
+export function assetBalanceOf(over: Partial<AssetBalance> = {}): AssetBalance {
+  return {
+    totalUnits: '174580',
+    availableUnits: '170000',
+    receivableUnits: '50000',
+    sendablePayments: 20,
+    onChainUnits: '0',
+    ...over,
+  };
+}
+
+/** A switch of 50,000 sats to that asset, in `phase`. */
+export function conversionOf(
+  phase: Conversion['phase'],
+  over: Partial<Conversion> = {},
+): Conversion {
+  const confirming = { txid: hex(950), confirmations: 1, needed: 3 };
+  return {
+    id: hex(940, 32),
+    phase,
+    message: assetMessage(phase),
+    gives: { unit: null, sats: 50_000 },
+    gets: { unit: assetUnitOf(), units: '3210' },
+    feeSats: 420,
+    ...(phase === 'confirming' ? confirming : {}),
+    ...over,
+  };
+}
+
 export type Lfbw = NonNullable<WalletRecord['lfbw']>;
 
 /** A regtest wallet on this device, set up and running. */
@@ -79,6 +112,7 @@ export function snapshotOf({
   lfbw,
   primaries,
   primariesThresholdSat,
+  assets,
 }: {
   balance?: Partial<WalletSnapshot['balance']>;
   activity?: Activity[];
@@ -88,6 +122,11 @@ export function snapshotOf({
   /** The ranked primaries, when the engine ranks several; absent otherwise. */
   primaries?: PrimaryStatus[];
   primariesThresholdSat?: number | null;
+  /** What the snapshot says of assets; absent for a wallet that cannot hold one. */
+  assets?: Pick<
+    Partial<WalletSnapshot>,
+    'unit' | 'assetBalance' | 'assetError' | 'assetsOnChain' | 'conversion'
+  >;
 } = {}): WalletSnapshot {
   const record = walletOf(wallet);
   return {
@@ -122,6 +161,39 @@ export function snapshotOf({
     notes: [],
     updatedAt: NOW,
     demo: false,
+    ...assets,
+  };
+}
+
+/**
+ * The sats that lie under a wallet's units. Nothing may read one of them, not
+ * even for a render nobody sees, so reading one throws.
+ */
+const SEALED = new Proxy({} as WalletSnapshot['balance'], {
+  get(_balance, key) {
+    if (/Sats?$/.test(String(key))) {
+      throw new Error(`The sats under the units were read: ${String(key)}`);
+    }
+    return undefined;
+  },
+});
+
+/** A wallet that holds 1,745.80 USDT, or whatever `over.assets` says it holds. */
+export function inAssetOf(
+  over: Omit<NonNullable<Parameters<typeof snapshotOf>[0]>, 'balance'> = {},
+): WalletSnapshot {
+  return {
+    ...snapshotOf({
+      ...over,
+      wallet: { assets: true, ...over.wallet },
+      assets: {
+        unit: assetUnitOf(),
+        assetBalance: assetBalanceOf(),
+        conversion: null,
+        ...over.assets,
+      },
+    }),
+    balance: SEALED,
   };
 }
 

@@ -53,6 +53,13 @@ export const home = {
   receiveHint: 'Creates a request others can pay.',
   scan: 'Scan a payment request',
   scanHint: 'Opens the camera to read a QR code.',
+  /** Why the three are closed while the wallet holds an asset. */
+  cannotPay: (asset: string) =>
+    `This version of Chicory cannot send or receive ${
+      asset || 'this asset'
+    } yet.`,
+  /** What they do then, and the pill while the wallet switches. */
+  opensSettings: 'Opens Settings.',
   settings: 'Settings',
   close: 'Close',
   activity: 'Activity',
