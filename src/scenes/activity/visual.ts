@@ -1,4 +1,4 @@
-import type { Activity } from '@beignet/wallet-core';
+import type { Activity, ConversionSide } from '@beignet/wallet-core';
 import { isAsset } from '../../amount';
 import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
@@ -176,6 +176,29 @@ export function amountVisual(item: Activity): AmountVisual {
     return { tone: 'steam', weight: '400', sign, open, struck: false };
   }
   return { tone: 'cream', weight: '400', sign, open, struck: false };
+}
+
+/** An amount that nobody knows, nor what it is of. */
+const NOT_KNOWN: Amount = { unit: 'unknown', units: null };
+
+/** One side of a switch. Sats that are not known are not a number. */
+const sideOf = (side: ConversionSide | null): Amount =>
+  !side ? NOT_KNOWN : side.unit === null ? side.sats ?? NaN : side;
+
+/**
+ * What a payment moved, in the unit it was made in, which stays its own
+ * whatever the wallet holds now: sats, or units of an asset. A switch between
+ * the two got `amount` for what it `gave`, or has the one of them its records
+ * name. An asset's part is passed on as wallet-core gives it, so a row is not
+ * drawn again for an amount that is the same.
+ */
+export function amountsOf(item: Activity): { amount: Amount; gave?: Amount } {
+  const { asset, conversion } = item;
+  if (!conversion) return { amount: asset ?? item.amountSats };
+  const { gives, gets } = conversion;
+  return gives && gets
+    ? { amount: sideOf(gets), gave: sideOf(gives) }
+    : { amount: sideOf(gets ?? gives) };
 }
 
 /** A BTC amount's decimals, all of them, as the hero draws it. */

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { ReactNode } from 'react';
 import { Text } from 'react-native';
+import type { Amount } from '../amount';
 import { TEXT_SYMBOL_SCALE, amountIn } from '../theme';
 import type { Unit } from '../theme';
 
@@ -18,16 +19,19 @@ export function InlineSign({ prefix, size }: { prefix: string; size: number }) {
 /**
  * One amount inside a line of text set at `size`: `₿2,000` with the sign
  * set as `InlineSign` sets it, and otherwise the one run it always was,
- * `2,000 sats` or `0.00002000 BTC`.
+ * `2,000 sats` or `0.00002000 BTC`. An asset's is one run too, `12.50 USDT`,
+ * and its figures alone while nobody has named it.
  */
 export function inlineAmount(
-  sats: number,
+  sats: Amount,
   unit: Unit,
   symbol: boolean,
   size: number,
 ): ReactNode {
   const shown = amountIn(sats, unit, symbol);
-  if (!shown.prefix) return `${shown.value} ${shown.suffix}`;
+  if (!shown.prefix) {
+    return shown.suffix ? `${shown.value} ${shown.suffix}` : shown.value;
+  }
   return (
     <>
       <InlineSign prefix={shown.prefix} size={size} />

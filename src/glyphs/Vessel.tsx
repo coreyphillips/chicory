@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { GestureResponderEvent, LayoutChangeEvent } from 'react-native';
 import Reanimated, {
   FadeIn,
@@ -17,6 +17,8 @@ import type {
 } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import type { WalletRecord } from '@beignet/wallet-core';
+import { isAsset, isLess, isPositive, sameAmount, unitsText } from '../amount';
+import type { Amount } from '../amount';
 import { copy } from '../design/copy';
 import { GLYPHS, Glyph, strokeFor } from '../design/glyphs';
 import type { GlyphName, GlyphPart } from '../design/glyphs';
@@ -32,6 +34,7 @@ import { Unplugged } from '../scenes/send/LoopingGlyphs';
 import { usePaneActive } from '../stage/panes/Pane';
 import { radius, space, type as typography } from '../theme';
 import type { Unit } from '../theme';
+import { fitUnits } from './fitUnits';
 import { inlineAmount } from './InlineAmount';
 import { Whisper } from './Whisper';
 
@@ -59,15 +62,20 @@ import { Whisper } from './Whisper';
  * Why the money waits is said as well as drawn: the label reads the split,
  * the value names the wait, and a long press on the glyph whispers it
  * (REDESIGN.md rule 3).
+ *
+ * A balance in an asset is split the same way, exactly, and opened its
+ * figures are set as large as the pill has room for. `lfbw` is about bitcoin
+ * and says nothing of it.
  */
 export interface VesselProps {
-  availableSats: number;
-  pendingSats: number;
+  /** Sats, or an asset's units, as the other two are. */
+  availableSats: Amount;
+  pendingSats: Amount;
   /**
    * The whole balance. What it holds past what can be sent and what is
    * arriving is out of reach, once a reserve cannot explain it.
    */
-  totalSats?: number;
+  totalSats?: Amount;
   lfbw?: WalletRecord['lfbw'];
   /**
    * Whether the primary is connected. Only a disconnection says the money
@@ -160,8 +168,9 @@ const AWAY_TONES = {
 /** The pill's height, from nothing in flight to opened by a tap. */
 export const HEIGHTS = { hairline: 2, swollen: 8, open: 28 };
 const OPEN_MS = 3000;
-/** The size the opened vessel's figures are set at. */
+/** The size the opened vessel's figures are set at, and how far they grow. */
 const FIGURE_SIZE = typography.meta.fontSize;
+const FIGURE_SCALE = 1.4;
 /** A tap that travels further than this was a drag, not a tap. */
 const TAP_SLOP = 10;
 /** The pill is thin, so its touch area reaches the 48pt minimum around it. */
@@ -241,7 +250,7 @@ export function seedBob(t: number, k: number, count?: number): number {
   return Math.sin(2 * Math.PI * (t + k / seeds));
 }
 
-const RIPPLE_MS = 700;
+export const RIPPLE_MS = 700;
 
 /**
  * How long the pill keeps its split look once everything in flight has
@@ -256,12 +265,12 @@ export const CHANNELIZE_MS = 600;
  * into the channel: less arriving, and more that can be spent.
  */
 export function channelized(
-  before: { availableSats: number; pendingSats: number },
-  after: { availableSats: number; pendingSats: number },
+  before: { availableSats: Amount; pendingSats: Amount },
+  after: { availableSats: Amount; pendingSats: Amount },
 ): boolean {
   return (
-    after.pendingSats < before.pendingSats &&
-    after.availableSats > before.availableSats
+    isLess(after.pendingSats, before.pendingSats) &&
+    isLess(before.availableSats, after.availableSats)
   );
 }
 
@@ -586,6 +595,47 @@ function Seed({
   );
 }
 
+/**
+ * One of the opened pill's figures, `room` wide. An asset's steps down until
+ * it fits with its name.
+ */
+function Figure({
+  amount,
+  unit,
+  symbol,
+  room,
+}: {
+  amount: Amount;
+  unit: Unit;
+  symbol: boolean;
+  room: number;
+}) {
+  const { fontScale } = useWindowDimensions();
+  if (!isAsset(amount)) {
+    return (
+      <Text style={styles.figure} maxFontSizeMultiplier={FIGURE_SCALE}>
+        {inlineAmount(amount, unit, symbol, FIGURE_SIZE)}
+      </Text>
+    );
+  }
+  const text = unitsText(amount) ?? '-';
+  const { size, label } = fitUnits(text, amount.unit, {
+    figure: FIGURE_SIZE,
+    unit: FIGURE_SIZE,
+    room,
+    scale: Math.min(fontScale, FIGURE_SCALE),
+  });
+  return (
+    <Text
+      numberOfLines={1}
+      style={[styles.figure, { fontSize: size }]}
+      maxFontSizeMultiplier={FIGURE_SCALE}
+    >
+      {label ? `${text} ${label}` : text}
+    </Text>
+  );
+}
+
 export function Vessel({
   availableSats,
   pendingSats,
@@ -618,8 +668,8 @@ export function Vessel({
   });
   let now = channel;
   if (
-    channel.availableSats !== availableSats ||
-    channel.pendingSats !== pendingSats
+    !sameAmount(channel.availableSats, availableSats) ||
+    !sameAmount(channel.pendingSats, pendingSats)
   ) {
     const into =
       channel.visual.weight === 'swollen' &&
@@ -734,8 +784,7 @@ export function Vessel({
   useEffect(() => {
     const before = last.current;
     last.current = { availableSats, pendingSats };
-    const moved =
-      pendingSats < before.pendingSats && availableSats > before.availableSats;
+    const moved = channelized(before, last.current);
     if (!moved || masked || reduced) return;
     ripple.set(0);
     ripple.set(withTiming(1, { duration: RIPPLE_MS, easing: curves.enter }));
@@ -879,15 +928,19 @@ export function Vessel({
   // is out of reach first, then why the rest waits.
   const wait = masked ? null : vesselWords(visual);
   const reachWords =
-    masked || !away
+    masked || !isPositive(away)
       ? null
       : visual.reach === 'unplugged'
       ? copy.home.outOfReach
+      : isAsset(away)
+      ? copy.home.heldUnits
       : copy.home.heldBack;
   const words = [reachWords, wait].filter(Boolean).join(' ') || null;
   const tone = visual.tone === 'bloom' ? spendable : TONES[visual.tone];
-  const available = inlineAmount(availableSats, unit, symbol, FIGURE_SIZE);
-  const arriving = inlineAmount(pendingSats, unit, symbol, FIGURE_SIZE);
+  const arriving = isPositive(pendingSats);
+  // Opened, two figures share the pill between them.
+  const inside = width - 2 * space.sm;
+  const room = arriving ? (inside - space.sm) / 2 : inside;
   return (
     <View
       accessible
@@ -958,13 +1011,19 @@ export function Vessel({
               exiting={FIGURES_OUT}
               style={styles.figures}
             >
-              <Text style={styles.figure} maxFontSizeMultiplier={1.4}>
-                {available}
-              </Text>
-              {pendingSats > 0 ? (
-                <Text style={styles.figure} maxFontSizeMultiplier={1.4}>
-                  {arriving}
-                </Text>
+              <Figure
+                amount={availableSats}
+                unit={unit}
+                symbol={symbol}
+                room={room}
+              />
+              {arriving ? (
+                <Figure
+                  amount={pendingSats}
+                  unit={unit}
+                  symbol={symbol}
+                  room={room}
+                />
               ) : null}
             </Reanimated.View>
           ) : null}

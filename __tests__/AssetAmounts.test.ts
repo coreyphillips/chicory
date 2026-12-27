@@ -1,11 +1,16 @@
 import { DEMO_ASSETS } from '@beignet/wallet-core';
 import type { AssetUnit } from '@beignet/wallet-core';
 import {
+  beyond,
   isAsset,
+  isKnown,
+  isLess,
   isPositive,
+  sameAmount,
   unitLabel,
   unitName,
   unitsText,
+  weigh,
 } from '../src/amount';
 import type { Amount, AssetAmount } from '../src/amount';
 import { copy } from '../src/design/copy';
@@ -235,6 +240,14 @@ describe('the name of an asset', () => {
     expect(unitName(named(ticker))).toBe(said);
   });
 
+  test('with a letter that only looks like one of ours it is not drawn', () => {
+    // A Cyrillic es, and a Greek iota.
+    for (const ticker of ['USD\u{421}', 'PO\u{399}NTS']) {
+      expect(unitLabel(named(ticker))).toBe(drawn);
+      expect(unitName(named(ticker))).toBe(said);
+    }
+  });
+
   test('a long one is cut, and read out whole', () => {
     expect(unitLabel(named('LONGNAMES'))).toBe('LONGNAM…');
     expect(unitLabel(named('ABCDEFGHIJKLMNOP'))).toBe('ABCDEFG…');
@@ -447,5 +460,84 @@ describe('read out', () => {
     expect(copy.amount.fieldIn(usdt)).toBe('Amount in USDT');
     expect(copy.amount.fieldIn(null)).toBe(copy.amount.field);
     expect(copy.amount.field).toBe('Amount in sats');
+  });
+});
+
+/** One less than the most, which is the same number as it to JavaScript. */
+const ALMOST = '18446744073709551614';
+
+describe('counted against each other', () => {
+  const points = assetUnitOf({ assetId: 'ab'.repeat(32) });
+  const nobody = of(null, 'unknown');
+
+  test('an amount is known unless nobody says how much it is', () => {
+    expect(Number(MOST)).toBe(Number(ALMOST));
+    for (const amount of [0, 4_200, of('0'), of(MOST), of('1', whole)]) {
+      expect(isKnown(amount)).toBe(true);
+    }
+    // A string that is no whole number of units says nothing either.
+    for (const amount of [NaN, of(null), nobody, of('1.5'), of('-1')]) {
+      expect(isKnown(amount)).toBe(false);
+    }
+  });
+
+  test('two reads are the same when they say as much of the same thing', () => {
+    expect(sameAmount(of(MOST), { ...of(MOST), unit: assetUnitOf() })).toBe(
+      true,
+    );
+    expect(sameAmount(of(MOST), of(ALMOST))).toBe(false);
+    expect(sameAmount(of('1'), of('1', points))).toBe(false);
+    expect(sameAmount(of(null), of('0'))).toBe(false);
+    expect(sameAmount(of(null), of(null))).toBe(true);
+    expect(sameAmount(nobody, of(null))).toBe(false);
+    expect(sameAmount(0, of('0'))).toBe(false);
+    // Bitcoin's as `===` has it, and sats that are not known, which it has not.
+    expect(sameAmount(4_200, 4_200)).toBe(true);
+    expect(sameAmount(0, -0)).toBe(true);
+    expect(sameAmount(4_200, 4_201)).toBe(false);
+    expect(sameAmount(NaN, NaN)).toBe(true);
+    expect(sameAmount(NaN, 0)).toBe(false);
+  });
+
+  test('less is less by one unit, and of the same asset', () => {
+    expect(isLess(of(ALMOST), of(MOST))).toBe(true);
+    expect(isLess(of(MOST), of(ALMOST))).toBe(false);
+    expect(isLess(of(MOST), of(MOST))).toBe(false);
+    // Not as text, where 9 is more than 10.
+    expect(isLess(of('9'), of('10'))).toBe(true);
+    expect(isLess(of('1'), of('2', points))).toBe(false);
+    expect(isLess(of(null), of('2'))).toBe(false);
+    expect(isLess(of('2'), of(null))).toBe(false);
+    expect([isLess(1, 2), isLess(2, 1), isLess(NaN, 1)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test('what is left of an amount is exact, and never less than nothing', () => {
+    expect(beyond(of(MOST), [of(ALMOST), of('0')])).toEqual(of('1'));
+    expect(beyond(of('174580'), [of('150000'), of('24580')])).toEqual(of('0'));
+    expect(beyond(of('5'), [of('9'), of('0')])).toEqual(of('0'));
+    // A part that is not known leaves nobody knowing the rest.
+    expect(beyond(of('5'), [of(null), of('0')])).toEqual(of(null));
+    expect(beyond(of(null), [of('1')])).toEqual(of(null));
+    // Bitcoin's own 0 is as much of nothing.
+    expect(beyond(of('5'), [of('2'), 0])).toEqual(of('3'));
+    expect(beyond(of('5'), [of('2'), 1])).toEqual(of(null));
+  });
+
+  test('a split weighs its parts, and the least of them still counts', () => {
+    expect(weigh([of('1'), of('1')])).toEqual([500_000, 500_000]);
+    expect(weigh([of('3'), of('0'), of('1')])).toEqual([750_000, 0, 250_000]);
+    expect(weigh([of(ALMOST), of('1')])).toEqual([999_999, 1]);
+    expect(weigh([of('0'), of('0')])).toEqual([0, 0]);
+    expect(weigh([of('5'), of(null)])).toEqual([0, 0]);
+    expect(weigh([of('5'), nobody])).toEqual([0, 0]);
+  });
+
+  test('sats that are not known are said to be', () => {
+    expect(copy.amount.spoken(NaN)).toBe('an unknown amount of sats');
+    expect(copy.amount.spoken(0)).toBe('0 sats');
   });
 });

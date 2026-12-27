@@ -1,5 +1,5 @@
 import type { AssetUnit } from '@beignet/wallet-core';
-import { isAsset, unitName, unitsText } from '../../amount';
+import { isAsset, isKnown, unitName, unitsText } from '../../amount';
 import type { Amount } from '../../amount';
 import { number } from '../../theme';
 
@@ -17,7 +17,9 @@ export const sats = (value: number) => `${number(value)} sats`;
  * One that is not known says so, and never says 0.
  */
 export const spoken = (value: Amount): string => {
-  if (!isAsset(value)) return sats(value);
+  if (!isAsset(value)) {
+    return isKnown(value) ? sats(value) : 'an unknown amount of sats';
+  }
   const name = unitName(value.unit) || 'an asset';
   const figures = unitsText(value);
   return figures === null
@@ -46,6 +48,8 @@ export const amount = {
   any: 'Any amount',
   required: 'Amount required',
   fixed: 'Set by the payment request.',
+  /** The keypad's point, which only an asset with decimals has. */
+  point: 'Decimal point',
   overSpendable: 'More than can be sent right now. The rest is still arriving.',
   overTotal: 'More than this wallet holds.',
   overOfflineCap: (cap: number) =>

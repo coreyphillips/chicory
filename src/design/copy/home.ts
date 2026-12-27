@@ -42,6 +42,11 @@ export const home = {
    */
   heldBack:
     'Part of the balance cannot be sent right now. A channel keeps some in reserve, and a channel with another node needs that node online.',
+  /**
+   * The same of an asset, whose channel keeps none of it in reserve: a payment
+   * has set some aside, or the channel is held. The balance does not say which.
+   */
+  heldUnits: 'Part of the balance cannot be sent right now.',
   send: 'Send',
   sendHint: 'Paste or scan a payment request.',
   receive: 'Receive',

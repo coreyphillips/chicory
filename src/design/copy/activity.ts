@@ -7,6 +7,9 @@ export const activity = {
   sheet: 'Activity',
   row: (title: string, value: Amount, status: string) =>
     `${title}, ${spoken(value)}, ${status}`,
+  /** A switch between bitcoin and an asset: what it gave, and what it got. */
+  rowSwitch: (title: string, gave: Amount, got: Amount, status: string) =>
+    `${title}, ${spoken(gave)} for ${spoken(got)}, ${status}`,
   rowHidden: (title: string, status: string) =>
     `${title}, amount hidden, ${status}`,
   /** A request that lets the payer choose the amount. */
