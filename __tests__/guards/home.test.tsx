@@ -707,7 +707,7 @@ describe('the motion', () => {
     expect(miniLanding('none')).toBe(MINI_IN_ROW);
   });
 
-  test.each([320, 360, 411])(
+  test.each([320, 360, 390, 411])(
     'the strip of a page %s across is never wider than miniWidth says',
     width => {
       // "sats" at its 15pt, as large as text makes it there.
