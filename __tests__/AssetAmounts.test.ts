@@ -165,32 +165,80 @@ describe('the one face of an asset', () => {
 
 describe('the name of an asset', () => {
   const named = (ticker: string | null) => assetUnitOf({ ticker });
-  const { shortId } = usdt;
+  /** What stands in for a ticker: the sign or the word says it is no figure. */
+  const drawn = `#${usdt.shortId}`;
+  const said = `asset ${usdt.shortId}`;
 
   test.each([
     'USDT',
     'usdt',
     'POINTS',
-    'A',
     'US D',
     'USD.b',
     'USD\u{20AE}',
-    '\u{20AC}UR',
-    'CAF\u{C9}',
     'LONGNAME',
     // It holds one of bitcoin's words, and is another word.
     'SATURN',
     'SATSUMA',
     'BTCB',
+    'USD1',
+    'BNB',
   ])('%s is drawn as it is', ticker => {
     expect(unitLabel(named(ticker))).toBe(ticker);
     expect(unitName(named(ticker))).toBe(ticker);
   });
 
+  test.each([
+    ['an accent', 'CAF\u{C9}', 'CAFE'],
+    // As a failed payment's amount is.
+    ['a line through each letter', 'U\u{336}S\u{336}D\u{336}T\u{336}', 'USDT'],
+    ['marks piled on a letter', 'AB' + '\u{30D}'.repeat(14), 'AB'],
+    ['letters of another face', '\u{1D401}\u{1D401}', 'BB'],
+  ])('with %s it is drawn in its plain letters', (_, ticker, letters) => {
+    expect(unitLabel(named(ticker))).toBe(letters);
+    expect(unitName(named(ticker))).toBe(letters);
+  });
+
+  test.each([
+    'x 1000',
+    'X 000',
+    'x1000',
+    'E6',
+    'E+6',
+    'e-6',
+    'K',
+    'K$',
+    'A,000',
+    'USD 100',
+    'USD x1000',
+    'million',
+    'Thousands',
+    'MILLIONAIRE',
+    'Billion',
+    'trillion',
+    'hundred',
+    'percent',
+    'bn',
+    'BLN',
+    'mln',
+    'mn',
+    'MM',
+    'BTCS',
+    'mBTC',
+    'uBTC',
+    'bit',
+    'bits',
+    'ksat',
+    'ksats',
+  ])('%s would read as more of the figures, or as less bitcoin', ticker => {
+    expect(unitLabel(named(ticker))).toBe(drawn);
+    expect(unitName(named(ticker))).toBe(said);
+  });
+
   test('a long one is cut, and read out whole', () => {
     expect(unitLabel(named('LONGNAMES'))).toBe('LONGNAM…');
     expect(unitLabel(named('ABCDEFGHIJKLMNOP'))).toBe('ABCDEFG…');
-    // Not after a space, and never through one character of two halves.
+    // Not after a space.
     expect(unitLabel(named('ABCDEF GHI'))).toBe('ABCDEF…');
     expect(unitName(named('ABCDEFGHIJKLMNOP'))).toBe('ABCDEFGHIJKLMNOP');
   });
@@ -198,7 +246,9 @@ describe('the name of an asset', () => {
   test('where there is less room it is cut to that', () => {
     expect(unitLabel(named('POINTS'), 6)).toBe('POINTS');
     expect(unitLabel(named('POINTS'), 5)).toBe('POIN…');
-    expect(unitLabel(named('POINTS'), 2)).toBe('P…');
+    // One letter could pass for a large number, as K and M do.
+    expect(unitLabel(named('POINTS'), 3)).toBe('PO…');
+    expect(unitLabel(named('POINTS'), 2)).toBe('');
     // One letter's room says nothing about an asset.
     expect(unitLabel(named('POINTS'), 1)).toBe('');
     expect(unitLabel(named('POINTS'), 0)).toBe('');
@@ -208,13 +258,16 @@ describe('the name of an asset', () => {
 
   test('an asset without a ticker shows its short ID', () => {
     for (const none of [null, '', ' ']) {
-      expect(unitLabel(named(none))).toBe(shortId);
-      expect(unitName(named(none))).toBe(shortId);
+      expect(unitLabel(named(none))).toBe(drawn);
+      expect(unitName(named(none))).toBe(said);
     }
-    expect(unitLabel(named(null), 13)).toBe(shortId);
+    expect(unitLabel(named(null), 14)).toBe(drawn);
     // Cut, it is the start of the ID and no longer two of its ends.
-    expect(unitLabel(named(null), 12)).toBe(`${usdt.assetId.slice(0, 6)}…`);
-    expect(unitLabel(named(null), 5)).toBe(`${usdt.assetId.slice(0, 4)}…`);
+    expect(unitLabel(named(null), 13)).toBe(`#${usdt.assetId.slice(0, 6)}…`);
+    expect(unitLabel(named(null), 5)).toBe(`#${usdt.assetId.slice(0, 3)}…`);
+    expect(unitLabel(named(null), 3)).toBe(`#${usdt.assetId.slice(0, 1)}…`);
+    // The sign alone would name nothing.
+    expect(unitLabel(named(null), 2)).toBe('');
     expect(unitLabel(named(null), 1)).toBe('');
   });
 
@@ -222,7 +275,14 @@ describe('the name of an asset', () => {
     ['sats'],
     ['SATS'],
     ['BTC'],
+    ['XBT'],
+    ['sat'],
+    ['msat'],
+    ['msats'],
+    ['Satoshi'],
+    ['satoshis'],
     ['Bitcoin'],
+    ['bitcoins'],
     ['S.A.T.S'],
     ['my sats'],
     ['sats 2'],
@@ -237,14 +297,27 @@ describe('the name of an asset', () => {
     // Written from right to left it would trade places with the figures.
     ['U\u{5D0}\u{5D1}'],
   ])('%s would read as bitcoin, or be read as another', ticker => {
-    expect(unitLabel(named(ticker))).toBe(shortId);
-    expect(unitName(named(ticker))).toBe(shortId);
+    expect(unitLabel(named(ticker))).toBe(drawn);
+    expect(unitName(named(ticker))).toBe(said);
   });
 
   test('a word that is one of bitcoin only once it is cut is not drawn either', () => {
     expect(unitLabel(named('SATSUMA'))).toBe('SATSUMA');
-    expect(unitLabel(named('SATSUMA'), 5)).toBe(`${shortId.slice(0, 4)}…`);
-    expect(unitLabel(named('SATSUMA'), 4)).toBe(`${shortId.slice(0, 3)}…`);
+    expect(unitLabel(named('SATSUMA'), 5)).toBe(`${drawn.slice(0, 4)}…`);
+    expect(unitLabel(named('SATSUMA'), 4)).toBe(`${drawn.slice(0, 3)}…`);
+  });
+
+  test('nor is one that goes on with the figures once it is cut', () => {
+    // `BN…`, `MM…` and `K…` would.
+    for (const [ticker, room] of [
+      ['BNBX', 3],
+      ['MMTK', 3],
+    ] as const) {
+      expect(unitLabel(named(ticker))).toBe(ticker);
+      expect(unitLabel(named(ticker), room)).toBe(`${drawn.slice(0, 2)}…`);
+    }
+    expect(unitLabel(named('KUSD'), 3)).toBe('KU…');
+    expect(unitLabel(named('KUSD'), 2)).toBe('');
   });
 
   test('the demo assets show what they are called', () => {
@@ -314,7 +387,7 @@ describe('read out', () => {
       '18,446,744,073,709,551,615 USDT',
     );
     expect(copy.amount.spoken(of('1250', assetUnitOf({ ticker: null })))).toBe(
-      `12.50 ${usdt.shortId}`,
+      `12.50 asset ${usdt.shortId}`,
     );
     expect(copy.amount.spoken(4_200)).toBe('4,200 sats');
   });
@@ -358,7 +431,19 @@ describe('read out', () => {
     );
   });
 
+  test('the balance names its asset whole, and says when it is not known', () => {
+    expect(copy.home.totalBalance(long, 'sats')).toBe(
+      'Total balance 12.50 ABCDEFGHIJKLMNOP',
+    );
+    expect(copy.home.totalBalance(of(null), 'sats')).toBe(
+      'Total balance an unknown amount of USDT',
+    );
+  });
+
   test('the entry says what is keyed', () => {
+    expect(copy.amount.fieldIn(assetUnitOf({ ticker: 'sats' }))).toBe(
+      `Amount in asset ${usdt.shortId}`,
+    );
     expect(copy.amount.fieldIn(usdt)).toBe('Amount in USDT');
     expect(copy.amount.fieldIn(null)).toBe(copy.amount.field);
     expect(copy.amount.field).toBe('Amount in sats');

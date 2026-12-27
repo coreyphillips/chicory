@@ -50,6 +50,7 @@ export const isPositive = (amount: Amount): boolean =>
 const BITCOIN_SIGN = '₿';
 const BITCOIN_WORDS = new Set([
   'btc',
+  'btcs',
   'xbt',
   'bitcoin',
   'bitcoins',
@@ -59,6 +60,12 @@ const BITCOIN_WORDS = new Set([
   'satoshis',
   'msat',
   'msats',
+  'mbtc',
+  'ubtc',
+  'bit',
+  'bits',
+  'ksat',
+  'ksats',
 ]);
 
 /** Text without accents, and with the letters of other widths and faces plain. */
@@ -67,9 +74,7 @@ const plain = (text: string) =>
 
 /** Whether any word of `text` is one of bitcoin's, or all of its letters are. */
 function readsAsBitcoin(text: string): boolean {
-  const words = plain(text)
-    .toLowerCase()
-    .split(/[^a-z]+/);
+  const words = text.toLowerCase().split(/[^a-z]+/);
   return (
     text.includes(BITCOIN_SIGN) ||
     [...words, words.join('')].some(word => BITCOIN_WORDS.has(word))
@@ -83,11 +88,25 @@ function readsAsBitcoin(text: string): boolean {
  */
 const PLAIN = /^[\u{20}-\u{7E}\u{20A0}-\u{20CF}]+$/u;
 
-/** A ticker that may stand beside an amount, or null. */
-const usable = (ticker: string | null): string | null =>
-  ticker?.trim() && PLAIN.test(plain(ticker)) && !readsAsBitcoin(ticker)
-    ? ticker
-    : null;
+/**
+ * What would read as more of the figures before it: what does not begin with
+ * two letters, as `K`, `E6`, `E+6`, `K$` and `x 1000`, a figure after a space,
+ * as `USD 100`, and a word for a large number or a share.
+ */
+const GOES_ON =
+  /^(?![a-z]{2})|\s\S*\d|\b(?:hundred|thousand|million|billion|trillion|percent)|\b(?:m[mn]|mln|bl?n)\b/i;
+
+/** Whether `text`, in plain letters, would be read as something else. */
+const misleads = (text: string) => GOES_ON.test(text) || readsAsBitcoin(text);
+
+/**
+ * A ticker that may stand beside an amount, or null: in the plain letters that
+ * were checked, since marks over and through the letters come from outside too.
+ */
+function usable(ticker: string | null): string | null {
+  const text = plain(ticker ?? '').trim();
+  return PLAIN.test(text) && !misleads(text) ? text : null;
+}
 
 /** The first characters of `text` and an ellipsis, `most` in all, or nothing. */
 function cut(text: string, most: number): string {
@@ -100,12 +119,12 @@ function cut(text: string, most: number): string {
 
 /**
  * What an asset is called where it is read out: its ticker whole, or its short
- * ID when it has none that can stand beside an amount. Nothing when nobody has
- * named it.
+ * ID when it has none that can stand beside an amount, after a word that says
+ * the figures have ended. Nothing when nobody has named it.
  */
 export function unitName(unit: AssetUnit | 'unknown'): string {
   if (unit === 'unknown') return '';
-  return usable(unit.ticker) ?? unit.shortId;
+  return usable(unit.ticker) ?? `asset ${unit.shortId}`;
 }
 
 /**
@@ -117,8 +136,9 @@ const TICKER_MOST = 8;
 /**
  * What an asset is called beside its amount, in at most `room` characters. The
  * ticker is text that a stranger chose, so it is cut, and never drawn as a word
- * that is bitcoin's, not even one that the cut leaves. A short ID stands whole,
- * or as its start.
+ * that is bitcoin's or as more of the figures, not even as one that the cut
+ * leaves. A short ID stands whole, or as its start, after a sign that says where
+ * the figures end, since it can begin with six digits.
  */
 export function unitLabel(
   unit: AssetUnit | 'unknown',
@@ -126,8 +146,9 @@ export function unitLabel(
 ): string {
   if (unit === 'unknown') return '';
   const ticker = cut(usable(unit.ticker) ?? '', Math.min(TICKER_MOST, room));
-  if (ticker && !readsAsBitcoin(ticker)) return ticker;
-  const { shortId } = unit;
-  if (shortId.length <= room) return shortId;
-  return cut(shortId.replace(/….*$/u, '…'), room);
+  if (ticker && !misleads(ticker)) return ticker;
+  const id = `#${unit.shortId}`;
+  if (id.length <= room) return id;
+  // The sign alone would name nothing.
+  return room < 3 ? '' : cut(id.replace(/….*$/u, '…'), room);
 }

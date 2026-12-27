@@ -246,27 +246,6 @@ describe('shapes that are data', () => {
   });
 });
 
-// The app's TypeScript config leaves Node's types out (test-support/node),
-// so the linter comes in through a handle typed for what is asked of it.
-declare const require: (id: string) => unknown;
-interface LintMessage {
-  ruleId: string | null;
-  line: number;
-  column: number;
-}
-const { ESLint } = require('eslint') as {
-  ESLint: new (options: { cwd: string }) => {
-    lintText(
-      code: string,
-      options: { filePath: string },
-    ): Promise<{ messages: LintMessage[] }[]>;
-  };
-};
-
-/**
- * The lint that stops prose before it is drawn (REDESIGN.md rule 1), run
- * with the repo's own config over probes that stand where canvas code lives.
- */
 describe('the ticker of an asset', () => {
   /** What of `texts`, each drawn on its own, is not data. */
   const prose = async (texts: string[], data: string[], tickers?: string[]) =>
@@ -345,6 +324,27 @@ describe('the ticker of an asset', () => {
   });
 });
 
+// The app's TypeScript config leaves Node's types out (test-support/node),
+// so the linter comes in through a handle typed for what is asked of it.
+declare const require: (id: string) => unknown;
+interface LintMessage {
+  ruleId: string | null;
+  line: number;
+  column: number;
+}
+const { ESLint } = require('eslint') as {
+  ESLint: new (options: { cwd: string }) => {
+    lintText(
+      code: string,
+      options: { filePath: string },
+    ): Promise<{ messages: LintMessage[] }[]>;
+  };
+};
+
+/**
+ * The lint that stops prose before it is drawn (REDESIGN.md rule 1), run
+ * with the repo's own config over probes that stand where canvas code lives.
+ */
 describe('the visible copy lint', () => {
   const eslint = new ESLint({ cwd: ROOT });
   const RULE = 'no-restricted-syntax';
