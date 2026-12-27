@@ -89,17 +89,21 @@ function receiptChanges(listener: () => void) {
   return emitter?.addListener('ChicoryReceiptChanged', listener);
 }
 
-/** A receipt opened in phone mode must never carry navigation into a later wallet session. */
-export function useDiscardControllerReceiptTaps(scope: string | null) {
+/**
+ * A receipt tapped for a wallet that is not open must never carry navigation
+ * into a later session: `scopes` are the paired wallets that are not.
+ */
+export function useDiscardControllerReceiptTaps(scopes: readonly string[]) {
+  const closed = scopes.join();
   useEffect(() => {
-    if (!scope) return;
+    if (!closed) return;
     const bridge = NativeModules.ChicoryReceiptAlerts as
       | NativeReceiptAlerts
       | undefined;
     if (!bridge) return;
-    // Native read consumes only the tap belonging to this exact pairing.
+    // Native read consumes only the tap belonging to one exact pairing.
     const discard = () => {
-      bridge.read(scope).catch(() => {});
+      for (const scope of closed.split(',')) bridge.read(scope).catch(() => {});
     };
     const receipt = receiptChanges(discard);
     const foreground = AppState.addEventListener('change', state => {
@@ -110,7 +114,7 @@ export function useDiscardControllerReceiptTaps(scope: string | null) {
       receipt?.remove();
       foreground.remove();
     };
-  }, [scope]);
+  }, [closed]);
 }
 
 export function useControllerReceiptAlerts(options: Options) {

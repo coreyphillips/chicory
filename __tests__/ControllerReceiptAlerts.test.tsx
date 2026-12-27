@@ -332,30 +332,45 @@ it('hands a stored receipt tap to Activity once the paired session is available'
   expect(onOpenActivity).toHaveBeenCalledTimes(1);
 });
 
-it('consumes receipt taps in the selected phone wallet without changing the subscription', async () => {
+it('consumes the receipt taps of every wallet that is not open without changing the subscription', async () => {
   const os = Platform.OS;
   Platform.OS = 'android';
+  const other = 'host:regtest:other';
   try {
-    let pending = true;
-    bridge.read.mockImplementation(async () => {
-      const result = { ...snapshot, tap: pending };
-      pending = false;
-      return result;
-    });
-    function Phone({ paired }: { paired: string | null }) {
-      useDiscardControllerReceiptTaps(paired);
+    // Native code holds one tap, and gives it only to the wallet it is of.
+    let pending: string | undefined = other;
+    bridge.read.mockImplementation((async (of: string) => {
+      const tap = of === pending;
+      if (tap) pending = undefined;
+      return { ...snapshot, tap };
+    }) as never);
+    function Closed({ scopes }: { scopes: string[] }) {
+      useDiscardControllerReceiptTaps(scopes);
       return null;
     }
     await act(async () => {
-      root = create(<Phone paired={null} />);
+      root = create(<Closed scopes={[]} />);
     });
     expect(bridge.read).not.toHaveBeenCalled();
-    await act(async () => root.update(<Phone paired={scope} />));
-    expect(pending).toBe(false);
-    pending = true;
+    await act(async () => root.update(<Closed scopes={[scope, other]} />));
+    expect(pending).toBeUndefined();
+    pending = scope;
     await act(async () => DeviceEventEmitter.emit('ChicoryReceiptChanged'));
-    expect(pending).toBe(false);
-    expect(bridge.read.mock.calls).toEqual([[scope], [scope]]);
+    expect(pending).toBeUndefined();
+    expect(bridge.read.mock.calls).toEqual([
+      [scope],
+      [other],
+      [scope],
+      [other],
+    ]);
+    // The same wallets are not asked again, and one that opens is left alone.
+    await act(async () => root.update(<Closed scopes={[scope, other]} />));
+    expect(bridge.read).toHaveBeenCalledTimes(4);
+    pending = scope;
+    await act(async () => root.update(<Closed scopes={[other]} />));
+    await act(async () => DeviceEventEmitter.emit('ChicoryReceiptChanged'));
+    expect(pending).toBe(scope);
+    pending = undefined;
     expect(bridge.resume).not.toHaveBeenCalled();
     expect(bridge.disable).not.toHaveBeenCalled();
     await act(async () => root.update(<Probe selected={scope} />));

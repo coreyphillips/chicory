@@ -98,6 +98,27 @@ describe('the page', () => {
     ]);
   });
 
+  test('each wallet paired on an Umbrel has a row, above the one that scans another', () => {
+    const wallet = (over: Partial<HubShape>) =>
+      hubItems({ lead: false, drain: false, erase: true, ...over })
+        .filter(item => item.kind === 'row' && item.group === 'wallet')
+        .map(item => `${item.key} ${item.edge}`);
+    expect(wallet({ umbrel: true })).toEqual([
+      'recovery first',
+      'primary middle',
+      'network middle',
+      'umbrel last',
+    ]);
+    expect(wallet({ umbrel: true, pairings: ['a:b:c', 'a:b:d'] })).toEqual([
+      'recovery first',
+      'primary middle',
+      'network middle',
+      'pairing:a:b:c middle',
+      'pairing:a:b:d middle',
+      'umbrel last',
+    ]);
+  });
+
   test('payment alerts close the phone group where the phone can give them', () => {
     const phone = (alerts?: boolean) =>
       rowsOf('phone', { lead: false, drain: false, erase: true, alerts });

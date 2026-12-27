@@ -11,6 +11,7 @@ import { WhisperProvider } from '../glyphs/Whisper';
 import { Button } from '../components/ui';
 import { copy } from '../design/copy';
 import { WalletLocationContext } from '../components/WalletLocationContext';
+import type { PairedRow } from '../components/WalletLocationContext';
 import { WalletNotesProvider } from '../scenes/activity/WalletNotes';
 import { useAppActive } from '../scenes/home/useAppActive';
 import { controllerNotes } from '../services/controllerNotes';
@@ -61,6 +62,11 @@ interface Props {
   profile: ControllerProfile;
   choose: () => void;
   forget: () => Promise<void>;
+  /** Pairs another wallet, over this one. */
+  scan: () => void;
+  /** The wallets this phone is paired with, this one among them. */
+  pairings: readonly PairedRow[];
+  pairingOpen: boolean;
 }
 
 export function ControllerWallet(props: Props) {
@@ -95,6 +101,9 @@ function RemoteCanvas({
   transport,
   choose,
   forget,
+  scan,
+  pairings,
+  pairingOpen,
 }: Props & { transport: ControllerTransport }) {
   const stage = useStage();
   const { dispatch, responders, state } = stage;
@@ -253,7 +262,7 @@ function RemoteCanvas({
       openLink({ dispatch, responders }, request, source),
     [dispatch, responders],
   );
-  usePaymentLinks(live && !!status?.permissions?.spend, link);
+  usePaymentLinks(!pairingOpen && live && !!status?.permissions?.spend, link);
   const available =
     Platform.OS === 'ios'
       ? status?.notifications?.apns
@@ -307,6 +316,7 @@ function RemoteCanvas({
       ],
     );
   }
+  const others = pairings.filter(row => row.scope !== scope);
   const locationControls = (
     <>
       <View>
@@ -316,6 +326,28 @@ function RemoteCanvas({
             glyph="wallet"
             tone="steam"
             onPress={choose}
+            disabled={forgetting}
+          />
+        </HubItem>
+        {others.map(({ scope: other, label, open }) => (
+          <HubItem key={other} edge="middle" step={8}>
+            <Link
+              label={label}
+              glyph="wallet"
+              tone="steam"
+              inset
+              onPress={open}
+              disabled={forgetting}
+            />
+          </HubItem>
+        ))}
+        <HubItem edge="middle" step={8}>
+          <Link
+            label={copy.settings.scanUmbrel}
+            glyph="qr"
+            tone="steam"
+            inset
+            onPress={scan}
             disabled={forgetting}
           />
         </HubItem>
@@ -375,19 +407,25 @@ function RemoteCanvas({
       </ControllerPage>
     );
   }
+  // One of several says which it is, in the words of its row in Settings.
+  const own = others.length
+    ? pairings.find(row => row.scope === scope)?.name
+    : undefined;
+  const name = own ?? 'Umbrel';
   return (
     <WalletLocationContext.Provider
       value={{
         choose,
         settings,
         readOnly: !status?.permissions?.spend,
+        name: own,
         label: error
-          ? 'Umbrel offline'
+          ? `${name} offline`
           : !status
-          ? 'Connecting to Umbrel'
+          ? `Connecting to ${name}`
           : status.permissions?.spend
-          ? 'Umbrel'
-          : 'Umbrel · View and receive',
+          ? name
+          : `${name} · View and receive`,
       }}
     >
       <View style={styles.flex}>

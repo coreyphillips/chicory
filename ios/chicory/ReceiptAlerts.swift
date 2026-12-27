@@ -34,7 +34,11 @@ final class ReceiptNotificationDelegate: NSObject, UNUserNotificationCenterDeleg
   }
 
   func enable(_ selected: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
-    guard (scope == nil || scope == selected), requesting == nil else {
+    guard scope == nil || scope == selected else {
+      reject("SESSION", "Turn off payment notifications in your other paired wallet first.", nil)
+      return
+    }
+    guard requesting == nil else {
       reject("SESSION", "Finish the current notification setup first.", nil)
       return
     }

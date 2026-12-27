@@ -186,7 +186,7 @@ export function SettingsLayer({
             {location?.settings ?? (
               <SettingsScreen
                 onScanUmbrel={location?.choose}
-                onResumeUmbrel={location?.resumeUmbrel}
+                pairings={location?.pairings}
                 snapshot={snapshot}
                 client={client}
                 switchError={session.switchError}

@@ -260,7 +260,8 @@ test('Settings pairs directly, resumes Umbrel on launch and returns to the exist
     await act(async () => {
       button(tree, 'Settings').props.onPress();
     });
-    expect(button(tree, 'Scan Umbrel pairing code')).toBeUndefined();
+    // Another wallet can be paired beside the one that is.
+    expect(button(tree, 'Scan Umbrel pairing code')).toBeDefined();
     reachable = true;
     await act(async () => {
       button(tree, 'Open paired Umbrel wallet').props.onPress();

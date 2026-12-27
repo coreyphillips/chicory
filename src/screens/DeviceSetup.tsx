@@ -29,17 +29,23 @@ export function DeviceSetup({
     <View style={styles.root}>
       <Title>{copy.settings.network.title}</Title>
       {error ? <Note tone="error">{error}</Note> : null}
-      {location && (
+      {location?.pairings?.map(({ scope, label, open }) => (
         <Action
-          label={
-            location.resumeUmbrel
-              ? copy.settings.resumeUmbrel
-              : copy.settings.scanUmbrel
-          }
-          glyph={location.resumeUmbrel ? 'wallet' : 'qr'}
+          key={scope}
+          label={label}
+          glyph="wallet"
           tone="quiet"
           disabled={busy}
-          onPress={location.resumeUmbrel ?? location.choose}
+          onPress={open}
+        />
+      ))}
+      {location && (
+        <Action
+          label={copy.settings.scanUmbrel}
+          glyph="qr"
+          tone="quiet"
+          disabled={busy}
+          onPress={location.choose}
         />
       )}
       <Section>
