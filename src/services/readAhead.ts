@@ -1,3 +1,5 @@
+import { loadFurtherPairings } from './controllerPairings';
+import type { FurtherPairings } from './controllerPairings';
 import { loadWalletLocation } from './controllerSelection';
 import type { WalletLocation } from './controllerSelection';
 import { isLockEnabled } from './lock';
@@ -21,12 +23,19 @@ import type { WalletSession } from './session';
  * before its owner has unlocked it. And the phone's own wallet is not read
  * for an app that opens on an Umbrel's.
  *
+ * A phone paired with an Umbrel can be paired with further wallets
+ * (`controllerPairings`), which are read last: an app that opens on an
+ * Umbrel's has to know which one is open, and the phone's own wallet does not
+ * wait for them.
+ *
  * Each answer is given out once. Whoever asks again, a remounted gate or a
  * retry, reads the store afresh, so nothing here can go stale.
  */
 interface Ahead {
   lock: Promise<boolean>;
   location: Promise<WalletLocation>;
+  /** Unset if they could not be read, which never keeps the app from opening. */
+  further: Promise<FurtherPairings | undefined>;
   session: Promise<WalletSession | null>;
   networks: Promise<NetworkPreferences>;
 }
@@ -42,6 +51,8 @@ function keep<K extends keyof Ahead>(name: K, read: Ahead[K]) {
   );
 }
 
+const readFurther = () => loadFurtherPairings().catch(() => undefined);
+
 /** Starts the reads. Only index.js calls it, before it loads the app. */
 export function readAhead(): void {
   keep('lock', isLockEnabled());
@@ -49,9 +60,12 @@ export function readAhead(): void {
     .lock!.then(async on => {
       if (on) return;
       keep('location', loadWalletLocation());
-      if ((await ahead.location!).mode !== 'phone') return;
-      keep('session', loadWalletSession());
-      keep('networks', loadNetworkPreferences());
+      const { mode, profile } = await ahead.location!;
+      if (mode === 'phone') {
+        keep('session', loadWalletSession());
+        keep('networks', loadNetworkPreferences());
+      }
+      if (profile) keep('further', readFurther());
     })
     .catch(() => {});
 }
@@ -64,5 +78,6 @@ function take<K extends keyof Ahead>(name: K, read: () => Ahead[K]): Ahead[K] {
 
 export const takeLock = () => take('lock', isLockEnabled);
 export const takeLocation = () => take('location', loadWalletLocation);
+export const takeFurther = () => take('further', readFurther);
 export const takeSession = () => take('session', loadWalletSession);
 export const takeNetworks = () => take('networks', loadNetworkPreferences);
