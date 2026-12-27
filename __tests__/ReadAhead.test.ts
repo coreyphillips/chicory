@@ -1,6 +1,7 @@
 import * as Keychain from 'react-native-keychain';
 import {
   readAhead,
+  takeFurther,
   takeLocation,
   takeLock,
   takeNetworks,
@@ -11,8 +12,19 @@ import {
 
 const LOCK = 'com.beignet.wallet.lock';
 const LOCATION = 'com.chicory.wallet.location';
+const FURTHER = 'com.chicory.wallet.pairings';
 const SESSION = 'com.beignet.wallet.last-session';
 const NETWORKS = 'com.beignet.wallet.network-profiles';
+
+const profile = {
+  host: 'a'.repeat(64),
+  relay: 'https://relay.example',
+  walletId: 'umbrel01',
+  network: 'regtest',
+  name: 'Kitchen wallet',
+  deviceSecret: 'Z'.repeat(43) + '=',
+};
+const further = { open: 'wallet', pairings: [profile] };
 
 let store: Map<string, string>;
 const asked = () =>
@@ -44,6 +56,7 @@ afterEach(async () => {
   await Promise.allSettled([
     takeLock(),
     takeLocation(),
+    takeFurther(),
     takeSession(),
     takeNetworks(),
   ]);
@@ -81,4 +94,42 @@ test("the phone's wallet is not read for an app that opens on an Umbrel's, nor a
   await expect(takeLocation()).rejects.toThrow();
   store.delete(LOCATION);
   expect(await takeLocation()).toEqual({ mode: 'phone' });
+});
+
+test("the phone's wallet has its further pairings asked for last, so that nothing it opens with waits for them", async () => {
+  store.set(LOCATION, JSON.stringify({ mode: 'phone', profile }));
+  store.set(FURTHER, JSON.stringify(further));
+  readAhead();
+  await settle();
+  expect(asked()).toEqual([LOCK, LOCATION, SESSION, NETWORKS, FURTHER]);
+  expect(await takeFurther()).toEqual(further);
+  expect(asked()).toHaveLength(5);
+});
+
+test("an app that opens on an Umbrel's reads which one, and nothing of the phone's wallet", async () => {
+  store.set(LOCATION, JSON.stringify({ mode: 'umbrel', profile }));
+  store.set(FURTHER, JSON.stringify(further));
+  readAhead();
+  await settle();
+  expect(asked()).toEqual([LOCK, LOCATION, FURTHER]);
+  // What asks only where the wallet is hears of the first entry alone.
+  expect(await takeLocation()).toEqual({ mode: 'umbrel', profile });
+  expect(await takeFurther()).toEqual(further);
+  expect(asked()).toHaveLength(3);
+});
+
+test('further pairings that cannot be read are no failure, and are read afresh when asked again', async () => {
+  store.set(LOCATION, JSON.stringify({ mode: 'umbrel', profile }));
+  store.set(FURTHER, JSON.stringify(further));
+  const works = jest.mocked(Keychain.getGenericPassword);
+  const answer = works.getMockImplementation()!;
+  works.mockImplementation(async options => {
+    if (options?.service === FURTHER) throw new Error('The store failed.');
+    return answer(options);
+  });
+  readAhead();
+  await settle();
+  expect(await takeFurther()).toBeUndefined();
+  works.mockImplementation(answer);
+  expect(await takeFurther()).toEqual(further);
 });

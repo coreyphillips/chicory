@@ -84,6 +84,9 @@ test('paired Settings polls quietly, ages a pending read on the phone clock, and
               profile={profile}
               choose={jest.fn()}
               forget={jest.fn()}
+              scan={jest.fn()}
+              pairings={[]}
+              pairingOpen={false}
             />
           </SafeAreaProvider>
         </GestureHandlerRootView>,
@@ -155,6 +158,9 @@ test('cold reconnect shows the wallet skeleton and keeps management under Settin
               profile={profile}
               choose={jest.fn()}
               forget={jest.fn()}
+              scan={jest.fn()}
+              pairings={[]}
+              pairingOpen={false}
             />
           </SafeAreaProvider>
         </GestureHandlerRootView>,
@@ -273,6 +279,9 @@ test('cached overview is scoped, read-only and erased on revocation; Settings ca
               profile={paired}
               choose={jest.fn()}
               forget={forget}
+              scan={jest.fn()}
+              pairings={[]}
+              pairingOpen={false}
             />
           </SafeAreaProvider>
         </GestureHandlerRootView>,
