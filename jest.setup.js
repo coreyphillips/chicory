@@ -1,4 +1,15 @@
 /* eslint-env jest */
+// The app installs the phone's generator on `crypto` in place, and under Jest
+// that is one object for every test file of a worker, and for Babel, whose Flow
+// parser draws from it as it starts. After a file that opened a wallet, the
+// next could then fail to load a module that was not cached yet. So each file
+// has a `crypto` of its own to change.
+const { crypto } = global;
+global.crypto = {
+  subtle: crypto.subtle,
+  randomUUID: () => crypto.randomUUID(),
+  getRandomValues: array => crypto.getRandomValues(array),
+};
 jest.mock('react-native-keychain', () => ({
   getGenericPassword: jest.fn().mockResolvedValue(false),
   getAllGenericPasswordServices: jest.fn().mockResolvedValue([]),
