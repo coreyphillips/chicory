@@ -421,7 +421,7 @@ Semantic names are defined in `src/design/haptics.ts` on top of `services/haptic
 
 - **Cells.**
   - Each cell is a clipped column holding "0..9,0".
-  - A cell is exactly one line box of its figures tall, its line height in whole pixels rounded up, as Android sets a line (`cellHeight`), and the figures carry no font padding (`includeFontPadding: false`, `textAlignVertical: 'center'`), so nothing of the digits above and below shows in it.
+  - A cell is exactly one line box of its figures tall, its line height in whole pixels rounded up, as Android sets a line (`cellHeight`), and the figures carry no font padding (`includeFontPadding: false`), so nothing of the digits above and below shows in it. A figure stands at the top of its cell (`textAlignVertical: 'top'`), where a comma's, a dot's and the unit's baseline are counted from, since from Android 14 a large text size grows a cell by more than the line of a big figure.
   - Cells are keyed by place value from the right.
   - Separator cells are .30em wide.
   - BTC always shows 8 decimals, with trailing zeros in dust.
