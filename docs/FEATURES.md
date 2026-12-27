@@ -32,6 +32,15 @@ The wallet's primary node opens its channel and carries its payments. Settings >
 - **An Iroh link**, experimental, as a Beignet Umbrel node gives it in a URI or QR, with an optional Tor fallback to the same node key. Its native bindings raise the iOS minimum to 17.5. See [Iroh links](IROH.md) for privacy details, dependency pins, the simulator payment check and what is left to qualify on devices.
 - **A Porch link**, from a node behind a Porch relay (Beignet 0.39.0 and later), of the form `<node key>@wss://<relay>/v1/p/<route id>`. It can be pasted or scanned, needs Native networking and takes no Tor fallback. The relay sees the phone's IP address and when it connects, but not what is sent, and the node does not see the phone's IP address. See [Porch links](PORCH.md) for what the app accepts, who sees what, and what is still to be run on a device.
 
+## Paired Umbrel wallets
+
+The phone can open wallets that run on an Umbrel beside its own. The README has [the steps to pair one](../README.md#pair-with-chicory-on-umbrel).
+
+- **Up to five, one pairing for each.** Pairing a wallet again replaces its key and keeps its private notes. With five, the scan asks you to forget one first.
+- **One tap to any of them.** Settings has a row for each, in the phone's own wallet and in every paired one. A single pairing reads "Open paired Umbrel wallet". Several go by name, with the network added where two would read the same, and then the start of the wallet's ID. The next launch opens the wallet that was open.
+- **Forget pairing** takes the open wallet's pairing off the phone, with its saved balance, notifications and private notes. The others stay, and the phone's own wallet opens.
+- **Payment notifications** work for one paired wallet at a time. Tapping one while another wallet is open leaves that wallet open.
+
 ## Amounts and the balance
 
 - **Sats first.** The balance shows sats after the bitcoin sign, `₿2,000`, as [BIP 177](https://github.com/bitcoin/bips/blob/master/bip-0177.mediawiki) writes it. Tap it to roll to BTC, then to `2,000 sats`, and back to `₿`. The app keeps the one you last chose. A screen reader hears sats on both whole-number views.

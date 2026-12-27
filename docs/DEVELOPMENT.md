@@ -131,7 +131,7 @@ The store listing lives in `fastlane/metadata/android/en-US`, which IzzyOnDroid 
 
 ## Incoming payment notifications from Umbrel
 
-Pair the phone with the Umbrel wallet, then open its Settings in Chicory and enable incoming payment notifications. The host needs an enabled delivery provider. With the Umbrel wallet selected, the alert opens Activity after unlock and pairing verification. With the phone wallet selected, tapping an alert leaves that wallet open and clears the receipt tap. Activity loads from Umbrel over iroh. The default notification announces that a payment arrived. On Android, the paired phone can opt in to encrypted receipt previews showing the amount, payment type and count. Chicory for Umbrel 0.1.8 supplies the display format selected on the Umbrel balance. For a 1,000-sat payment, the three forms are `₿1,000`, `1,000 sats` and `0.00001 BTC`. The push service can see timing and the delivery address. The phone decrypts and formats the preview locally.
+Pair the phone with the Umbrel wallet, then open its Settings in Chicory and enable incoming payment notifications. One paired wallet at a time can have them. The host needs an enabled delivery provider. With the Umbrel wallet selected, the alert opens Activity after unlock and pairing verification. With the phone wallet or another paired wallet selected, tapping an alert leaves that wallet open and clears the receipt tap. Activity loads from Umbrel over iroh. The default notification announces that a payment arrived. On Android, the paired phone can opt in to encrypted receipt previews showing the amount, payment type and count. Chicory for Umbrel 0.1.8 supplies the display format selected on the Umbrel balance. For a 1,000-sat payment, the three forms are `₿1,000`, `1,000 sats` and `0.00001 BTC`. The push service can see timing and the delivery address. The phone decrypts and formats the preview locally.
 
 On iOS, enable Push Notifications for the app identifier and sign the app with a matching provisioning profile. The app target sets `CHICORY_APS_ENVIRONMENT` to `development` for Debug and `production` for Release. Override the value when the signing profile uses a different environment. The sender needs credentials authorized for the bundle identifier and matching APNs environment. Keep provider signing keys on the sender. [Apple registration guide](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns)
 
@@ -142,7 +142,7 @@ Delivery depends on the phone's notification settings, connectivity and the prov
 Run the notification checks from the repository root.
 
 ```sh
-npm test -- --runInBand __tests__/ControllerReceiptAlerts.test.tsx __tests__/NativeTap.test.ts
+npm test -- --runInBand __tests__/ControllerReceiptAlerts.test.tsx __tests__/NativeReceipts.test.ts __tests__/NativeTap.test.ts
 (cd android && ./gradlew :app:testDebugUnitTest --tests com.chicory.ReceiptPushServiceTest)
 swiftc ios/chicory/ReceiptTap.swift native-tests/receipt-alerts/main.swift -o /tmp/chicory-receipt-tap-test
 /tmp/chicory-receipt-tap-test
