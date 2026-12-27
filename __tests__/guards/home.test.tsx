@@ -22,7 +22,12 @@ import { copy } from '../../src/design/copy';
 import { haptics } from '../../src/design/haptics';
 import { gradients } from '../../src/design/palette';
 import { Bloom, PETALS, pulledPetal } from '../../src/glyphs/Bloom';
-import { HERO_SIZES, Odometer, unitScaleFor } from '../../src/glyphs/Odometer';
+import {
+  HERO_SIZES,
+  MAX_SCALE,
+  Odometer,
+  unitScaleFor,
+} from '../../src/glyphs/Odometer';
 import { Vessel } from '../../src/glyphs/Vessel';
 import { barFor } from '../../src/scenes/activity/sheet';
 import { ActionCircle } from '../../src/scenes/home/ActionCircle';
@@ -705,8 +710,8 @@ describe('the motion', () => {
   test.each([320, 360, 411])(
     'the strip of a page %s across is never wider than miniWidth says',
     width => {
-      // "sats" at its 15pt and the hero's largest text, 1.2.
-      const unit = 4 * 0.62 * 15 * 1.2;
+      // "sats" at its 15pt, as large as text makes it there.
+      const unit = 4 * 0.62 * 15 * MAX_SCALE.hero;
       for (const size of HERO_SIZES) {
         const grown = unit * HERO_MINI * (unitScaleFor(HERO_MINI, size) - 1);
         const drawn = HERO_MINI * (width - 2 * space.xl) + grown;

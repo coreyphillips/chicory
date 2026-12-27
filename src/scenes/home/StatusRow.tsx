@@ -15,6 +15,7 @@ import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
 import { Bloom } from '../../glyphs/Bloom';
 import type { BloomEvent } from '../../glyphs/Bloom';
+import { MAX_SCALE } from '../../glyphs/Odometer';
 import { PulseDot } from '../../glyphs/PulseDot';
 import { Whisper } from '../../glyphs/Whisper';
 import { riseIn } from '../../motion/presets';
@@ -98,7 +99,7 @@ export function StatusRow({
   }, [session]);
   // Under the sheet's compact stop the balance rests in the middle of this
   // row, so there the name of one of several wallets stands alone, cut
-  // before the balance.
+  // before the balance and grown no more than it is.
   const name =
     SCENE_LAYOUT[shown].seam === 'compact' ? location?.name : undefined;
   const beside = { maxWidth: (width - miniWidth(width)) / 2 - EDGE - space.xs };
@@ -141,7 +142,11 @@ export function StatusRow({
           </Pressable>
         </Whisper>
         {location?.label && (
-          <Text numberOfLines={1} style={styles.remote}>
+          <Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={name ? MAX_SCALE.hero : undefined}
+            style={styles.remote}
+          >
             {name ?? location.label}
           </Text>
         )}

@@ -18,6 +18,7 @@ import type { WalletSnapshot } from '@beignet/wallet-core';
 import App from '../App';
 import { Scanner } from '../src/components/Scanner';
 import * as Embedded from '../src/embedded/client';
+import { MAX_SCALE } from '../src/glyphs/Odometer';
 import { miniWidth } from '../src/scenes/home/motion';
 import { StatusRow } from '../src/scenes/home/StatusRow';
 import { LockScreen } from '../src/scenes/phases/Locked';
@@ -141,11 +142,12 @@ const rows = () => [
   ),
 ];
 /** What Home's status row says of the wallet that is open. */
-const said = () =>
+const labels = () =>
   tree!.root
     .findByType(StatusRow)
     .findAllByType(Text)
-    .map(node => node.props.children);
+    .map(node => node.props);
+const said = () => labels().map(props => props.children);
 /** Where the row's left part, the label its last, has to end, if anywhere. */
 const ends = () => {
   const [row, identity] = tree!.root
@@ -470,6 +472,8 @@ test.each<[string, ControllerProfile[], string | undefined]>([
     const { width } = Dimensions.get('window');
     if (name) expect(ends()).toBeLessThan((width - miniWidth(width)) / 2);
     else expect(ends()).toBeUndefined();
+    // Nor does large text make it larger than the balance it is beside.
+    expect(labels()[0].maxFontSizeMultiplier).toBe(name && MAX_SCALE.hero);
 
     await tap('Close');
     expect(said()).toEqual(home);

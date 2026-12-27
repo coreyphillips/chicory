@@ -613,7 +613,7 @@ const HERO_AT: Record<number, TextStyle> = Object.fromEntries(
 );
 
 /** Big figures stop growing sooner, so they never outrun the screen. */
-const MAX_SCALE: Record<OdometerVariant, number> = {
+export const MAX_SCALE: Record<OdometerVariant, number> = {
   hero: 1.2,
   amount: 1.2,
   amountDetail: 1.2,
