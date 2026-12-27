@@ -34,6 +34,7 @@ export type HubRow =
   | 'fileBackup'
   | 'primary'
   | 'network'
+  | PairingRow
   | 'umbrel'
   | 'applock'
   | 'haptics'
@@ -42,6 +43,10 @@ export type HubRow =
   | 'empty'
   | 'erase'
   | 'diagnostics';
+
+/** The row that opens a wallet on an Umbrel, by the wallet's scope. */
+export type PairingRow = `pairing:${string}`;
+export const pairingRow = (scope: string): PairingRow => `pairing:${scope}`;
 
 /** The groups the rows are gathered in, each under a header of its own. */
 export type HubGroup = 'wallet' | 'phone' | 'funds' | 'help';
@@ -84,6 +89,9 @@ export interface HubShape {
   channelRecovery?: boolean;
   /** The phone exposes passphrase-encrypted .chicory file backup via OS Files. */
   fileBackup?: boolean;
+  /** The wallets on an Umbrel the phone is paired with, by scope. */
+  pairings?: readonly string[];
+  /** The phone can be paired with a wallet on an Umbrel. */
   umbrel?: boolean;
   /** This phone can say a payment arrived while another app is in front. */
   alerts?: boolean;
@@ -118,6 +126,7 @@ export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
         ...(shape.fileBackup ? (['fileBackup'] as const) : []),
         'primary',
         'network',
+        ...(shape.pairings ?? []).map(pairingRow),
         ...(shape.umbrel ? (['umbrel'] as const) : []),
       ];
     case 'phone':

@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -34,12 +35,27 @@ import {
   controllerScope,
   controllerStatus,
 } from '../../services/controllerWallet';
-import { saveWalletLocation } from '../../services/controllerSelection';
-import { takeLocation } from '../../services/readAhead';
+import {
+  MAX_PAIRINGS,
+  PAIRINGS_FULL,
+  addPairing,
+  changePairings,
+  chosenPairing,
+  forgetPairing,
+  openPairing,
+  openPhone,
+  pairingsOf,
+  replaceLocation,
+} from '../../services/controllerPairings';
 import type {
-  ControllerProfile,
-  WalletLocation,
-} from '../../services/controllerSelection';
+  PairingChange,
+  StoredPairings,
+} from '../../services/controllerPairings';
+import { clearControllerSnapshot } from '../../services/controllerSnapshot';
+import { takeFurther, takeLocation } from '../../services/readAhead';
+import type { ControllerProfile } from '../../services/controllerSelection';
+import type { PairedRow } from '../../components/WalletLocationContext';
+import { pairingLabels } from './pairingLabels';
 import { useAppLock } from '../../services/useAppLock';
 import { colors, space, type } from '../../theme';
 
@@ -260,6 +276,16 @@ export function Pairing({
   );
 }
 
+/** What the gate draws of what is stored. */
+interface Shown {
+  mode: 'phone' | 'umbrel';
+  pairings: ControllerProfile[];
+  /** The paired wallet that is open; unset while the phone's own is. */
+  open?: ControllerProfile;
+  /** Counts the changes, so that each opens its wallet afresh. */
+  turn: number;
+}
+
 export function WalletLocationGate({
   phone,
   umbrel,
@@ -267,18 +293,22 @@ export function WalletLocationGate({
   phone: (
     scan: () => void,
     lock: ReturnType<typeof useAppLock>,
-    resumeUmbrel: (() => void) | undefined,
+    pairings: readonly PairedRow[],
     pairingOpen: boolean,
   ) => React.ReactNode;
   umbrel: (
     profile: ControllerProfile,
     usePhone: () => void,
     forget: () => Promise<void>,
+    scan: () => void,
+    pairings: readonly PairedRow[],
+    pairingOpen: boolean,
   ) => React.ReactNode;
 }) {
   const lock = useAppLock();
   const launch = useContext(PaymentLaunchContext);
-  const [saved, setSaved] = useState<WalletLocation | null>(null);
+  const stored = useRef<StoredPairings>({ first: { mode: 'phone' } });
+  const [saved, setSaved] = useState<Shown | null>(null);
   const [scanning, setScanning] = useState(false);
   const [invite, setInvite] = useState<{
     invitation: ControllerInvitation;
@@ -289,51 +319,112 @@ export function WalletLocationGate({
   const saving = useRef(false);
   const blocked = lock.checking || lock.locked;
   useDiscardControllerReceiptTaps(
-    saved?.mode === 'phone' && saved.profile
-      ? controllerScope(saved.profile)
-      : null,
+    (saved?.pairings ?? []).filter(p => p !== saved?.open).map(controllerScope),
   );
+
+  /** Opens the wallet that is stored as the open one. */
+  const show = useCallback(() => {
+    const now = stored.current;
+    const { mode } = now.first;
+    setSaved(was => ({
+      mode,
+      pairings: pairingsOf(now),
+      open: mode === 'umbrel' ? chosenPairing(now) : undefined,
+      turn: (was?.turn ?? 0) + 1,
+    }));
+  }, []);
+  /** Lists the pairings that are stored, and leaves open what is open. */
+  const relist = useCallback(() => {
+    const pairings = pairingsOf(stored.current);
+    setSaved(was => was && { ...was, pairings });
+  }, []);
 
   useEffect(() => {
     if (blocked || saved) return;
     let active = true;
-    takeLocation()
-      .then(location => {
-        if (active) {
-          setSaved(location);
-          setError('');
-        }
-      })
-      .catch(e => {
-        if (active) setError(problem(e));
-      });
+    const load = async () => {
+      const first = await takeLocation();
+      // Which paired wallet is open is in the second entry.
+      const further = first.mode === 'umbrel' ? await takeFurther() : undefined;
+      if (!active) return;
+      stored.current = { first, further };
+      show();
+      setError('');
+    };
+    load().catch(e => {
+      if (active) setError(problem(e));
+    });
     return () => {
       active = false;
     };
-  }, [blocked, saved, reload]);
+  }, [blocked, saved, reload, show]);
+  // The phone's own wallet does not wait for the further pairings. Its
+  // Settings lists them once they are read.
+  useEffect(() => {
+    if (saved?.mode !== 'phone' || !saved.pairings.length) return;
+    if (stored.current.further) return;
+    let active = true;
+    takeFurther().then(further => {
+      // A change made meanwhile has read them itself, and may have changed them.
+      if (!active || !further || stored.current.further) return;
+      stored.current = { ...stored.current, further };
+      relist();
+    });
+    return () => {
+      active = false;
+    };
+  }, [saved, relist]);
 
-  const select = useCallback(
-    async (value: WalletLocation) => {
+  const change = useCallback(
+    async (writes: PairingChange) => {
       if (saving.current)
         throw new Error('A wallet change is already in progress.');
       saving.current = true;
       if (launch) launch.current = true;
       try {
-        await saveWalletLocation(value);
-        setSaved(value);
+        await changePairings(stored, writes);
+        show();
         setInvite(undefined);
         setScanning(false);
         setError('');
+      } catch (e) {
+        relist();
+        throw e;
       } finally {
         saving.current = false;
       }
     },
-    [launch],
+    [launch, show, relist],
   );
   const approve = useCallback(
-    (profile: ControllerProfile) => select({ mode: 'umbrel', profile }),
-    [select],
+    (profile: ControllerProfile) =>
+      change(async now => {
+        const writes = addPairing(now, profile);
+        // The new key keeps the private notes, which the cached overview is
+        // filed under, and two enrollment keys never share one.
+        const scope = controllerScope(profile);
+        const earlier = pairingsOf(now).find(p => controllerScope(p) === scope);
+        if (earlier) await clearControllerSnapshot(earlier);
+        return writes;
+      }),
+    [change],
   );
+  const pairings = saved?.pairings;
+  const rows = useMemo(() => {
+    const labels = pairingLabels(pairings ?? []);
+    return (pairings ?? []).map((p, index): PairedRow => {
+      const scope = controllerScope(p);
+      return {
+        scope,
+        label: labels[index],
+        open: () => {
+          change(now => openPairing(now, scope)).catch(e =>
+            Alert.alert('Could not open Umbrel wallet', problem(e)),
+          );
+        },
+      };
+    });
+  }, [pairings, change]);
   const cancel = useCallback(() => {
     if (saving.current) return;
     setInvite(undefined);
@@ -349,6 +440,10 @@ export function WalletLocationGate({
     return () => sub.remove();
   }, [blocked, pairingOpen, cancel]);
   const scan = useCallback(() => {
+    if (pairingsOf(stored.current).length >= MAX_PAIRINGS) {
+      Alert.alert('Could not pair with Umbrel', PAIRINGS_FULL);
+      return;
+    }
     if (launch) launch.current = true;
     setScanning(true);
   }, [launch]);
@@ -364,85 +459,17 @@ export function WalletLocationGate({
     </WhisperProvider>
   );
 
-  if (saved?.mode === 'phone') {
-    const previous = saved.profile;
-    const resume = previous
-      ? () => {
-          approve(previous).catch(e =>
-            Alert.alert('Could not open Umbrel wallet', problem(e)),
-          );
-        }
-      : undefined;
-    return (
-      <View style={styles.page}>
-        <View
-          style={styles.page}
-          pointerEvents={pairingOpen ? 'none' : 'auto'}
-          accessibilityElementsHidden={pairingOpen}
-          importantForAccessibility={
-            pairingOpen ? 'no-hide-descendants' : 'auto'
-          }
-        >
-          {phone(scan, lock, resume, pairingOpen)}
-        </View>
-        {pairingOpen && (
-          <View style={styles.overlay} accessibilityViewIsModal>
-            {invite && (
-              <View
-                style={styles.page}
-                accessibilityElementsHidden={blocked}
-                importantForAccessibility={
-                  blocked ? 'no-hide-descendants' : 'auto'
-                }
-              >
-                <Pairing
-                  invite={invite.invitation}
-                  deviceSecret={invite.deviceSecret}
-                  paused={blocked}
-                  onCancel={cancel}
-                  onApproved={approve}
-                />
-              </View>
-            )}
-            {!blocked && scanning && !invite && (
-              <Scanner
-                purpose="controller"
-                validate={value => {
-                  parseControllerInvitation(value);
-                  return value;
-                }}
-                onDetected={value => {
-                  try {
-                    setInvite({
-                      invitation: parseControllerInvitation(value),
-                      deviceSecret: generateControllerKey(),
-                    });
-                    setScanning(false);
-                  } catch (e) {
-                    cancel();
-                    Alert.alert('Could not pair with Umbrel', problem(e));
-                  }
-                }}
-                onCancel={cancel}
-              />
-            )}
-            {blocked && (
-              <View style={styles.overlay}>
-                {lock.locked ? lockScreen : null}
-              </View>
-            )}
-          </View>
-        )}
-      </View>
-    );
-  }
   const opening = (
     <WhisperProvider>
       <Opening known={false} />
     </WhisperProvider>
   );
-  if (lock.checking) return opening;
-  if (lock.locked) return lockScreen;
+  // The phone's own wallet draws the lock itself, and a pairing under way
+  // waits behind it. A paired wallet is not drawn at all while locked.
+  if (saved?.mode !== 'phone' && !pairingOpen) {
+    if (lock.checking) return opening;
+    if (lock.locked) return lockScreen;
+  }
   if (!saved) {
     if (!error) return opening;
     return (
@@ -467,7 +494,7 @@ export function WalletLocationGate({
                 {
                   text: 'Use wallet on this phone',
                   onPress: () => {
-                    select({ mode: 'phone' }).catch(e => setError(problem(e)));
+                    change(replaceLocation).catch(e => setError(problem(e)));
                   },
                 },
               ],
@@ -477,18 +504,86 @@ export function WalletLocationGate({
       </ControllerPage>
     );
   }
+  let wallet: React.ReactNode;
+  if (!saved.open) wallet = phone(scan, lock, rows, pairingOpen);
+  else if (!blocked) {
+    const scope = controllerScope(saved.open);
+    wallet = (
+      <React.Fragment key={saved.turn}>
+        {umbrel(
+          saved.open,
+          () => {
+            change(openPhone).catch(e =>
+              Alert.alert('Could not open phone wallet', problem(e)),
+            );
+          },
+          () => change(now => forgetPairing(now, scope)),
+          scan,
+          rows.filter(row => row.scope !== scope),
+          pairingOpen,
+        )}
+      </React.Fragment>
+    );
+  }
   return (
-    <>
-      {umbrel(
-        saved.profile!,
-        () => {
-          select({ ...saved, mode: 'phone' }).catch(e =>
-            Alert.alert('Could not open phone wallet', problem(e)),
-          );
-        },
-        () => select({ mode: 'phone' }),
+    <View style={styles.page}>
+      <View
+        style={styles.page}
+        pointerEvents={pairingOpen ? 'none' : 'auto'}
+        accessibilityElementsHidden={pairingOpen}
+        importantForAccessibility={pairingOpen ? 'no-hide-descendants' : 'auto'}
+      >
+        {wallet}
+      </View>
+      {pairingOpen && (
+        <View style={styles.overlay} accessibilityViewIsModal>
+          {invite && (
+            <View
+              style={styles.page}
+              accessibilityElementsHidden={blocked}
+              importantForAccessibility={
+                blocked ? 'no-hide-descendants' : 'auto'
+              }
+            >
+              <Pairing
+                invite={invite.invitation}
+                deviceSecret={invite.deviceSecret}
+                paused={blocked}
+                onCancel={cancel}
+                onApproved={approve}
+              />
+            </View>
+          )}
+          {!blocked && scanning && !invite && (
+            <Scanner
+              purpose="controller"
+              validate={value => {
+                parseControllerInvitation(value);
+                return value;
+              }}
+              onDetected={value => {
+                try {
+                  setInvite({
+                    invitation: parseControllerInvitation(value),
+                    deviceSecret: generateControllerKey(),
+                  });
+                  setScanning(false);
+                } catch (e) {
+                  cancel();
+                  Alert.alert('Could not pair with Umbrel', problem(e));
+                }
+              }}
+              onCancel={cancel}
+            />
+          )}
+          {blocked && (
+            <View style={styles.overlay}>
+              {lock.locked ? lockScreen : null}
+            </View>
+          )}
+        </View>
       )}
-    </>
+    </View>
   );
 }
 
