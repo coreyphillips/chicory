@@ -1,4 +1,12 @@
-import type { SendResult, WalletSnapshot } from '@beignet/wallet-core';
+import { assetMessage } from '@beignet/wallet-core';
+import type {
+  AssetUnit,
+  Conversion,
+  ConversionCheck,
+  ConversionReview,
+  SendResult,
+  WalletSnapshot,
+} from '@beignet/wallet-core';
 import type { WalletAdapter } from './wallet';
 import type { ControllerProfile } from './controllerSelection';
 import type { createControllerTransport } from './controllerTransport';
@@ -56,6 +64,18 @@ const hostOnly = async (): Promise<never> => {
   throw new Error('Open Chicory on Umbrel to manage this setting.');
 };
 
+/** What stands for a reply when nobody can say whether a switch began. */
+const NO_WORD = new Set(['RESULT_UNCERTAIN', 'UNAVAILABLE']);
+/**
+ * How long a switch may still begin once its price has run out, as wallet-core
+ * has it: clocks differ, and a request can be long on its way. This phone's
+ * clock may be ahead by more, so it is never less than this from the moment
+ * the reply was given up.
+ */
+const MAY_BEGIN_MS = 60_000;
+
+const codeOf = (error: unknown) => (error as { code?: string } | null)?.code;
+
 export function controllerWallet(
   profile: ControllerProfile,
   transport: ControllerTransport,
@@ -76,6 +96,38 @@ export function controllerWallet(
   function spend() {
     if (!canSpend())
       throw new Error('This phone needs spending permission on Umbrel.');
+  }
+  // Switches started here whose start got no answer, and until when each may
+  // still begin.
+  const starts = new Map<string, { review: ConversionReview; until: number }>();
+  /** The Umbrel's word on a switch, which counts alone once it knows of it. */
+  async function told(id: string, asked: Promise<Conversion>) {
+    const conversion = await asked;
+    if (conversion.phase !== 'uncertain') starts.delete(id);
+    return conversion;
+  }
+  /**
+   * A switch whose start got no answer: not known yet, or one that never began
+   * and cannot any more, each as wallet-core tells it.
+   */
+  function unheard(id: string): Conversion | undefined {
+    const start = starts.get(id);
+    if (!start) return undefined;
+    const { gives, getsAbout: gets, feeSats } = start.review;
+    const asked = { id, gives, gets, feeSats };
+    if (Date.now() < start.until)
+      return {
+        ...asked,
+        phase: 'uncertain',
+        message: assetMessage('uncertain'),
+      };
+    const reason = 'QUOTE_EXPIRED';
+    return {
+      ...asked,
+      phase: 'returned',
+      reason,
+      message: assetMessage('returned') + ' ' + assetMessage(reason),
+    };
   }
   return {
     demo: false,
@@ -149,6 +201,42 @@ export function controllerWallet(
     },
     importReceiveRequest(uri, hash) {
       return action('importReceiveRequest', hash ? [uri, hash] : [uri]);
+    },
+    listAssets() {
+      return action<AssetUnit[]>('listAssets', []);
+    },
+    canConvert(to) {
+      return action<ConversionCheck>('canConvert', [to]);
+    },
+    async quoteConversion(input) {
+      spend();
+      return action('quoteConversion', [input]);
+    },
+    // An error says that no switch of this review began, or still can.
+    async convert(review) {
+      spend();
+      const { id } = review;
+      try {
+        return await told(id, action('convert', [review]));
+      } catch (error) {
+        if (NO_WORD.has(codeOf(error) ?? '')) {
+          const until = Math.max(review.expiresAt, Date.now()) + MAY_BEGIN_MS;
+          starts.set(id, { review, until });
+        }
+        // Refused now, it may still have begun when it was asked for before.
+        const start = unheard(id);
+        if (!start) throw error;
+        return start;
+      }
+    },
+    async getConversion(id) {
+      try {
+        return await told(id, action('getConversion', [id]));
+      } catch (error) {
+        const start = codeOf(error) === 'NOT_FOUND' ? unheard(id) : undefined;
+        if (!start) throw error;
+        return start;
+      }
     },
     getConfig: hostOnly,
     getRecoveryPhrase: hostOnly,

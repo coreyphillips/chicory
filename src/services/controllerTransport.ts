@@ -214,7 +214,10 @@ export function createControllerTransport(
       let dialing: string | undefined;
       let rejectCancel!: (err: Error) => void;
       const message = payload as { op?: string; action?: string };
-      const money = message.op === 'wallet' && message.action === 'send';
+      // A payment, or a switch of all the wallet holds.
+      const money =
+        message.op === 'wallet' &&
+        (message.action === 'send' || message.action === 'convert');
       const failure = () =>
         sent && money
           ? controllerError(
