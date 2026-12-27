@@ -30,11 +30,13 @@ export const FOCUS_SETTLE_MS = 400;
  */
 export const SAFETY_ORDER = {
   held: 0,
-  stale: 1,
-  expired: 2,
-  reused: 3,
-  backup: 4,
-  testNetwork: 5,
+  stuck: 1,
+  stale: 2,
+  switching: 3,
+  expired: 4,
+  reused: 5,
+  backup: 6,
+  testNetwork: 7,
 } as const;
 
 export type SafetyKind = keyof typeof SAFETY_ORDER;
@@ -47,7 +49,9 @@ export type SafetyKind = keyof typeof SAFETY_ORDER;
  */
 export const SAFETY_CODE: Record<SafetyKind, string> = {
   held: 'HELD',
+  stuck: 'SWITCH_STUCK',
   stale: 'STALE',
+  switching: 'SWITCH_IN_PROGRESS',
   expired: 'EXPIRED',
   reused: 'AMBIGUOUS_RECEIVE_ADDRESS',
   backup: 'BACKUP_PENDING',

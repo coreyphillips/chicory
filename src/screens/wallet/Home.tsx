@@ -31,10 +31,12 @@ import Reanimated, {
 import type { SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import type { Activity, WalletSnapshot } from '@beignet/wallet-core';
+import { isAsset, isKnown } from '../../amount';
 import { copy } from '../../design/copy';
 import { haptics } from '../../design/haptics';
 import { Odometer } from '../../glyphs/Odometer';
 import { Vessel } from '../../glyphs/Vessel';
+import { closedBy, holdingOf } from '../../holding';
 import { popIn } from '../../motion/effects';
 import { drawIn, dropOut, fadeIn } from '../../motion/presets';
 import { ENTRY_GRACE_MS, useSureEntry } from '../../motion/sureEntry';
@@ -57,6 +59,7 @@ import {
   vesselOpacity,
 } from '../../scenes/home/motion';
 import type { HeroFrame, Launch } from '../../scenes/home/motion';
+import { SwitchVessel } from '../../scenes/home/SwitchVessel';
 import { isTestNetwork } from '../../scenes/home/visual';
 import {
   HOME,
@@ -109,6 +112,12 @@ const ROW_HEIGHT = HOME.row;
  * opens, whole until it hands over to the scene's own control. Drawn on its own it rests at home. The activity it once
  * previewed is the sheet's now; `onActivity` and `onDetail` stay for the
  * callers that still pass them.
+ *
+ * A wallet that holds an asset shows it in the asset's units, which have one
+ * face, so a tap on the balance does nothing. What it holds may not be known,
+ * and is then drawn as an old balance is. While it can neither send nor
+ * receive (`closedBy`) the circles are dust and lead to why, and while it
+ * switches between units the pill is the switch's (`SwitchVessel`).
  */
 export function HomeScreen({
   snapshot,
@@ -123,6 +132,7 @@ export function HomeScreen({
   onToggleUnit,
   onToggleHidden,
   onRefresh,
+  onSwitch,
   countUp,
   spendable = false,
   progress,
@@ -158,6 +168,8 @@ export function HomeScreen({
   onToggleHidden?: () => void;
   /** Refreshes the wallet, for the pull and for a tap on a gated action. */
   onRefresh?: () => void;
+  /** Leads to how a switch between units stands, for a tap on its pill. */
+  onSwitch?: () => void;
   /**
    * How long after it mounts the hero counts up from 0 to the total, on the
    * steady clock, as the canvas builds in (REDESIGN.md 7, R-1). Left out,
@@ -217,7 +229,9 @@ export function HomeScreen({
   const pull = progress?.pull;
   const armed = useSharedValue(false);
   const pop = useSharedValue(1);
-  const gate = useSharedValue(gated ? GATED : 1);
+  const closed = closedBy(snapshot, hidden);
+  const small = gated || closed !== null;
+  const gate = useSharedValue(small ? GATED : 1);
   // Where the row's middle and the Send and Receive circles are across it,
   // so a launching circle knows how far it has to travel to the centre, and,
   // on the canvas, where each circle rests in the window, so it travels to
@@ -229,14 +243,18 @@ export function HomeScreen({
   const sendRest = useWindowPlace();
   const receiveRest = useWindowPlace();
   const test = isTestNetwork(snapshot.wallet.network);
-  const { balance } = snapshot;
+  const { balance, conversion } = snapshot;
+  const { total, available, pending } = holdingOf(snapshot);
+  const known = isKnown(total);
+  const inAsset = isAsset(total);
 
-  // The stale gate shrinks the circles. It is kept here rather than in each
-  // circle, which is drawn anew as the gate closes, so the change is seen.
+  // The stale gate, or a wallet that is closed for payments, shrinks the
+  // circles. It is kept here rather than in each circle, which is drawn anew
+  // as the gate closes, so the change is seen.
   useEffect(() => {
-    const to = gated ? GATED : 1;
+    const to = small ? GATED : 1;
     gate.set(reduced ? to : withSpring(to, springs.snap));
-  }, [gated, reduced, gate]);
+  }, [small, reduced, gate]);
 
   useEffect(() => {
     const to = miniLanding(launching);
@@ -479,7 +497,7 @@ export function HomeScreen({
     live ? action : undefined;
 
   const switchUnit =
-    live && onToggleUnit
+    live && onToggleUnit && !inAsset
       ? () => {
           haptics.tick();
           onToggleUnit();
@@ -511,7 +529,13 @@ export function HomeScreen({
     : undefined;
   const label = hidden
     ? copy.home.balanceHidden
-    : copy.home.totalBalance(balance.totalSats, unit);
+    : copy.home.totalBalance(total, unit);
+  const doubt = [
+    stale ? copy.health.stale : '',
+    known ? '' : snapshot.assetError?.message ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <GestureDetector gesture={pan}>
@@ -525,12 +549,10 @@ export function HomeScreen({
             >
               <Pressable
                 ref={primary}
-                accessibilityRole="button"
+                accessibilityRole={inAsset ? 'text' : 'button'}
                 accessibilityLabel={label}
-                accessibilityHint={copy.home.unitHint}
-                accessibilityValue={
-                  stale ? { text: copy.health.stale } : undefined
-                }
+                accessibilityHint={inAsset ? undefined : copy.home.unitHint}
+                accessibilityValue={doubt ? { text: doubt } : undefined}
                 accessibilityActions={heroActions}
                 onAccessibilityAction={onHeroAction}
                 onPress={switchUnit}
@@ -552,12 +574,12 @@ export function HomeScreen({
                   >
                     <Reanimated.View testID="home-total" style={totalShown}>
                       <Odometer
-                        sats={balance.totalSats}
+                        sats={total}
                         countUp={countUp}
                         unit={unit}
                         symbol={symbol}
                         masked={hidden}
-                        stale={stale}
+                        stale={stale || !known}
                         variant="hero"
                         room={room}
                         scaled={heroScale}
@@ -570,11 +592,11 @@ export function HomeScreen({
                       style={[styles.over, spendableShown]}
                     >
                       <Odometer
-                        sats={balance.availableSats}
+                        sats={available}
                         unit={unit}
                         symbol={symbol}
                         masked={hidden}
-                        stale={stale}
+                        stale={stale || !isKnown(available)}
                         variant="hero"
                         room={room}
                         scaled={heroScale}
@@ -591,18 +613,27 @@ export function HomeScreen({
                 key={vesselEntry.key}
                 entering={vesselEntry.entering}
               >
-                <Vessel
-                  availableSats={balance.availableSats}
-                  pendingSats={balance.pendingSats}
-                  totalSats={balance.totalSats}
-                  lfbw={snapshot.wallet.lfbw}
-                  connected={snapshot.primary.connected}
-                  unit={unit}
-                  symbol={symbol}
-                  masked={hidden}
-                  stale={stale}
-                  test={test}
-                />
+                {conversion ? (
+                  <SwitchVessel
+                    conversion={conversion}
+                    stale={stale}
+                    test={test}
+                    onOpen={whileLive(onSwitch)}
+                  />
+                ) : (
+                  <Vessel
+                    availableSats={available}
+                    pendingSats={pending}
+                    totalSats={total}
+                    lfbw={snapshot.wallet.lfbw}
+                    connected={snapshot.primary.connected}
+                    unit={unit}
+                    symbol={symbol}
+                    masked={hidden}
+                    stale={stale || !known}
+                    test={test}
+                  />
+                )}
               </Reanimated.View>
             </Reanimated.View>
           </Reanimated.View>
@@ -631,6 +662,7 @@ export function HomeScreen({
                     label={copy.home.send}
                     hint={copy.home.sendHint}
                     stale={gated}
+                    closed={closed}
                     onAct={whileLive(onSend)}
                     onRefresh={refresh}
                     morph={morphOf(sendToward)}
@@ -653,6 +685,7 @@ export function HomeScreen({
                   primary
                   test={test}
                   stale={gated}
+                  closed={closed}
                   onAct={whileLive(onScan)}
                   onRefresh={refresh}
                 />
@@ -680,6 +713,7 @@ export function HomeScreen({
                         : copy.home.receiveHint
                     }
                     stale={gated}
+                    closed={closed}
                     onAct={whileLive(onReceive)}
                     onRefresh={refresh}
                     morph={morphOf(receiveToward)}

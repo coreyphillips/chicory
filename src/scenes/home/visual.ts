@@ -1,8 +1,13 @@
-import type { WalletRecord, WalletSnapshot } from '@beignet/wallet-core';
+import type {
+  Conversion,
+  WalletRecord,
+  WalletSnapshot,
+} from '@beignet/wallet-core';
 import { beyond, isAsset, isKnown, weigh } from '../../amount';
 import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import type { GlyphName } from '../../design/glyphs';
+import { isStopped } from '../../holding';
 import type { HeldTint } from '../../stage/StageContext';
 
 /**
@@ -234,6 +239,32 @@ export function vesselVisual(
     };
   }
   return plain;
+}
+
+/**
+ * The vessel while the wallet switches between units. The whole balance is in
+ * the switch and none of it can be spent, so the pill is all glass, with the
+ * slow light and the clock of a splice that waits for its block. One that does
+ * not go on by itself is honey and holds still under an alert, or under a pause
+ * while nobody knows how it ended.
+ */
+export function switchVisual(conversion: Conversion): VesselVisual {
+  const stopped = isStopped(conversion);
+  return {
+    weight: 'swollen',
+    solid: 0,
+    unreachable: 0,
+    reach: null,
+    fill: stopped ? 'honey' : 'glass',
+    sheen: stopped ? 'none' : 'slow',
+    glyph: !stopped
+      ? 'clock'
+      : conversion.phase === 'uncertain'
+      ? 'pause'
+      : 'alert',
+    tone: stopped ? 'honey' : 'bloom',
+    retry: false,
+  };
 }
 
 type Snapshot = Pick<WalletSnapshot, 'wallet' | 'primary' | 'activity'> &
@@ -468,13 +499,14 @@ export interface BackdropVisual {
 }
 
 /**
- * Honey while something needs attention: a backup to save or a payment
- * whose outcome is unknown. Night while an offline request is open and
- * still unexpired as of the snapshot, the one sign of offline receive the
- * wallet itself records. `held` is the tint a scene holds through the
- * stage's tint channel, such as night while Receive has offline chosen, or
- * honey while Send shows an outcome the wallet has not read yet. Honey is a
- * safety state, so it wins over night whoever holds either.
+ * Honey while something needs attention: a backup to save, a payment
+ * whose outcome is unknown, or a switch between units that has stopped.
+ * Night while an offline request is open and still unexpired as of the
+ * snapshot, the one sign of offline receive the wallet itself records.
+ * `held` is the tint a scene holds through the stage's tint channel, such as
+ * night while Receive has offline chosen, or honey while Send shows an
+ * outcome the wallet has not read yet. Honey is a safety state, so it wins
+ * over night whoever holds either.
  */
 export function backdropVisual({
   snapshot,
@@ -482,7 +514,8 @@ export function backdropVisual({
   backupPending,
   held = null,
 }: {
-  snapshot: Pick<Snapshot, 'wallet' | 'activity'> & { updatedAt: number };
+  snapshot: Pick<Snapshot, 'wallet' | 'activity'> &
+    Pick<Partial<WalletSnapshot>, 'conversion'> & { updatedAt: number };
   stale: boolean;
   backupPending: boolean;
   held?: HeldTint | null;
@@ -499,7 +532,10 @@ export function backdropVisual({
     glow: isTestNetwork(snapshot.wallet.network) ? 'slate' : 'bloom',
     dim: stale,
     tint:
-      backupPending || uncertain || held === 'honey'
+      backupPending ||
+      uncertain ||
+      isStopped(snapshot.conversion) ||
+      held === 'honey'
         ? 'honey'
         : offline || held === 'night'
         ? 'night'

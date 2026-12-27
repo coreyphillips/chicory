@@ -66,6 +66,10 @@ import { Whisper } from './Whisper';
  * A balance in an asset is split the same way, exactly, and opened its
  * figures are set as large as the pill has room for. `lfbw` is about bitcoin
  * and says nothing of it.
+ *
+ * Given a `look` it is drawn as that says instead, also while amounts are
+ * hidden, since the look tells none. Whoever gives one puts it into words
+ * (`SwitchVessel`).
  */
 export interface VesselProps {
   /** Sats, or an asset's units, as the other two are. */
@@ -89,6 +93,8 @@ export interface VesselProps {
   stale?: boolean;
   /** A test network's wallet: slate stands in for bloom (REDESIGN.md 3.1). */
   test?: boolean;
+  /** How it looks, in place of what the amounts and `lfbw` say. */
+  look?: VesselVisual;
 }
 
 /** Glass is a colour at 35%, as the arriving bloom glass is (REDESIGN.md 3.1). */
@@ -647,12 +653,14 @@ export function Vessel({
   masked = false,
   stale = false,
   test = false,
+  look: given,
 }: VesselProps) {
   const { reduced } = useMotionPrefs();
   const awake = useAwake();
   const active = usePaneActive();
   const balance = { availableSats, pendingSats, totalSats };
-  const visual = vesselVisual(balance, lfbw, connected);
+  const visual = given ?? vesselVisual(balance, lfbw, connected);
+  const veiled = masked && !given;
   const away = unreachableSats(balance);
   // Everything in flight moving into the channel at once would take the
   // pill straight to its hairline, and the solid segment's growth would
@@ -705,7 +713,7 @@ export function Vessel({
   // Slate in place of bloom on a test network.
   const spendable = test ? palette.slate : palette.bloom;
   const fill = glassFill(look, test);
-  const split = (visual.weight === 'swollen' || !!held) && !masked;
+  const split = (visual.weight === 'swollen' || !!held) && !veiled;
   const [width, setWidth] = useState(0);
   const [open, setOpen] = useState(false);
   const opened = open && !masked;
@@ -919,7 +927,7 @@ export function Vessel({
     (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width),
     [],
   );
-  const glyph = visual.glyph && !masked && !opened ? visual.glyph : null;
+  const glyph = visual.glyph && !veiled && !opened ? visual.glyph : null;
   // Money out of reach wears the unplug on the pill's left end while the
   // primary is away. Held back with the primary connected, it wears nothing:
   // the totals cannot say why (`VesselVisual['reach']`).
