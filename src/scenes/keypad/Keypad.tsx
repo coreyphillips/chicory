@@ -17,9 +17,12 @@ import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { usePaneActive } from '../../stage/panes/Pane';
 import { type as typography } from '../../theme';
 import { keyIdle } from './keys';
-import type { KeyName } from './keys';
+import type { KeyName, pointKey } from './keys';
 
-/** 1 to 9, then a blank, 0 and backspace (REDESIGN.md 5, Keypad). */
+/**
+ * 1 to 9, then a blank, 0 and backspace (REDESIGN.md 5, Keypad). The blank is
+ * where an asset that has decimals has its point.
+ */
 const ROWS: (KeyName | null)[][] = [
   ['1', '2', '3'],
   ['4', '5', '6'],
@@ -64,7 +67,8 @@ const SHARED = { exclusive: false } as object;
 const SLIP = { top: 20, left: 20, right: 20, bottom: 30 };
 
 /**
- * One key: a button labelled with its digit, or backspace with its words.
+ * One key: a button labelled with its digit, or backspace and the point with
+ * their words.
  * While it would do nothing, as zero and backspace do to an empty amount
  * (`idle`), it is dimmed and disabled, and a screen reader hears so.
  *
@@ -103,6 +107,7 @@ const Key = memo(function KeyView({
     [reduced],
   );
   const back = name === 'back';
+  const point = name === 'point';
   const release = () => pressed.set(withSpring(0, springs.snap));
   useEffect(() => {
     if (!live) pressed.set(withSpring(0, springs.snap));
@@ -114,7 +119,11 @@ const Key = memo(function KeyView({
       accessible
       accessibilityRole="button"
       accessibilityLabel={
-        back ? copy.keypad.backspace : copy.keypad.digits[Number(name)]
+        back
+          ? copy.keypad.backspace
+          : point
+          ? copy.amount.point
+          : copy.keypad.digits[Number(name)]
       }
       accessibilityHint={back ? copy.keypad.backspaceHint : undefined}
       accessibilityState={{ disabled: !live }}
@@ -153,7 +162,7 @@ const Key = memo(function KeyView({
           style={[styles.digit, idle && styles.idle]}
           maxFontSizeMultiplier={1.2}
         >
-          {name}
+          {point ? '.' : name}
         </Text>
       )}
     </Pressable>
@@ -162,26 +171,31 @@ const Key = memo(function KeyView({
 
 /**
  * The amount keypad, in place of the system keyboard (REDESIGN.md 10.3). It
- * only reports keys: `onKey` for a digit or backspace, `onClear` when
- * backspace is held. What a key does to the amount is the caller's.
+ * only reports keys: `onKey` for a digit, a point or backspace, `onClear`
+ * when backspace is held. What a key does to the amount is the caller's.
  *
  * The container is labelled "Amount keypad", each digit with its digit and
  * backspace with its own words, which is how the suites find and press them.
  * Holding backspace clears the amount, and a screen reader clears it with
  * backspace's `longpress` action. While the amount is `blank`, zero and
- * backspace do nothing, so they are disabled until a digit comes.
+ * backspace do nothing, so they are disabled until a digit comes. The point is
+ * on the pad of an asset that has decimals, and disabled once the amount has
+ * one (`pointKey`).
  * While `disabled`, or while its pane is out of use, no key takes a touch.
  */
 export const Keypad = memo(function KeypadView({
   onKey,
   onClear,
   blank = false,
+  point = 'none',
   disabled = false,
 }: {
   onKey: (key: KeyName) => void;
   onClear: () => void;
   /** The amount has no digit but zeros yet. */
   blank?: boolean;
+  /** Whether the pad has a point, and one that can be pressed. */
+  point?: ReturnType<typeof pointKey>;
   disabled?: boolean;
 }) {
   const live = usePaneActive() && !disabled;
@@ -197,20 +211,23 @@ export const Keypad = memo(function KeypadView({
           entering={riseIn(overlap.rise, FIRST_ROW_MS + index * ROW_STEP_MS)}
           style={styles.row}
         >
-          {row.map(name =>
-            name ? (
+          {row.map(slot => {
+            const name = slot ?? (point === 'none' ? null : 'point');
+            return name ? (
               <Key
                 key={name}
                 name={name}
                 live={live}
-                idle={keyIdle(blank, name)}
+                idle={
+                  name === 'point' ? point === 'idle' : keyIdle(blank, name)
+                }
                 onKey={onKey}
                 onClear={onClear}
               />
             ) : (
               <View key="blank" style={styles.key} />
-            ),
-          )}
+            );
+          })}
         </Reanimated.View>
       ))}
     </View>

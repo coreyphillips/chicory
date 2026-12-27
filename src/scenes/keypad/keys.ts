@@ -133,9 +133,31 @@ function pressUnits(
   }
   if (key === 'point' && pointKey(text, asset) !== 'live') return null;
   if (key === '0' && blank) return text;
-  const next =
-    key === 'point' ? `${blank ? '0' : text}.` : (blank ? '' : text) + key;
+  const next = keyedOn(text, key);
   return read(next, asset) === null ? null : next;
+}
+
+/** `text` with a digit or a point keyed after it, whether it reads or not. */
+const keyedOn = (text: string, key: KeyName): string =>
+  key === 'point'
+    ? `${isBlank(text) ? '0' : text}.`
+    : (isBlank(text) ? '' : text) + key;
+
+/**
+ * Why `pressKey` refused `key` after the asset amount `text`, in wallet-core's
+ * words: one decimal too many, or more than an asset can have.
+ */
+export function whyRefused(
+  text: string,
+  key: KeyName,
+  asset: NonNullable<Keyed>,
+): string {
+  try {
+    parseUnits(keyedOn(text, key), asset.decimals);
+    return '';
+  } catch (error) {
+    return error instanceof Error ? error.message : '';
+  }
 }
 
 /**
