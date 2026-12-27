@@ -25,7 +25,7 @@ test('the installed engine reports the verified upstream release', async () => {
     // API that Android uses, including transitions before the node starts.
     runtime.setAppBackgrounded(true);
     runtime.setAppBackgrounded(false);
-    // The redial on return (patches/@beignet+portable-engine).
+    // The redial on return.
     runtime.redialPrimaries();
     const config = await runtime.request({ path: '/api/config' });
     expect(config.engineVersion).toBe('0.41.0-portable');
@@ -45,9 +45,9 @@ test('the installed engine reports the verified upstream release', async () => {
   }
 });
 
-// The app loads portable.mjs and Jest loads portable.cjs, so a change patched
-// into one alone passes here and is missing on the phone. These are what keep
-// a payment from deriving its keys over again on the JavaScript thread.
+// The app loads portable.mjs and Jest loads portable.cjs, so a change in one
+// alone passes here and is missing on the phone. These are what keep a payment
+// from deriving its keys over again on the JavaScript thread.
 test.each(['portable.mjs', 'portable.cjs'])(
   "%s derives a payment's keys once, and ahead of it",
   file => {
