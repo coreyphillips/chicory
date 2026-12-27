@@ -1,13 +1,25 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
 } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { ViewStyle } from 'react-native';
-import type { PropsWithChildren, Ref } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import type {
+  LayoutChangeEvent,
+  StyleProp,
+  TextStyle,
+  ViewStyle,
+} from 'react-native';
+import type { PropsWithChildren, ReactNode, Ref } from 'react';
 import Reanimated, {
   useAnimatedStyle,
   useSharedValue,
@@ -15,11 +27,14 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 import type { Activity } from '@beignet/wallet-core';
+import { isAsset, isKnown } from '../../amount';
+import type { Amount, AssetAmount } from '../../amount';
 import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
-import { InlineSign } from '../../glyphs/InlineAmount';
+import { fitUnits } from '../../glyphs/fitUnits';
+import { InlineSign, inlineAmount } from '../../glyphs/InlineAmount';
 import { StatusRing } from '../../glyphs/StatusRing';
 import { Whisper } from '../../glyphs/Whisper';
 import { riseIn } from '../../motion/presets';
@@ -27,13 +42,7 @@ import { curves, overlap } from '../../motion/tokens';
 import { useBuild } from '../../stage/panes/Build';
 import { usePaneActive } from '../../stage/panes/Pane';
 import type { Rect } from '../../stage/scene';
-import {
-  MASK,
-  dateLabel,
-  radius,
-  space,
-  type as typography,
-} from '../../theme';
+import { dateLabel, radius, space, type as typography } from '../../theme';
 import type { Unit } from '../../theme';
 import {
   NOTE_GAP,
@@ -82,8 +91,13 @@ const ARRIVE = -8;
 
 /** The strike through a failed or expired amount draws over this long. */
 const STRIKE_MS = 300;
-/** The size a row's amount is set at. */
+/** The size a row's amount is set at, and how far its text grows. */
 const FIGURE_SIZE = typography.row.fontSize;
+const TEXT_SCALE = 1.4;
+/** The size of the note, and of the unit beside the amount. */
+const NOTE_SIZE = typography.meta.fontSize;
+/** About as wide as the time on the right ever is, before the text grows. */
+const TIME_WIDTH = 56;
 
 const TONES: Record<AmountVisual['tone'], string> = {
   sage: palette.sage,
@@ -97,6 +111,11 @@ const TONES: Record<AmountVisual['tone'], string> = {
  * and the note in the middle, and the time over the rail it took on the
  * right. The engine's title only goes to a screen reader.
  *
+ * The amount is the payment's own, `amount`, which may be in an asset
+ * (`amountsOf`): its figures and its name step down until they fit the middle.
+ * A switch between bitcoin and an asset shows what it got, over what it
+ * `gave`.
+ *
  * Memoized, and its `onPress` takes the row it belongs to, and where the row
  * is on screen when that can be measured, for the detail to grow out of.
  * A per-row closure is a new prop on every render of the list, which defeats
@@ -105,6 +124,8 @@ const TONES: Record<AmountVisual['tone'], string> = {
  */
 export const ActivityRow = React.memo(function ActivityRowItem({
   item,
+  amount = item.amountSats,
+  gave,
   privateNote,
   onPress,
   hidden = false,
@@ -115,6 +136,10 @@ export const ActivityRow = React.memo(function ActivityRowItem({
   index = 0,
 }: {
   item: Activity;
+  /** What it moved, where that is not the item's own sats. */
+  amount?: Amount;
+  /** The other side of a switch, which `amount` was got for. */
+  gave?: Amount;
   privateNote?: string;
   onPress: (item: Activity, rect?: Rect) => void;
   hidden?: boolean;
@@ -169,13 +194,33 @@ export const ActivityRow = React.memo(function ActivityRowItem({
   const status = activityStatus(item);
   const ring = ringVisual(item);
   const look = amountVisual(item);
-  const amount = figureOf(item.amountSats, unit, symbol);
+  const figure = figureOf(amount, unit, symbol, hidden);
+  // An amount that is not known went neither way.
+  const sign = hidden || !isKnown(amount) ? null : look.sign;
+  const style = [
+    styles.figure,
+    { color: TONES[look.tone], fontWeight: look.weight },
+  ];
   const label = hidden
     ? copy.activity.rowHidden(item.title, status)
     : look.open
     ? copy.activity.rowOpen(item.title, status)
-    : copy.activity.row(item.title, item.amountSats, status);
+    : gave !== undefined
+    ? copy.activity.rowSwitch(item.title, gave, amount, status)
+    : copy.activity.row(item.title, amount, status);
   const note = privateNote || item.description;
+  // What a switch gave stands before its note, on the one line a row has room
+  // for under its amount. Nothing went if the switch was not made.
+  const went =
+    hidden || look.struck || gave === undefined || !isKnown(gave)
+      ? undefined
+      : gave;
+  const after = note ? (
+    <Text>
+      {' · '}
+      <Text>{note}</Text>
+    </Text>
+  ) : null;
   const value = [
     ...ringFlags(ring),
     note,
@@ -204,52 +249,73 @@ export const ActivityRow = React.memo(function ActivityRowItem({
           <View style={styles.middle}>
             {look.open ? (
               <Glyph name="infinity" size={ROW_OPEN} color={TONES[look.tone]} />
+            ) : isAsset(amount) && !hidden ? (
+              <UnitLine
+                amount={amount}
+                sign={look.sign}
+                size={FIGURE_SIZE}
+                style={style}
+              >
+                <Strike struck={look.struck} />
+              </UnitLine>
             ) : (
               <View style={styles.amount}>
                 <Text
                   numberOfLines={1}
-                  maxFontSizeMultiplier={1.4}
-                  style={[
-                    styles.figure,
-                    { color: TONES[look.tone], fontWeight: look.weight },
-                  ]}
+                  maxFontSizeMultiplier={TEXT_SCALE}
+                  style={style}
                 >
-                  {amount.prefix ? (
+                  {figure.prefix ? (
                     // The payment's sign, then the bitcoin sign at its share
                     // of the line, then the figures.
                     <>
-                      {hidden ? null : look.sign}
-                      <InlineSign prefix={amount.prefix} size={FIGURE_SIZE} />
-                      {hidden ? MASK : amount.value}
+                      {sign}
+                      <InlineSign prefix={figure.prefix} size={FIGURE_SIZE} />
+                      {figure.value}
                     </>
-                  ) : hidden ? (
-                    MASK
+                  ) : sign === null ? (
+                    figure.value
                   ) : (
-                    `${look.sign}${amount.value}`
+                    `${sign}${figure.value}`
                   )}
                   {/* A BTC amount's trailing zeros, in dust, as the hero. */}
-                  {!hidden && amount.dim ? (
-                    <Text style={styles.dim}>{amount.dim}</Text>
+                  {figure.dim ? (
+                    <Text style={styles.dim}>{figure.dim}</Text>
                   ) : null}
-                  {amount.suffix ? (
-                    <Text style={styles.unit}> {amount.suffix}</Text>
+                  {figure.suffix ? (
+                    <Text style={styles.unit}> {figure.suffix}</Text>
                   ) : null}
                 </Text>
                 <Strike struck={look.struck} />
               </View>
             )}
-            {note ? (
+            {went !== undefined && isAsset(went) ? (
+              <UnitLine
+                amount={went}
+                sign="−"
+                size={NOTE_SIZE}
+                style={styles.note}
+                after={after}
+              />
+            ) : went !== undefined || note ? (
               <Text
                 numberOfLines={1}
-                maxFontSizeMultiplier={1.4}
+                maxFontSizeMultiplier={TEXT_SCALE}
                 style={styles.note}
               >
-                {note}
+                {went === undefined ? (
+                  note
+                ) : (
+                  <>
+                    −{inlineAmount(went, unit, symbol, NOTE_SIZE)}
+                    {after}
+                  </>
+                )}
               </Text>
             ) : null}
           </View>
           <View style={styles.side}>
-            <Text maxFontSizeMultiplier={1.4} style={styles.time}>
+            <Text maxFontSizeMultiplier={TEXT_SCALE} style={styles.time}>
               {timeLabel(item.timestamp)}
             </Text>
             <Glyph
@@ -264,6 +330,67 @@ export const ActivityRow = React.memo(function ActivityRowItem({
   );
 });
 ActivityRow.displayName = 'ActivityRow';
+
+/**
+ * An amount of an asset on a line of the row's middle, set at `size` or as
+ * near to it as the middle has room for (`fitUnits`). Until the middle has
+ * measured itself it is taken as what the ring and the time leave of the page.
+ * `after` follows it as far as there is room, and is cut where there is not.
+ */
+function UnitLine({
+  amount,
+  sign,
+  size,
+  style,
+  after = null,
+  children,
+}: PropsWithChildren<{
+  amount: AssetAmount;
+  sign: string;
+  size: number;
+  style: StyleProp<TextStyle>;
+  after?: ReactNode;
+}>) {
+  const { width, fontScale } = useWindowDimensions();
+  const [room, setRoom] = useState<number | null>(null);
+  const measure = useCallback(
+    (event: LayoutChangeEvent) => setRoom(event.nativeEvent.layout.width),
+    [],
+  );
+  const scale = Math.min(fontScale, TEXT_SCALE);
+  const { value, dim } = figureOf(amount, 'sats');
+  // An amount that is not known went neither way.
+  const drawn = `${isKnown(amount) ? sign : ''}${value}`;
+  const fit = fitUnits(`${drawn}${dim}`, amount.unit, {
+    figure: size,
+    unit: NOTE_SIZE,
+    room:
+      room ?? width - 2 * (space.xl + ROW_GAP) - ROW_RING - TIME_WIDTH * scale,
+    scale,
+  });
+  return (
+    <View onLayout={measure}>
+      <View style={styles.amount}>
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={TEXT_SCALE}
+          style={[style, { fontSize: fit.size }]}
+        >
+          {drawn}
+          {dim ? <Text style={styles.dim}>{dim}</Text> : null}
+          {fit.label ? (
+            <Text style={[styles.unit, { fontSize: fit.unit }]}>
+              {' '}
+              {fit.label}
+            </Text>
+          ) : null}
+          {after}
+        </Text>
+        {children}
+      </View>
+    </View>
+  );
+}
 
 /** How the wash behind a row comes in under a finger, and goes after it. */
 const WASH_IN_MS = 90;

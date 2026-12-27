@@ -7,6 +7,8 @@ import {
   vesselVisual,
 } from '../src/scenes/home/visual';
 import type { VesselVisual } from '../src/scenes/home/visual';
+import { vesselWords } from '../src/glyphs/Vessel';
+import { assetUnitOf } from '../test-support/fixtures';
 
 /**
  * The vessel table (REDESIGN.md 5, Vessel): what the pill under the hero
@@ -297,5 +299,100 @@ describe('money out of reach', () => {
       sheen: 'slow',
       glyph: 'clock',
     });
+  });
+});
+
+describe('in an asset', () => {
+  const MOST = 18_446_744_073_709_551_615n;
+  const unit = assetUnitOf({ decimals: 8 });
+  const of = (units: bigint | null) => ({
+    unit,
+    units: units === null ? null : String(units),
+  });
+  const balanceOf = (
+    available: bigint | null,
+    pending: bigint | null,
+    total: bigint | null,
+  ) => ({
+    availableSats: of(available),
+    pendingSats: of(pending),
+    totalSats: of(total),
+  });
+  const HAIRLINE = {
+    ...GLASS,
+    weight: 'hairline',
+    solid: 1,
+    sheen: 'none',
+  };
+
+  test('all of it ready to send is a hairline', () => {
+    for (const all of [0n, 1n, 174_580n, MOST]) {
+      expect(vesselVisual(balanceOf(all, 0n, all), undefined)).toEqual(
+        HAIRLINE,
+      );
+    }
+  });
+
+  test('each part takes its share, of amounts of up to twenty digits', () => {
+    const tenth = MOST / 10n;
+    const split = balanceOf(tenth * 6n, tenth, MOST);
+    expect(unreachableSats(split)).toEqual(of(MOST - tenth * 7n));
+    const visual = vesselVisual(split, undefined);
+    expect(visual).toMatchObject({
+      weight: 'swollen',
+      reach: 'held',
+      sheen: 'sweep',
+    });
+    expect(visual.solid).toBeCloseTo(0.6, 5);
+    expect(visual.unreachable).toBeCloseTo(0.3, 5);
+    expect(vesselVisual(split, undefined, false).reach).toBe('unplugged');
+  });
+
+  test('the least there can be on its way is still on its way', () => {
+    const visual = vesselVisual(balanceOf(MOST - 1n, 1n, MOST), undefined);
+    expect(visual.weight).toBe('swollen');
+    expect(visual.solid).toBeLessThan(1);
+    expect(vesselWords(visual)).toBe('On its way.');
+  });
+
+  test('no unit of an asset is a reserve, so the least gap is out of reach', () => {
+    const total = 1_000_000n;
+    const gap = (units: bigint) => balanceOf(total - units, 0n, total);
+    // As many sats would be put down to the reserve that bitcoin keeps.
+    expect(
+      unreachableSats({
+        totalSats: 1_000_000,
+        availableSats: 980_000,
+        pendingSats: 0,
+      }),
+    ).toBe(0);
+    for (const units of [1n, 20_000n, total]) {
+      expect(unreachableSats(gap(units))).toEqual(of(units));
+      expect(vesselVisual(gap(units), undefined)).toMatchObject({
+        weight: 'swollen',
+        reach: 'held',
+        sheen: 'none',
+      });
+    }
+    // Nothing of it is on its way, however little is out of reach.
+    expect(vesselWords(vesselVisual(gap(1n), undefined))).toBeNull();
+    // Parts read a moment after their total can hold more than it.
+    expect(unreachableSats(balanceOf(5n, 5n, 1n))).toEqual(of(0n));
+    expect(vesselVisual(balanceOf(5n, 5n, 1n), undefined).solid).toBe(0.5);
+    // Without a total there is nothing to miss.
+    const { availableSats, pendingSats } = balanceOf(5n, 5n, 1n);
+    expect(unreachableSats({ availableSats, pendingSats })).toEqual(of(0n));
+  });
+
+  test('an amount that is not known splits nothing, and is not taken for none', () => {
+    for (const balance of [
+      balanceOf(null, 0n, 100n),
+      balanceOf(null, null, null),
+      balanceOf(50n, null, 100n),
+      balanceOf(50n, 0n, null),
+    ]) {
+      expect(unreachableSats(balance)).toEqual(of(null));
+      expect(vesselVisual(balance, undefined)).toEqual(HAIRLINE);
+    }
   });
 });

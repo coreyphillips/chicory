@@ -1,4 +1,6 @@
 import type { WalletRecord, WalletSnapshot } from '@beignet/wallet-core';
+import { beyond, isAsset, isKnown, weigh } from '../../amount';
+import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import type { GlyphName } from '../../design/glyphs';
 import type { HeldTint } from '../../stage/StageContext';
@@ -48,11 +50,17 @@ export interface VesselVisual {
   retry: boolean;
 }
 
-type Balance = Pick<
-  WalletSnapshot['balance'],
-  'availableSats' | 'pendingSats'
-> &
-  Partial<Pick<WalletSnapshot['balance'], 'totalSats'>>;
+/** What the vessel splits: sats as a snapshot has them, or an asset's units. */
+interface Balance<A extends Amount = Amount> {
+  availableSats: A;
+  pendingSats: A;
+  totalSats?: A;
+}
+
+const inSats = (balance: Balance): balance is Balance<number> =>
+  [balance.availableSats, balance.pendingSats, balance.totalSats ?? 0].every(
+    amount => !isAsset(amount) && isKnown(amount),
+  );
 type Lfbw = WalletRecord['lfbw'];
 
 /**
@@ -83,8 +91,16 @@ export const RESERVE_FLOOR_SATS = 1_000;
  * never counted: only a gap more than RESERVE_SHARE of the total plus
  * RESERVE_FLOOR_SATS, which a reserve cannot explain, as when the peer of
  * a channel holding the money is away. 0 without a total.
+ *
+ * A channel keeps no units of an asset in reserve: what can be sent of it is
+ * all of it less what payments have set aside, or none while the channel is
+ * held. So every unit of the gap counts.
  */
-export function unreachableSats(balance: Balance): number {
+export function unreachableSats(balance: Balance): Amount {
+  if (!inSats(balance)) {
+    const { availableSats, pendingSats, totalSats = availableSats } = balance;
+    return beyond(totalSats, [availableSats, pendingSats]);
+  }
   const { totalSats } = balance;
   if (totalSats === undefined) return 0;
   const gap =
@@ -127,15 +143,25 @@ export const CHANNEL_FLOOR_SATS = 25_000;
  * Money out of reach (`unreachableSats`) swells the pill too, and takes its
  * share of it beside the spendable part and the glass. What the glass looks
  * like still answers only for the money in flight.
+ *
+ * An asset's units are shared out as exactly as they are drawn (`weigh`). The
+ * record is about bitcoin's channel, and says nothing of them, and while part
+ * of the balance is not known there is no split to draw.
  */
 export function vesselVisual(
   balance: Balance,
   lfbw: Lfbw,
   connected = true,
 ): VesselVisual {
-  const available = Math.max(0, balance.availableSats);
-  const pending = Math.max(0, balance.pendingSats);
-  const away = unreachableSats(balance);
+  const gap = unreachableSats(balance);
+  const sats = inSats(balance);
+  const [available, pending, away] = sats
+    ? [
+        Math.max(0, balance.availableSats),
+        Math.max(0, balance.pendingSats),
+        Number(gap),
+      ]
+    : weigh([balance.availableSats, balance.pendingSats, gap]);
   const inFlight = pending > 0;
   const whole = available + away + pending;
   const plain: VesselVisual = {
@@ -149,6 +175,7 @@ export function vesselVisual(
     tone: 'bloom',
     retry: false,
   };
+  if (!sats) return plain;
   const last = inFlight ? lfbw?.lastChannelize : undefined;
   const splice = lfbw?.lastSplice;
   const decided = last?.action === 'wait' ? last.reason ?? '' : null;

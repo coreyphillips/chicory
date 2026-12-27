@@ -20,12 +20,15 @@ import type {
   EntryExitAnimationFunction,
   LayoutAnimationFunction,
 } from 'react-native-reanimated';
+import type { AssetUnit } from '@beignet/wallet-core';
+import { unitName } from '../../amount';
 import { announce } from '../../design/announce';
 import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import type { GlyphName } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
+import { fitUnits } from '../../glyphs/fitUnits';
 import { Whisper } from '../../glyphs/Whisper';
 import { popIn, useShake } from '../../motion/effects';
 import { riseIn } from '../../motion/presets';
@@ -41,16 +44,33 @@ import {
 import { BANG, DrawnGlyph } from '../send/DrawnGlyph';
 import type { Stroke } from '../send/DrawnGlyph';
 import { WaitingClock } from '../send/LoopingGlyphs';
-import { AMOUNT_SIZES, amountLine, amountSize, easeFrom } from './fit';
+import {
+  AMOUNT_SIZES,
+  SHAKE_TRAVEL,
+  amountLine,
+  amountSize,
+  easeFrom,
+} from './fit';
 import { Keypad } from './Keypad';
-import { amountCells, digitsOnly, grouped, isBlank, pressKey } from './keys';
+import {
+  amountCells,
+  grouped,
+  isBlank,
+  keyedText,
+  pointKey,
+  pressKey,
+  whyRefused,
+} from './keys';
 import type { AmountTone, KeyName } from './keys';
 
-/** Amounts are entered in sats, whatever unit the balance shows. */
+/** Bitcoin is entered in sats, whatever unit the balance shows. */
 const UNIT = 'sats';
 
 /** How far an amount and its unit grow with Dynamic Type. */
 const AMOUNT_SCALE = 1.2;
+
+/** The size of the unit after the digits. */
+const UNIT_SIZE = typography.heroUnit.fontSize;
 
 /** The size of the lock beside an amount set elsewhere. */
 const MARK = 16;
@@ -260,6 +280,12 @@ export interface AmountReadoutProps {
    * Without it, as in a pane out of use, the keys take no touches.
    */
   onChangeText?: (text: string) => void;
+  /**
+   * The asset the amount is entered in, in place of sats: the keypad has a
+   * point if it has decimals, and what is reported is the text keyed, such as
+   * `1234.5`, for `unitsOf` to read.
+   */
+  asset?: AssetUnit | null;
   /** What a screen reader hears in place of an amount while there is none. */
   placeholder?: string;
   /** What a screen reader hears after the amount. */
@@ -306,7 +332,8 @@ export interface AmountReadoutProps {
  * whole eases to where its new width centres it, never past its field.
  * Holding backspace clears the amount. A 17th digit is refused: the amount
  * flashes radish and shakes, with a rigid tap, and a screen reader is told
- * why.
+ * why. So is a decimal more than an asset has, and more than there can be of
+ * one.
  *
  * `tone` colours the amount against what it may be, with a micro-glyph for
  * each: honey and a clock when more than can be sent now, radish and a bang,
@@ -321,6 +348,7 @@ export function AmountReadout({
   accessibilityLabel,
   value,
   onChangeText,
+  asset = null,
   placeholder,
   hint,
   editable = true,
@@ -332,8 +360,8 @@ export function AmountReadout({
   symbol = false,
   ref,
 }: AmountReadoutProps) {
-  const digits = digitsOnly(value);
-  const cells = amountCells(digits);
+  const digits = keyedText(value, asset);
+  const cells = amountCells(digits, asset);
   const refusal = useShake();
   const flash = useSharedValue(0);
   const flashStyle = useAnimatedStyle(() => ({ opacity: flash.get() }));
@@ -341,18 +369,22 @@ export function AmountReadout({
 
   // The keys read the latest amount through a ref, so the keypad's handlers
   // stay the same from one digit to the next and it never redraws for one.
-  const latest = useRef({ digits, onChangeText });
+  const latest = useRef({ digits, onChangeText, asset });
   useLayoutEffect(() => {
-    latest.current = { digits, onChangeText };
+    latest.current = { digits, onChangeText, asset };
   });
   const onKey = useCallback(
     (key: KeyName) => {
       const now = latest.current;
-      const next = pressKey(now.digits, key);
+      const next = pressKey(now.digits, key, now.asset);
       if (next === null) {
         // Felt, seen and heard: a screen reader is told why the key did
         // nothing.
-        announce(copy.keypad.refused);
+        announce(
+          now.asset
+            ? whyRefused(now.digits, key, now.asset)
+            : copy.keypad.refused,
+        );
         haptics.rigid();
         flash.set(
           withSequence(
@@ -394,9 +426,8 @@ export function AmountReadout({
     shake();
   }, [shakes, shake]);
 
-  const shown = grouped(digits);
+  const shown = grouped(digits, asset);
   const color = TONES[tone];
-  const { prefix, suffix } = unitAffixes(UNIT, symbol);
   const marks = [editable ? null : 'lock', MARKS[tone]].filter(
     (mark): mark is GlyphName => mark !== null,
   );
@@ -412,20 +443,41 @@ export function AmountReadout({
   }, []);
   const field = room ?? width - 2 * space.xl;
   const textScale = Math.min(fontScale, AMOUNT_SCALE);
-  const size = amountSize(
-    {
-      figures: Math.max(1, cells.length),
-      separators: cells.filter(cell => cell.text.endsWith(',')).length,
-      marks: marks.map(mark => MARK_GAP + (mark === 'lock' ? MARK : STATE_PIP)),
-      symbol,
-    },
-    field,
-    textScale,
+  const markWidths = marks.map(
+    mark => MARK_GAP + (mark === 'lock' ? MARK : STATE_PIP),
   );
+  const fit = asset
+    ? fitUnits(shown || '0', asset, {
+        figure: AMOUNT_SIZES[0],
+        unit: UNIT_SIZE,
+        room: field - 2 * SHAKE_TRAVEL,
+        scale: textScale,
+        beside: markWidths.reduce((sum, mark) => sum + mark, 0),
+      })
+    : null;
+  const size =
+    fit?.size ??
+    amountSize(
+      {
+        figures: Math.max(1, cells.length),
+        separators: cells.filter(cell => cell.text.endsWith(',')).length,
+        marks: markWidths,
+        symbol,
+      },
+      field,
+      textScale,
+    );
   const sized =
     size === AMOUNT_SIZES[0]
       ? null
       : { fontSize: size, lineHeight: amountLine(size) };
+  const { prefix, suffix } = fit
+    ? { prefix: '', suffix: fit.label }
+    : unitAffixes(UNIT, symbol);
+  const unitSized = fit && fit.unit < UNIT_SIZE ? { fontSize: fit.unit } : null;
+  // A point that nothing follows yet is not read out.
+  const spokenUnit = asset ? unitName(asset) : UNIT;
+  const heard = shown.replace(/\.$/, '');
   return (
     <>
       <Reanimated.View
@@ -434,7 +486,9 @@ export function AmountReadout({
         accessible
         accessibilityLabel={accessibilityLabel}
         accessibilityValue={{
-          text: shown ? `${shown} ${UNIT}` : placeholder || `0 ${UNIT}`,
+          text: heard
+            ? `${heard} ${spokenUnit}`
+            : placeholder || `0 ${spokenUnit}`,
         }}
         accessibilityHint={hint}
         accessibilityState={{ disabled: !editable, busy }}
@@ -491,7 +545,10 @@ export function AmountReadout({
           {/* The unit and the marks stand where the digits end, at once, so
             no digit is ever drawn over them on its way in. */}
           {suffix ? (
-            <Text style={styles.unit} maxFontSizeMultiplier={AMOUNT_SCALE}>
+            <Text
+              style={unitSized ? [styles.unit, unitSized] : styles.unit}
+              maxFontSizeMultiplier={AMOUNT_SCALE}
+            >
               {suffix}
             </Text>
           ) : null}
@@ -514,6 +571,7 @@ export function AmountReadout({
           onKey={onKey}
           onClear={onClear}
           blank={isBlank(digits)}
+          point={pointKey(digits, asset)}
           disabled={busy || !onChangeText}
         />
       ) : null}

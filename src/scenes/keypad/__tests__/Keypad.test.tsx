@@ -18,12 +18,20 @@ import { GLYPHS } from '../../../design/glyphs';
 import { palette } from '../../../design/palette';
 import * as tokens from '../../../motion/tokens';
 import { Pane } from '../../../stage/panes/Pane';
+import { copyViolations } from '../../../../test-support/copyGuard';
+import { assetUnitOf } from '../../../../test-support/fixtures';
 import { mount } from '../../../../test-support/guard';
 import { amountValue, enterAmount } from '../../../../test-support/keypad';
-import { find, press, visibleText } from '../../../../test-support/query';
+import {
+  drawnIn,
+  find,
+  press,
+  visibleText,
+} from '../../../../test-support/query';
 import { AmountReadout, STATE_GLYPH, STATE_PIP, leave } from '../AmountReadout';
 import { amountSize } from '../fit';
 import { CLEAR_AFTER_MS } from '../Keypad';
+import { unitsOf } from '../keys';
 import type { AmountTone } from '../keys';
 
 /**
@@ -600,4 +608,213 @@ test('under Reduce Motion a deleted digit only fades, as faint and as fast', asy
   const { from, runs } = leaving();
   expect(from).toEqual({ opacity: 0.3 });
   expect(runs).toEqual([{ to: 0, ms: tokens.durations.tick / 2 }]);
+});
+
+describe('an amount of an asset', () => {
+  const usdt = assetUnitOf();
+  const MOST = '18446744073709551615';
+  const label = copy.amount.fieldIn(usdt);
+  const { point } = copy.amount;
+
+  /** The readout as a screen would hold it, and what it was last handed. */
+  async function entry(
+    over: Partial<React.ComponentProps<typeof AmountReadout>> = {},
+    start = '',
+  ) {
+    const held = { text: start };
+    function Entry() {
+      const [value, setValue] = useState(start);
+      return (
+        <AmountReadout
+          accessibilityLabel={label}
+          value={value}
+          onChangeText={text => {
+            held.text = text;
+            setValue(text);
+          }}
+          asset={usdt}
+          symbol
+          {...over}
+        />
+      );
+    }
+    const tree = await mount(<Entry />);
+    const shown = () =>
+      tree.root.find(
+        node =>
+          typeof node.type === 'string' &&
+          node.props.accessibilityLabel === label,
+      );
+    return {
+      tree,
+      held,
+      keys: async (keys: string) => {
+        for (const key of keys) {
+          await press(tree, key === '.' ? point : key);
+        }
+      },
+      drawn: () => drawnIn(shown()),
+      heard: () => shown().props.accessibilityValue.text as string,
+      /** Each text of the amount, with its size. */
+      sizes: () =>
+        shown()
+          .findAll(
+            node =>
+              typeof node.type === 'string' &&
+              node.children.some(child => typeof child === 'string'),
+          )
+          .map(node => ({
+            text: node.children.join(''),
+            size: StyleSheet.flatten(node.props.style).fontSize as number,
+          })),
+    };
+  }
+
+  test('is keyed with a point, and drawn, heard and handed over as one text', async () => {
+    const { tree, held, keys, drawn, heard } = await entry();
+    // Nothing yet: the dust 0, in the asset and not in bitcoin's sign.
+    expect(drawn()).toBe('0USDT');
+    expect(heard()).toBe('0 USDT');
+    await keys('1234');
+    expect(drawn()).toBe('1,234USDT');
+    await keys('.');
+    expect(drawn()).toBe('1,234.USDT');
+    // A point that nothing follows yet is not read out.
+    expect(heard()).toBe('1,234 USDT');
+    await keys('5');
+    expect(drawn()).toBe('1,234.5USDT');
+    expect(heard()).toBe('1,234.5 USDT');
+    expect(held.text).toBe('1234.5');
+    expect(unitsOf(held.text, usdt)).toBe('123450');
+    expect(copyViolations(tree, { data: [], tickers: ['USDT'] })).toEqual([]);
+    await act(async () => tree.unmount());
+  });
+
+  test('its point stands in the empty slot, once, and only with decimals', async () => {
+    const { tree, held, keys } = await entry();
+    expect(keyed(tree, point).props).toMatchObject({
+      accessibilityRole: 'button',
+      accessibilityState: { disabled: false },
+    });
+    expect(drawnIn(keyed(tree, point))).toBe('.');
+    // First on nothing, it brings its zero.
+    await keys('.');
+    expect(held.text).toBe('0.');
+    expect(keyed(tree, point).props.accessibilityState).toEqual({
+      disabled: true,
+    });
+    expect(
+      StyleSheet.flatten(keyed(tree, point).findByType(Text).props.style).color,
+    ).toBe(palette.dust);
+    await press(tree, copy.keypad.backspace);
+    expect(held.text).toBe('');
+    expect(keyed(tree, point).props.accessibilityState).toEqual({
+      disabled: false,
+    });
+    await act(async () => tree.unmount());
+    // Whole units, decimals that nobody knows, and sats have none.
+    for (const asset of [
+      assetUnitOf({ decimals: 0 }),
+      assetUnitOf({ decimals: null }),
+      null,
+    ]) {
+      const other = await entry({ asset });
+      expect(find(other.tree, point)).toBeUndefined();
+      await act(async () => other.tree.unmount());
+    }
+  });
+
+  test('a decimal too many and more than there can be are refused, and why is said', async () => {
+    const said = jest.mocked(
+      AccessibilityInfo.announceForAccessibilityWithOptions,
+    );
+    for (const [start, key, why] of [
+      ['12.34', '5', 'Enter at most 2 decimals.'],
+      ['184467440737095516.1', '6', 'That is more than an asset can have.'],
+    ]) {
+      said.mockClear();
+      jest.mocked(HapticFeedback.trigger).mockClear();
+      const { tree, held, keys } = await entry({}, start);
+      await keys(key);
+      expect(held.text).toBe(start);
+      expect(felt()).toEqual(['rigid']);
+      expect(said.mock.calls.map(([text]) => text)).toEqual([why]);
+      await act(async () => tree.unmount());
+    }
+  });
+
+  test('a text from elsewhere is drawn and keyed on as the amount it is', async () => {
+    for (const [start, shown, key, next] of [
+      ['1,234.5', '1,234.5USDT', '6', '1234.56'],
+      [' 42 ', '42USDT', '0', '420'],
+      // No amount of it: nothing is shown, and a key begins anew.
+      ['12.345', '0USDT', '7', '7'],
+      ['1e5', '0USDT', '7', '7'],
+    ]) {
+      const { tree, held, keys, drawn } = await entry({}, start);
+      expect(drawn()).toBe(shown);
+      await keys(key);
+      expect(held.text).toBe(next);
+      await act(async () => tree.unmount());
+    }
+  });
+
+  test('another asset in the same field has its own decimals', async () => {
+    const over = { asset: usdt };
+    const { tree, held, keys } = await entry(over, '12.3');
+    over.asset = assetUnitOf({ decimals: 3 });
+    // The first key draws the field with it, and the second is its third decimal.
+    await keys('45');
+    expect(held.text).toBe('12.345');
+    await act(async () => tree.unmount());
+  });
+
+  test('on a page of 320 its name shrinks with its figures', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    Dimensions.set({ window: { ...window, width: 320 }, screen });
+    const over = { asset: assetUnitOf({ decimals: 8 }) };
+    const { tree, sizes } = await entry(over, '1234567890.12345678');
+    const row = sizes();
+    expect(row[0]).toEqual({ text: '1,', size: 12 });
+    expect(row[row.length - 1]).toEqual({ text: 'USDT', size: 12 });
+    await act(async () => tree.unmount());
+    Dimensions.set({ window, screen });
+  });
+
+  test('every digit there can be fits its field with its name and its marks', async () => {
+    const long = assetUnitOf({ ticker: 'LONGTICKERNAME', decimals: 8 });
+    const { fontScale, width } = Dimensions.get('window');
+    const scale = Math.min(fontScale, 1.2);
+    const { tree, sizes, drawn } = await entry(
+      { asset: long, tone: 'over-total', editable: false },
+      `${MOST.slice(0, -8)}.${MOST.slice(-8)}`,
+    );
+    expect(drawn()).toContain('184,467,440,737.09551615');
+    const row = sizes();
+    const figure = row[0].size;
+    expect(figure).toBeLessThan(48);
+    // San Francisco's advances, the wider of the two system faces.
+    const wide = row.reduce(
+      (sum, { text, size }) =>
+        sum +
+        scale *
+          (/\d/.test(text)
+            ? (0.65 + (text.endsWith(',') ? 0.31 : 0)) * size
+            : text === '.'
+            ? 0.31 * size
+            : text.length * 0.8 * size),
+      // The gap before the name, the lock and the disc, and their gaps.
+      6 + 8 + 16 + 8 + STATE_PIP,
+    );
+    const shake = Math.max(...tokens.SHAKE.map(Math.abs));
+    expect(wide).toBeLessThanOrEqual(width - 48 - 2 * shake);
+    await act(async () => tree.unmount());
+    // An ordinary amount is as large as one in sats.
+    const plain = await entry({}, '12.50');
+    expect(plain.sizes().map(({ size }) => size)).toEqual([
+      48, 48, 48, 48, 48, 15,
+    ]);
+    await act(async () => plain.tree.unmount());
+  });
 });

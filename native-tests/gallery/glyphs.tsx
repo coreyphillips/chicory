@@ -66,19 +66,19 @@ const benched = (take: Take): Take => ({
 });
 
 /** A glyph drawn and left alone. */
-const glyph = (name: string, view: () => ReactElement): Shot => ({
+export const glyph = (name: string, view: () => ReactElement): Shot => ({
   name,
   make: () => benched({ view: view() }),
 });
 
 /** A glyph drawn as `views`, in turn. */
-const changing = (name: string, views: () => ReactElement[]): Shot => ({
+export const changing = (name: string, views: () => ReactElement[]): Shot => ({
   name,
   make: () => benched(sequence(...views())),
 });
 
 /** A glyph drawn, then touched by `steps`. */
-const touched = (name: string, make: () => Take): Shot => ({
+export const touched = (name: string, make: () => Take): Shot => ({
   name,
   make: () => benched(make()),
 });

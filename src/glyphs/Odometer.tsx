@@ -12,7 +12,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import type { LayoutChangeEvent, TextStyle } from 'react-native';
+import type { LayoutChangeEvent, TextProps, TextStyle } from 'react-native';
 import Reanimated, {
   FadeIn,
   FadeOut,
@@ -30,6 +30,8 @@ import type {
   SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
+import { isAsset, isKnown, isPositive, unitsText } from '../amount';
+import type { Amount, AssetAmount } from '../amount';
 import { copy } from '../design/copy';
 import { mixHex, palette } from '../design/palette';
 import { fract, useAwake, useLoop } from '../motion/loops';
@@ -37,6 +39,7 @@ import { steady } from '../motion/steady';
 import { curves, durations, springs } from '../motion/tokens';
 import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
+import { UNIT_GROWS } from '../stage/layout';
 import {
   MASK,
   SYMBOL_SCALE,
@@ -47,6 +50,7 @@ import {
   unitAffixes,
 } from '../theme';
 import type { Unit } from '../theme';
+import { fitUnits } from './fitUnits';
 
 /**
  * A rolling amount (REDESIGN.md 5, Odometer). Each digit is a clipped column
@@ -79,6 +83,14 @@ import type { Unit } from '../theme';
  * and until it has one the window's width between the page edges. When it
  * steps to another size with the unit unchanged, the figures crossfade over
  * 160ms rather than jump; a new unit brings its cells in at the new size.
+ *
+ * An amount of an asset has one face, whatever `unit` and `symbol` say: its
+ * figures and its ticker, with every decimal it has. It fits `room` in every
+ * variant (`fitUnits`), since it can have 20 digits, and hidden it is the dots
+ * alone. At rest each cell is a character of the amount as it is written. A
+ * roll counts through halves of it (`Halves`), as no number holds it whole.
+ * Another asset swaps the cells, as another unit does, and so does an amount
+ * that is not known, which is a dash.
  */
 export type OdometerVariant =
   | 'hero'
@@ -88,7 +100,8 @@ export type OdometerVariant =
   | 'row';
 
 export interface OdometerProps {
-  sats: number;
+  /** The amount: sats, or an asset's units. */
+  sats: Amount;
   unit: Unit;
   /** Sats are drawn as `₿2,000` rather than `2,000 sats`. */
   symbol?: boolean;
@@ -98,7 +111,10 @@ export interface OdometerProps {
   color?: string;
   /** Drawn before the digits, and dropped while masked. */
   sign?: '+' | '-' | null;
-  /** The width the hero may take, as its container measured it. */
+  /**
+   * The width the hero may take, as its container measured it, and an amount
+   * of an asset in any variant.
+   */
   room?: number;
   /**
    * How long a roll takes, in place of `rollDuration` of the change: for a
@@ -136,10 +152,10 @@ export type OdometerCell =
   | {
       kind: 'digit';
       key: string;
-      /** The power of ten, in sats, this column counts. */
+      /** The power of ten, in sats or in units, this column counts. */
       place: number;
       digit: number;
-      /** A trailing zero of a BTC amount, drawn in dust. */
+      /** A trailing zero of a BTC amount or an asset's, drawn in dust. */
       dim: boolean;
     }
   | {
@@ -178,10 +194,59 @@ export function digitPosition(v: number, k: number): number {
   return (whole % 10) + smoothstep(carry);
 }
 
-/** How far column `k` has carried toward its next digit at `v`, 0 to 1. */
-function carryOf(v: number, k: number): number {
+/** How many places the lower of an amount's halves counts, and to what. */
+const HALF_PLACES = 10;
+const HALF = 10 ** HALF_PLACES;
+
+/**
+ * An amount of up to 20 digits as two numbers, since one holds only 15 of them
+ * for certain: its last ten digits, and what stands before those. Each is
+ * exact.
+ */
+export interface Halves {
+  high: number;
+  low: number;
+}
+
+/** What a roll counts through: sats, or an asset's units. */
+export type Counted = number | Halves;
+
+/** An asset's amount as it is written, in halves. */
+export function halvesOf(text: string): Halves {
+  const digits = text.replace(/\D/g, '');
+  return {
+    high: Number(digits.slice(0, -HALF_PLACES)),
+    low: Number(digits.slice(-HALF_PLACES)),
+  };
+}
+
+/** The digit place `k` shows at `at`, before it carries. */
+function digitAt(at: Counted, k: number): number {
   'worklet';
-  return digitPosition(v, k) - (Math.floor(v / 10 ** k) % 10);
+  if (typeof at === 'number') return Math.floor(at / 10 ** k) % 10;
+  return k < HALF_PLACES
+    ? Math.floor(at.low / 10 ** k) % 10
+    : Math.floor(at.high / 10 ** (k - HALF_PLACES)) % 10;
+}
+
+/**
+ * `digitPosition` for either kind of amount. A place in the upper half turns
+ * as any other does, once every place below it shows a 9: those of its own
+ * half, and all ten of the lower one, whose ones then roll from 9 to 0.
+ */
+function standing(at: Counted, k: number): number {
+  'worklet';
+  if (typeof at === 'number') return digitPosition(at, k);
+  if (k < HALF_PLACES) return digitPosition(at.low, k);
+  const u = 10 ** (k - HALF_PLACES);
+  const carry = at.high % u === u - 1 ? Math.max(0, at.low - (HALF - 1)) : 0;
+  return digitAt(at, k) + smoothstep(Math.min(1, carry));
+}
+
+/** How far column `k` has carried toward its next digit at `at`, 0 to 1. */
+function carryOf(at: Counted, k: number): number {
+  'worklet';
+  return standing(at, k) - digitAt(at, k);
 }
 
 /**
@@ -221,9 +286,13 @@ export function floorPlace(unit: Unit): number {
  * "065,446": a count up from 0 grows its places as it reaches them, and one
  * rolling in rolls up from blank, as a mechanical counter's does.
  */
-export function leadingZero(v: number, k: number, floor: number): boolean {
+export function leadingZero(v: Counted, k: number, floor: number): boolean {
   'worklet';
-  return k > floor && v < 10 ** k;
+  if (k <= floor) return false;
+  if (typeof v === 'number') return v < 10 ** k;
+  return k < HALF_PLACES
+    ? v.high === 0 && v.low < 10 ** k
+    : v.high < 10 ** (k - HALF_PLACES);
 }
 
 /**
@@ -235,7 +304,7 @@ export function leadingZero(v: number, k: number, floor: number): boolean {
 export function rowInk(
   row: number,
   pos: number,
-  v: number,
+  v: Counted,
   k: number,
   floor: number,
 ): number {
@@ -252,7 +321,7 @@ export function rowInk(
  * before the figure's first digit.
  */
 export function placeInk(
-  v: number,
+  v: Counted,
   k: number,
   floor: number,
   pos: number,
@@ -296,15 +365,55 @@ function wrap(pos: number): number {
 }
 
 /**
- * A roll in flight: the amounts it runs between, and for each place how far
- * the column was drawn from digitPosition when the roll set out. Columns
- * below `snap` turn too fast to be seen sliding, and show whole rows.
+ * A roll in flight: the amounts it runs between, which are of one kind, and
+ * for each place how far the column was drawn from digitPosition when the roll
+ * set out. Columns below `snap` turn too fast to be seen sliding, and show
+ * whole rows.
+ *
+ * Its clock `v` is the amount itself in sats. Between two amounts of an asset
+ * it is how much of the way has been run, from 0 to 1.
  */
 export interface Roll {
-  from: number;
-  to: number;
+  from: Counted;
+  to: Counted;
   lead: number[];
   snap?: number;
+}
+
+/** No roll: the columns stand at `at`. */
+export const restingAt = (at: Counted): Roll => ({
+  from: at,
+  to: at,
+  lead: [],
+});
+
+/**
+ * How far it is from one amount to the other. Between two amounts of an asset
+ * this is as near as a number comes: a pace, and never an amount to show.
+ */
+function spanOf(from: Counted, to: Counted): number {
+  'worklet';
+  if (typeof from === 'number' || typeof to === 'number') {
+    return Number(to) - Number(from);
+  }
+  return (to.high - from.high) * HALF + (to.low - from.low);
+}
+
+/**
+ * The amount `roll` has reached at `v`. In an asset both ends are exact, and
+ * what a number loses of the way between is far less than a frame of it.
+ */
+export function reached(v: number, roll: Roll): Counted {
+  'worklet';
+  const { from, to } = roll;
+  if (typeof from === 'number' || typeof to === 'number') return v;
+  if (v >= 1) return to;
+  const low = from.low + v * spanOf(from, to);
+  const carried = Math.floor(low / HALF);
+  return {
+    high: from.high + carried,
+    low: Math.max(0, low - carried * HALF),
+  };
 }
 
 /** A painted frame, in ms. */
@@ -321,7 +430,7 @@ export const SNAP_RATE = 0.5;
 
 /**
  * The lowest place that is still drawn sliding across a roll of `delta`
- * sats over `duration` ms: every column below it passes more than
+ * sats or units over `duration` ms: every column below it passes more than
  * SNAP_RATE rows a frame.
  */
 export function snapBelow(delta: number, duration: number): number {
@@ -341,10 +450,12 @@ export function snapBelow(delta: number, duration: number): number {
  */
 export function rollPosition(v: number, k: number, roll: Roll): number {
   'worklet';
-  const span = roll.to - roll.from;
-  const p = span === 0 ? 1 : Math.min(1, Math.max(0, (v - roll.from) / span));
+  const { from, to } = roll;
+  const span = spanOf(from, to);
+  const run = typeof from === 'number' ? (v - from) / span : v;
+  const p = span === 0 ? 1 : Math.min(1, Math.max(0, run));
   const pos = wrap(
-    digitPosition(v, k) +
+    standing(reached(v, roll), k) +
       (1 - p) * (roll.lead[k] ?? 0) -
       p * carryOf(roll.to, k),
   );
@@ -352,30 +463,45 @@ export function rollPosition(v: number, k: number, roll: Roll): number {
   return k < (roll.snap ?? 0) ? Math.round(pos) : pos;
 }
 
+/** How much of place `k`'s figure shows at `v` during `roll` (`placeInk`). */
+function rollInk(v: number, k: number, floor: number, roll: Roll): number {
+  'worklet';
+  return placeInk(reached(v, roll), k, floor, rollPosition(v, k, roll));
+}
+
+/** How many places `at` has. */
+const placesOf = (at: Counted): number =>
+  typeof at === 'number'
+    ? String(Math.ceil(at)).length
+    : at.high > 0
+    ? HALF_PLACES + String(at.high).length
+    : String(Math.ceil(at.low)).length;
+
 /**
- * A roll from `from` to `to`, over `duration` ms when it is known. One that
+ * A roll from `at` to `to`, over `duration` ms when it is known. One that
  * takes over from a roll still under way sets out from where that one had
- * drawn each column, so nothing jumps. Given its length, the columns too
- * fast to be seen sliding show whole rows (`snapBelow`).
+ * drawn each column, so nothing jumps, and `at` is then that roll's clock. An
+ * asset's always takes over from one, if only from the one it rests at
+ * (`restingAt`), since its clock alone says no amount. Given its length, the
+ * columns too fast to be seen sliding show whole rows (`snapBelow`).
  */
 export function startRoll(
-  from: number,
-  to: number,
+  at: number,
+  to: Counted,
   previous: Roll | null,
   duration?: number,
 ): Roll {
-  const places = String(Math.ceil(Math.max(from, to))).length + 1;
+  const from = previous ? reached(at, previous) : at;
+  const places = Math.max(placesOf(from), placesOf(to)) + 1;
   const lead = Array.from({ length: places }, (_, k) => {
-    const shown = previous
-      ? rollPosition(from, k, previous)
-      : Math.floor(from / 10 ** k) % 10;
-    const off = shown - digitPosition(from, k);
+    const shown = previous ? rollPosition(at, k, previous) : digitAt(from, k);
+    const off = shown - standing(from, k);
     // The short way round a column's ten digits.
     return off - 10 * Math.round(off / 10);
   });
   return duration === undefined
     ? { from, to, lead }
-    : { from, to, lead, snap: snapBelow(to - from, duration) };
+    : { from, to, lead, snap: snapBelow(spanOf(from, to), duration) };
 }
 
 /**
@@ -415,6 +541,56 @@ export function cellsFor(sats: number, unit: Unit): OdometerCell[] {
   return cells;
 }
 
+/** How many decimals an asset's amount is written with. */
+const decimalsIn = (text: string): number => text.split('.')[1]?.length ?? 0;
+
+/**
+ * The cells for an asset's amount as it is written, `text`: one for each of
+ * its characters, keyed by place as `cellsFor` keys them, with the zeros after
+ * its last significant decimal dim. No digit is counted out of a number, so
+ * what stands at rest is what wallet-core wrote.
+ */
+export function unitCells(text: string): OdometerCell[] {
+  const zeros = text.length - text.replace(/0+$/, '').length;
+  const trailing = Math.min(decimalsIn(text), zeros);
+  let place = text.replace(/\D/g, '').length;
+  return [...text].map((char): OdometerCell => {
+    if (char === '.' || char === ',') {
+      const key = char === '.' ? 'point' : `m${place}`;
+      return { kind: 'mark', key, char, place };
+    }
+    place -= 1;
+    return {
+      kind: 'digit',
+      key: `d${place}`,
+      place,
+      digit: Number(char),
+      dim: place < trailing,
+    };
+  });
+}
+
+/**
+ * What the cells are made from: sats, or an asset's amount as it is written.
+ * Either is empty while it is not known.
+ */
+type Read = number | string;
+
+const readCells = (read: Read, unit: Unit): OdometerCell[] =>
+  typeof read === 'number' ? cellsFor(read, unit) : unitCells(read);
+
+/** How much is read, whichever way it went. */
+const sizeOf = (read: Read): Read =>
+  typeof read === 'number' ? Math.abs(read) : read;
+
+/** Whichever of two amounts in one face has more places. */
+const wider = (a: Read, b: Read): Read =>
+  typeof a === 'number' && typeof b === 'number'
+    ? Math.max(Math.abs(a), Math.abs(b))
+    : String(a).length > String(b).length
+    ? a
+    : b;
+
 /**
  * The cells a roll from `from` to `to` passes through: the target's, plus
  * any leading column only the other end has, so a digit that is going away
@@ -422,9 +598,9 @@ export function cellsFor(sats: number, unit: Unit): OdometerCell[] {
  * from blank. A leading place stays blank, and its cell and the separator
  * after it shut, while the amount is below it (`leadingZero`, `cellOpen`).
  */
-export function rollCells(from: number, to: number, unit: Unit) {
-  const target = cellsFor(to, unit);
-  const wide = cellsFor(Math.max(Math.abs(from), Math.abs(to)), unit);
+export function rollCells(from: Read, to: Read, unit: Unit) {
+  const target = readCells(to, unit);
+  const wide = readCells(wider(from, to), unit);
   if (wide.length === target.length) return target;
   const kept = new Map(target.map(cell => [cell.key, cell]));
   return wide.map(cell => kept.get(cell.key) ?? cell);
@@ -453,15 +629,28 @@ const UNIT_TO_FIGURE = 15 / 20;
  * the unit beside the 20pt line figures is. So the hero's unit keeps 15pt as
  * it shrinks into the mini strip, where the container alone would draw it
  * at 5, and a hero stepped down for a long BTC amount keeps it in step.
+ * Beside a long amount of an asset the unit is set smaller than 15, at
+ * `unitSize`, and that is then the most. And `name` can be far longer than
+ * "sats", so it grows by no more than that does and what its amount leaves of
+ * the room: what stands beside the strip can count on its width.
  */
-export function unitScaleFor(scaled: number, fontSize: number): number {
+export function unitScaleFor(
+  scaled: number,
+  fontSize: number,
+  unitSize?: number,
+  name?: { wide: number; spare: number } | null,
+): number {
   'worklet';
-  const drawn = UNIT_SIZE * scaled;
+  const own = unitSize ?? UNIT_SIZE;
+  const drawn = own * scaled;
   const wanted = Math.min(
-    UNIT_SIZE,
+    own,
     Math.max(drawn, UNIT_TO_FIGURE * fontSize * scaled),
   );
-  return drawn > 0 ? wanted / drawn : 1;
+  if (drawn <= 0) return 1;
+  if (!name?.wide) return wanted / drawn;
+  const most = 1 + (UNIT_GROWS / scaled + name.spare) / name.wide;
+  return Math.min(wanted / drawn, most);
 }
 
 /**
@@ -561,10 +750,21 @@ export function staleDip(ms: number, index: number): number {
 export type OdometerPhase = 'rest' | 'roll' | 'scramble' | 'unscramble';
 
 interface Reading {
-  sats: number;
-  unit: Unit;
+  sats: Read;
+  /** What the cells are drawn in: a unit, or an asset's face (`faceOf`). */
+  unit: string;
   masked: boolean;
 }
+
+/**
+ * What an asset's cells are drawn in. Another asset, the same one with other
+ * decimals, and an amount that is not known are each a face of their own,
+ * since no roll leads from one to the other.
+ */
+const faceOf = ({ unit }: AssetAmount, known: boolean): string =>
+  `${unit === 'unknown' ? unit : `${unit.assetId}/${unit.decimals}`}${
+    known ? '' : '?'
+  }`;
 
 /**
  * The phase a change from `before` to `after` starts. A new unit swaps the
@@ -597,20 +797,47 @@ const VARIANTS: Record<OdometerVariant, TextStyle> = {
   row: typography.row,
 };
 
-/** The hero at each of its sizes, its line height and tracking in step. */
-const HERO_AT: Record<number, TextStyle> = Object.fromEntries(
-  HERO_SIZES.map(size => [
-    size,
-    {
-      ...typography.hero,
-      fontSize: size,
-      lineHeight: Math.round(
-        ((typography.hero.lineHeight ?? 0) * size) / HERO_SIZES[0],
-      ),
-      letterSpacing: heroSpacing(size),
-    },
-  ]),
-);
+/** The figures at the sizes they have stepped down to. */
+const STEPPED = new Map<string, TextStyle>();
+
+/**
+ * `variant` at `size`, its line height and tracking in step, and the same
+ * object each time, as the cells are drawn afresh for a new one.
+ */
+function steppedTo(variant: OdometerVariant, size: number): TextStyle {
+  const own = VARIANTS[variant];
+  const share = size / (own.fontSize ?? size);
+  if (share === 1) return own;
+  const key = `${variant}${size}`;
+  const made = STEPPED.get(key) ?? {
+    ...own,
+    fontSize: size,
+    lineHeight: Math.round((own.lineHeight ?? size) * share),
+    letterSpacing: (own.letterSpacing ?? 0) * share,
+  };
+  STEPPED.set(key, made);
+  return made;
+}
+
+/**
+ * `style` as it is drawn with the text `scale` times its size. An asset's
+ * figures are set so, and the system told to leave them (`SET`): Android caps
+ * the size of a text it grows (`maxFontSizeMultiplier`) and not the line it
+ * stands in, so figures stepped down would sink in their cells and lose their
+ * feet, and it grows large ones by less than they were fitted for.
+ */
+const grownBy = (style: TextStyle, scale: number): TextStyle => ({
+  ...style,
+  fontSize: (style.fontSize ?? 0) * scale,
+  lineHeight: (style.lineHeight ?? 0) * scale,
+  letterSpacing: (style.letterSpacing ?? 0) * scale,
+});
+
+/** How a text grows with the system's text size. */
+type Grows = Pick<TextProps, 'allowFontScaling' | 'maxFontSizeMultiplier'>;
+
+/** Not at all: it is set as large as it is drawn (`grownBy`). */
+const SET: Grows = { allowFontScaling: false };
 
 /** Big figures stop growing sooner, so they never outrun the screen. */
 export const MAX_SCALE: Record<OdometerVariant, number> = {
@@ -620,6 +847,9 @@ export const MAX_SCALE: Record<OdometerVariant, number> = {
   line: 1.4,
   row: 1.4,
 };
+
+/** What stands for an amount that is not known, as `amountIn` draws it. */
+const UNKNOWN = '-';
 
 /** A separator is narrower than a digit: .30em. */
 const MARK_EM = 0.3;
@@ -752,9 +982,9 @@ interface Rig {
   /** The ink, which turns steam when stale. */
   ink: object;
   text: TextStyle[];
+  grows: Grows;
   height: number;
   markWidth: number;
-  maxScale: number;
   reduced: boolean;
 }
 
@@ -782,10 +1012,7 @@ function useOpening(rig: Rig, place: number, rolling: boolean, set?: number) {
   const mark = set ?? 0;
   return useAnimatedStyle(() => {
     if (!rolling || place <= floor) return { width: mark > 0 ? mark : 'auto' };
-    const at = v.get();
-    const open = cellOpen(
-      placeInk(at, place, floor, rollPosition(at, place, roll.get())),
-    );
+    const open = cellOpen(rollInk(v.get(), place, floor, roll.get()));
     return { width: mark > 0 ? mark * open : openWidth(open, figure.get()) };
   }, [rolling, place, floor, mark]);
 }
@@ -820,7 +1047,9 @@ const ColumnRows = memo(function DigitColumnRows({
     const row = rowInView(pos, parity);
     return {
       // A leading zero is blank: a digit rolls in over nothing.
-      opacity: rolling ? rowInk(row, pos, at, place, floor) : rowFade(row, pos),
+      opacity: rolling
+        ? rowInk(row, pos, reached(at, roll.get()), place, floor)
+        : rowFade(row, pos),
       transform: [{ translateY: -pos * height }],
     };
   }, [parity, motion, place, digit, height, floor]);
@@ -831,7 +1060,7 @@ const ColumnRows = memo(function DigitColumnRows({
           <Reanimated.Text
             key={i}
             style={[...rig.text, { height }, dim ? styles.dim : rig.ink]}
-            maxFontSizeMultiplier={rig.maxScale}
+            {...rig.grows}
           >
             {d}
           </Reanimated.Text>
@@ -900,7 +1129,7 @@ const DigitCell = memo(function OdometerDigit({
             { height: rig.height },
             dim ? styles.dim : rig.ink,
           ]}
-          maxFontSizeMultiplier={rig.maxScale}
+          {...rig.grows}
         >
           {digit}
         </Reanimated.Text>
@@ -936,10 +1165,7 @@ const MarkCell = memo(function OdometerMark({
   const { v, roll, floor } = rig;
   const shows = useAnimatedStyle(() => {
     if (!rolling || place <= floor) return { opacity: 1 };
-    const at = v.get();
-    return {
-      opacity: placeInk(at, place, floor, rollPosition(at, place, roll.get())),
-    };
+    return { opacity: rollInk(v.get(), place, floor, roll.get()) };
   }, [rolling, place, floor]);
   return (
     <Reanimated.View
@@ -954,7 +1180,7 @@ const MarkCell = memo(function OdometerMark({
     >
       <Reanimated.Text
         style={[...rig.text, styles.mark, rig.ink, shows]}
-        maxFontSizeMultiplier={rig.maxScale}
+        {...rig.grows}
       >
         {char}
       </Reanimated.Text>
@@ -975,10 +1201,7 @@ const DotCell = memo(function OdometerDot({
       exiting={rig.reduced ? CROSSFADE_OUT : cellOut(0, false)}
       style={[styles.cell, { height: rig.height }]}
     >
-      <Reanimated.Text
-        style={[...rig.text, rig.ink]}
-        maxFontSizeMultiplier={rig.maxScale}
-      >
+      <Reanimated.Text style={[...rig.text, rig.ink]} {...rig.grows}>
         {DOTS[index]}
       </Reanimated.Text>
     </Reanimated.View>
@@ -1004,49 +1227,72 @@ export function Odometer({
   const { reduced } = useMotionPrefs();
   const awake = useAwake();
   const { fontScale, width } = useWindowDimensions();
+  const asset = isAsset(sats) ? sats : null;
+  const read: Read = isAsset(sats)
+    ? unitsText(sats) ?? ''
+    : isKnown(sats)
+    ? sats
+    : '';
+  const known = read !== '';
+  const { prefix, suffix } = unitAffixes(unit, symbol);
+  // What the cells are drawn in: a tap from sats to ₿ swaps them as one to
+  // BTC does, rather than sliding the same cells over to make room.
+  const face = asset
+    ? faceOf(asset, known)
+    : `${prefix}${unit}${known ? '' : '?'}`;
+  const scope = asset || !known ? face : unit;
 
   // A count up as it mounts is a roll from 0 from the first frame, its
   // columns drawn at 0 until it sets out.
   const [counts] = useState(
-    () => countUp !== undefined && !masked && !reduced && sats !== 0,
+    () =>
+      countUp !== undefined &&
+      !masked &&
+      !reduced &&
+      known &&
+      (asset ? isPositive(asset) : read !== 0),
   );
   // Where the cells were last asked to be, and what they are doing about
   // it. A change is read during the render that brings it, so the first
   // frame of a roll already draws columns rather than the new digits.
   const [seen, setSeen] = useState(() => ({
-    sats,
-    unit,
+    sats: read,
+    unit: scope,
     masked,
     phase: (counts ? 'roll' : 'rest') as OdometerPhase,
     // The widest amount the current roll has passed through.
-    span: Math.abs(sats),
+    span: sizeOf(read),
   }));
   let now = seen;
-  if (seen.sats !== sats || seen.unit !== unit || seen.masked !== masked) {
-    const phase = nextPhase(
-      seen,
-      { sats, unit, masked },
-      seen.phase,
-      reduced || unseen,
-    );
-    const from = seen.phase === 'roll' ? seen.span : Math.abs(seen.sats);
-    const span =
-      phase === 'roll' ? Math.max(from, Math.abs(sats)) : Math.abs(sats);
-    now = { sats, unit, masked, phase, span };
+  if (seen.sats !== read || seen.unit !== scope || seen.masked !== masked) {
+    const next = { sats: read, unit: scope, masked };
+    const phase = nextPhase(seen, next, seen.phase, reduced || unseen);
+    const from = seen.phase === 'roll' ? seen.span : sizeOf(seen.sats);
+    const span = phase === 'roll' ? wider(from, sizeOf(read)) : sizeOf(read);
+    now = { ...next, phase, span };
     setSeen(now);
   }
   const { phase, span } = now;
   const settle = useCallback(
     () =>
-      setSeen(last => ({ ...last, phase: 'rest', span: Math.abs(last.sats) })),
+      setSeen(last => ({ ...last, phase: 'rest', span: sizeOf(last.sats) })),
     [],
   );
 
   // The columns count the amount's size; a sign is drawn on its own.
-  const target = Math.abs(sats);
-  const v = useSharedValue(counts ? 0 : target);
-  const roll = useSharedValue<Roll>({ from: target, to: target, lead: [] });
-  const rolling = useRef<Roll | null>(null);
+  const counted = sizeOf(read);
+  const target = useMemo<Counted>(
+    () => (typeof counted === 'number' ? counted : halvesOf(counted)),
+    [counted],
+  );
+  // `v` is the amount in sats. An asset's is how far a roll has run, which is
+  // all of it at rest, and one that counts up rests at nothing first (`Roll`).
+  const units = typeof target !== 'number';
+  const end = units ? 1 : target;
+  const rest = restingAt(units && counts ? halvesOf('0') : target);
+  const v = useSharedValue(counts && !units ? 0 : end);
+  const roll = useSharedValue<Roll>(rest);
+  const rolling = useRef<Roll | null>(units ? rest : null);
   // How long the count as it mounts waits to set out, used by its roll.
   const wait = useRef(counts ? countUp ?? 0 : 0);
   useEffect(() => {
@@ -1054,17 +1300,21 @@ export function Odometer({
     const delay = wait.current;
     wait.current = 0;
     if (phase !== 'roll') {
-      rolling.current = null;
-      v.set(target);
+      const still = restingAt(target);
+      rolling.current = units ? still : null;
+      roll.set(still);
+      v.set(end);
       return;
     }
-    const from = v.get();
-    const length = duration ?? rollDuration(target - from);
-    const next = startRoll(from, target, rolling.current, length);
+    const at = v.get();
+    const from = rolling.current ? reached(at, rolling.current) : at;
+    const length = duration ?? rollDuration(spanOf(from, target));
+    const next = startRoll(at, target, rolling.current, length);
     rolling.current = next;
     roll.set(next);
+    if (units) v.set(0);
     const run = withTiming(
-      target,
+      end,
       {
         duration: length,
         easing: curves.standard,
@@ -1075,7 +1325,7 @@ export function Odometer({
       },
     );
     v.set(delay > 0 ? steady(withDelay(delay, run)) : run);
-  }, [v, roll, phase, target, settle, duration]);
+  }, [v, roll, phase, target, units, end, settle, duration]);
 
   const s = useSharedValue(0);
   useEffect(() => {
@@ -1120,18 +1370,17 @@ export function Odometer({
 
   const dots = masked && phase !== 'scramble';
   // A masked amount is its dots alone: a sign would say which way it went.
-  // Its unit stays, before the dots or after them, as it says nothing.
-  const signed = masked ? null : sign;
-  const { prefix, suffix } = unitAffixes(unit, symbol);
-  // What the cells are drawn in: a tap from sats to ₿ swaps them as one to
-  // BTC does, rather than sliding the same cells over to make room.
-  const face = `${prefix}${unit}`;
+  // Its unit stays, before the dots or after them, as it says nothing. An
+  // asset's name says what the wallet holds, and goes with the figures.
+  const signed = masked || !known ? null : sign;
   const motion: Motion = phase === 'rest' ? 'still' : phase;
   const cells =
-    phase === 'roll' ? rollCells(span, sats, unit) : cellsFor(sats, unit);
+    phase === 'roll' ? rollCells(span, read, unit) : readCells(read, unit);
 
   const maxScale = MAX_SCALE[variant];
   const scale = Math.min(fontScale, maxScale);
+  const own = VARIANTS[variant];
+  const page = room ?? width - 2 * space.xl;
   // The hero sizes itself to what it draws, across the page between its
   // edges. A roll draws its widest end throughout, so it never resizes
   // midway, and a mask is sized as its six dots, so a hidden balance does
@@ -1142,14 +1391,26 @@ export function Odometer({
     (signed ? 1 : 0) +
     prefix.length * SYMBOL_SCALE;
   const measured = room !== undefined;
-  const fitted = heroSize(
-    figures,
-    marks,
-    suffix,
-    room ?? width - 2 * space.xl,
-    scale,
-  );
-  const base = variant === 'hero' ? HERO_AT[fitted] : VARIANTS[variant];
+  const fitted = heroSize(figures, marks, suffix, page, scale);
+  // An asset's steps down in every variant, and its name with it.
+  const fit = asset
+    ? fitUnits(
+        dots ? MASK : `${signed ?? ''}${span || UNKNOWN}`,
+        dots ? null : asset.unit,
+        {
+          figure: own.fontSize ?? 0,
+          unit: UNIT_SIZE,
+          room: page,
+          scale,
+          tracking: (own.letterSpacing ?? 0) / (own.fontSize ?? 1),
+        },
+      )
+    : null;
+  const base = fit
+    ? steppedTo(variant, fit.size)
+    : variant === 'hero'
+    ? steppedTo(variant, fitted)
+    : own;
   // Each step to another size in the same face keys the figures afresh, so
   // the old ones fade out as the new ones fade in.
   const size = base.fontSize ?? 0;
@@ -1174,9 +1435,12 @@ export function Odometer({
   }
   const received = variant === 'row' && sign === '+';
   const figure = useSharedValue(0);
-  const floor = floorPlace(unit);
-  const rig = useMemo<Rig>(
-    () => ({
+  const floor = asset ? decimalsIn(String(read)) : floorPlace(unit);
+  // The mask's dots are bitcoin's to the last point, whatever they hide.
+  const byHand = asset !== null && !dots;
+  const rig = useMemo<Rig>(() => {
+    const drawn = byHand ? grownBy(base, scale) : base;
+    return {
       v,
       roll,
       s,
@@ -1185,28 +1449,28 @@ export function Odometer({
       floor,
       ink,
       text: received
-        ? [base, styles.figure, styles.received]
-        : [base, styles.figure],
+        ? [drawn, styles.figure, styles.received]
+        : [drawn, styles.figure],
+      grows: byHand ? SET : { maxFontSizeMultiplier: maxScale },
       height: cellHeight(base.lineHeight ?? 0, scale, PixelRatio.get()),
       markWidth: MARK_EM * (base.fontSize ?? 0) * scale,
-      maxScale,
       reduced,
-    }),
-    [
-      v,
-      roll,
-      s,
-      shimmer,
-      figure,
-      floor,
-      ink,
-      base,
-      received,
-      scale,
-      maxScale,
-      reduced,
-    ],
-  );
+    };
+  }, [
+    v,
+    roll,
+    s,
+    shimmer,
+    figure,
+    floor,
+    ink,
+    base,
+    byHand,
+    received,
+    scale,
+    maxScale,
+    reduced,
+  ]);
   // Under Reduce Motion a changed digit is a new cell, so it crossfades
   // with the old one in place instead of changing under the eye.
   const keyOf = (cell: OdometerCell) =>
@@ -1219,24 +1483,34 @@ export function Odometer({
   // what the unit grew, so it stays centred. The bitcoin sign is one of the
   // figures, and shrinks with them.
   const unitWidth = useSharedValue(0);
+  const name = fit ? fit.label : suffix;
+  const unitSize = fit ? fit.unit : UNIT_SIZE;
+  const wide = fit ? fit.wide : 0;
+  const spare = fit ? fit.spare : 0;
   const counter = useAnimatedStyle(() => {
     if (!scaled) return {};
-    return { transform: [{ scale: unitScaleFor(scaled.get(), size) }] };
-  }, [scaled, size]);
+    const to = unitScaleFor(scaled.get(), size, unitSize, { wide, spare });
+    return { transform: [{ scale: to }] };
+  }, [scaled, size, unitSize, wide, spare]);
   const centred = useAnimatedStyle(() => {
     if (!scaled) return {};
-    const grown = suffix ? unitScaleFor(scaled.get(), size) - 1 : 0;
+    const to = unitScaleFor(scaled.get(), size, unitSize, { wide, spare });
+    const grown = name ? to - 1 : 0;
     return { transform: [{ translateX: (-unitWidth.get() * grown) / 2 }] };
-  }, [scaled, size, suffix]);
-  const unitText = suffix ? (
+  }, [scaled, size, unitSize, wide, spare, name]);
+  const unitText = name ? (
     <Reanimated.Text
-      key={unit}
+      key={asset ? face : unit}
       entering={cellIn(0, reduced)}
       exiting={cellOut(0, reduced)}
-      style={[typography.heroUnit, styles.unit]}
+      style={[
+        typography.heroUnit,
+        styles.unit,
+        ...(unitSize < UNIT_SIZE ? [{ fontSize: unitSize }] : []),
+      ]}
       maxFontSizeMultiplier={maxScale}
     >
-      {suffix}
+      {name}
     </Reanimated.Text>
   ) : null;
 
@@ -1244,16 +1518,11 @@ export function Odometer({
     accessibilityLabel ??
     (masked ? copy.amount.hidden : copy.amount.spoken(sats));
   // The hero keeps the line box of its largest size whatever size it steps
-  // to, its figures centred in it, so what sits under it never moves.
+  // to, its figures centred in it, so what sits under it never moves. So does
+  // an asset's amount in any variant.
   const box =
-    variant === 'hero'
-      ? {
-          minHeight: cellHeight(
-            HERO_AT[HERO_SIZES[0]].lineHeight ?? 0,
-            scale,
-            PixelRatio.get(),
-          ),
-        }
+    variant === 'hero' || asset
+      ? { minHeight: cellHeight(own.lineHeight ?? 0, scale, PixelRatio.get()) }
       : null;
   return (
     <View
@@ -1279,23 +1548,30 @@ export function Odometer({
             <LayoutAnimationConfig skipEntering skipExiting>
               <View collapsable={false} style={styles.cells}>
                 {signed ? (
-                  <Reanimated.Text
-                    style={[...rig.text, ink]}
-                    maxFontSizeMultiplier={maxScale}
-                  >
+                  <Reanimated.Text style={[...rig.text, ink]} {...rig.grows}>
                     {signed === '-' ? '−' : '+'}
                   </Reanimated.Text>
                 ) : null}
-                {prefix ? (
+                {prefix && !asset ? (
                   <Reanimated.Text
                     entering={cellIn(0, reduced)}
                     exiting={cellOut(0, reduced)}
                     style={[...rig.text, ...symbolStyle, ink]}
-                    maxFontSizeMultiplier={maxScale}
+                    {...rig.grows}
                   >
                     {prefix}
                   </Reanimated.Text>
                 ) : null}
+                {known || dots ? null : (
+                  <Reanimated.Text
+                    entering={cellIn(0, reduced)}
+                    exiting={cellOut(0, reduced)}
+                    style={[...rig.text, ink]}
+                    {...rig.grows}
+                  >
+                    {UNKNOWN}
+                  </Reanimated.Text>
+                )}
                 {dots
                   ? DOTS.map((_, i) => (
                       <DotCell key={`mask${i}`} index={i} rig={rig} />

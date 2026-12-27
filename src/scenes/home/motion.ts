@@ -7,6 +7,7 @@ import {
   MINI_STRIP,
   PRIMARY_CONTROL,
   STATUS_ROW,
+  UNIT_GROWS,
 } from '../../stage/layout';
 import { space } from '../../theme';
 
@@ -99,7 +100,7 @@ export function miniLanding(launch: Launch): number {
  */
 export function miniWidth(width: number): number {
   'worklet';
-  return HERO_MINI * (width - 2 * space.xl) + 30;
+  return HERO_MINI * (width - 2 * space.xl) + UNIT_GROWS;
 }
 
 /**

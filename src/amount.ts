@@ -42,9 +42,75 @@ export function unitsText({ unit, units }: AssetAmount): string | null {
   }
 }
 
+/** Whether anybody knows how much it is. Sats that are not known are NaN. */
+export const isKnown = (amount: Amount): boolean =>
+  isAsset(amount) ? unitsText(amount) !== null : !Number.isNaN(amount);
+
 /** Whether there is any of it. What is not known does not count as some. */
 export const isPositive = (amount: Amount): boolean =>
   isAsset(amount) ? /[1-9]/.test(unitsText(amount) ?? '') : amount > 0;
+
+/**
+ * An asset's units as a whole number of any size, or null when they are not
+ * known. Of sats only none is as many of anything else.
+ */
+function unitsIn(amount: Amount): bigint | null {
+  if (!isAsset(amount)) return amount === 0 ? 0n : null;
+  return isKnown(amount) ? BigInt(amount.units ?? 0) : null;
+}
+
+const idOf = ({ unit }: AssetAmount) =>
+  unit === 'unknown' ? unit : unit.assetId;
+
+/**
+ * Whether two reads of an amount say the same: as much, of the same thing. Two
+ * that say nothing of sats do too, although NaN is not NaN.
+ */
+export const sameAmount = (a: Amount, b: Amount): boolean =>
+  isAsset(a) && isAsset(b)
+    ? idOf(a) === idOf(b) && a.units === b.units
+    : a === b || (Number.isNaN(a) && Number.isNaN(b));
+
+/** Whether `a` is less than `b`, which nobody can say where one is not known. */
+export function isLess(a: Amount, b: Amount): boolean {
+  if (!isAsset(a) || !isAsset(b)) return a < b;
+  const [less, more] = [unitsIn(a), unitsIn(b)];
+  return idOf(a) === idOf(b) && less !== null && more !== null && less < more;
+}
+
+/**
+ * What `total` of an asset holds past `parts` of it, and never less than
+ * nothing. Not known when any of them is not.
+ */
+export function beyond(total: Amount, parts: Amount[]): AssetAmount {
+  const left = parts.reduce<bigint | null>((rest, part) => {
+    const units = unitsIn(part);
+    return rest === null || units === null ? null : rest - units;
+  }, unitsIn(total));
+  return {
+    unit: isAsset(total) ? total.unit : 'unknown',
+    units: left === null ? null : String(left > 0n ? left : 0n),
+  };
+}
+
+/** What `weigh` shares out: finer than a line drawn across any screen. */
+const WHOLE = 1_000_000n;
+
+/**
+ * What `parts` of an asset weigh against each other, in numbers small enough
+ * to draw with: each its share of WHOLE, and at least 1 while there is any of
+ * it. Nothing weighs anything while one of them is not known.
+ */
+export function weigh(parts: Amount[]): number[] {
+  const units = parts.map(unitsIn);
+  const sum = units.reduce<bigint | null>(
+    (all, part) => (all === null || part === null ? null : all + part),
+    0n,
+  );
+  return units.map(part =>
+    !sum || !part ? 0 : Math.max(1, Number((part * WHOLE) / sum)),
+  );
+}
 
 /** What bitcoin's amounts are written with, and what people call them. */
 const BITCOIN_SIGN = '₿';
@@ -131,7 +197,7 @@ export function unitName(unit: AssetUnit | 'unknown'): string {
  * The most of a ticker that is drawn. wallet-core lets 16 characters through,
  * and a row's width belongs to its figures.
  */
-const TICKER_MOST = 8;
+export const TICKER_MOST = 8;
 
 /**
  * What an asset is called beside its amount, in at most `room` characters. The
