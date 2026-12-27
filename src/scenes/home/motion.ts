@@ -8,6 +8,7 @@ import {
   PRIMARY_CONTROL,
   STATUS_ROW,
 } from '../../stage/layout';
+import { space } from '../../theme';
 
 /**
  * Home's motion as plain arithmetic, so each pose is a table test and the
@@ -89,6 +90,16 @@ export const MINI_IN_ROW = -STATUS_ROW / 2;
 export function miniLanding(launch: Launch): number {
   'worklet';
   return launch === 'none' ? MINI_IN_ROW : MINI_IN_BAND;
+}
+
+/**
+ * How wide the mini strip can get, in the middle of a page `width` points
+ * across: the room the hero fits itself to, at the strip's scale, and what a
+ * unit beside it grows by to stay readable (`unitScaleFor`).
+ */
+export function miniWidth(width: number): number {
+  'worklet';
+  return HERO_MINI * (width - 2 * space.xl) + 30;
 }
 
 /**

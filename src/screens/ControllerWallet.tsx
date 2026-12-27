@@ -64,7 +64,7 @@ interface Props {
   forget: () => Promise<void>;
   /** Pairs another wallet, over this one. */
   scan: () => void;
-  /** The other wallets this phone is paired with. */
+  /** The wallets this phone is paired with, this one among them. */
   pairings: readonly PairedRow[];
   pairingOpen: boolean;
 }
@@ -316,6 +316,7 @@ function RemoteCanvas({
       ],
     );
   }
+  const others = pairings.filter(row => row.scope !== scope);
   const locationControls = (
     <>
       <View>
@@ -328,7 +329,7 @@ function RemoteCanvas({
             disabled={forgetting}
           />
         </HubItem>
-        {pairings.map(({ scope: other, label, open }) => (
+        {others.map(({ scope: other, label, open }) => (
           <HubItem key={other} edge="middle" step={8}>
             <Link
               label={label}
@@ -406,19 +407,25 @@ function RemoteCanvas({
       </ControllerPage>
     );
   }
+  // One of several says which it is, in the words of its row in Settings.
+  const own = others.length
+    ? pairings.find(row => row.scope === scope)?.name
+    : undefined;
+  const name = own ?? 'Umbrel';
   return (
     <WalletLocationContext.Provider
       value={{
         choose,
         settings,
         readOnly: !status?.permissions?.spend,
+        name: own,
         label: error
-          ? 'Umbrel offline'
+          ? `${name} offline`
           : !status
-          ? 'Connecting to Umbrel'
+          ? `Connecting to ${name}`
           : status.permissions?.spend
-          ? 'Umbrel'
-          : 'Umbrel · View and receive',
+          ? name
+          : `${name} · View and receive`,
       }}
     >
       <View style={styles.flex}>

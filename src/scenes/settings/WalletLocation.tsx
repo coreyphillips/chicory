@@ -55,7 +55,7 @@ import { clearControllerSnapshot } from '../../services/controllerSnapshot';
 import { takeFurther, takeLocation } from '../../services/readAhead';
 import type { ControllerProfile } from '../../services/controllerSelection';
 import type { PairedRow } from '../../components/WalletLocationContext';
-import { pairingLabels } from './pairingLabels';
+import { pairingLabels, pairingNames } from './pairingLabels';
 import { useAppLock } from '../../services/useAppLock';
 import { colors, space, type } from '../../theme';
 
@@ -411,11 +411,13 @@ export function WalletLocationGate({
   );
   const pairings = saved?.pairings;
   const rows = useMemo(() => {
-    const labels = pairingLabels(pairings ?? []);
+    const names = pairingNames(pairings ?? []);
+    const labels = pairingLabels(names);
     return (pairings ?? []).map((p, index): PairedRow => {
       const scope = controllerScope(p);
       return {
         scope,
+        name: names[index],
         label: labels[index],
         open: () => {
           change(now => openPairing(now, scope)).catch(e =>
@@ -519,7 +521,7 @@ export function WalletLocationGate({
           },
           () => change(now => forgetPairing(now, scope)),
           scan,
-          rows.filter(row => row.scope !== scope),
+          rows,
           pairingOpen,
         )}
       </React.Fragment>
