@@ -1,10 +1,17 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
+import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
+import { closedBy } from '../../holding';
 import { AppLockRow } from '../../screens/Settings';
 import type { useControllerReceiptAlerts } from '../../services/controllerReceiptAlerts';
 import { space } from '../../theme';
-import { GroupHeader, ROW_GLYPH, ToggleRow } from './hub';
+import { useSettingsHost } from './host';
+import { DisclosureRow, GroupHeader, ROW_GLYPH, ToggleRow } from './hub';
+import { nextOpen, saysUnit, unitWords } from './hubModel';
+import type { HubRow } from './hubModel';
+import { UnitPanel } from './UnitPanel';
+import type { UnitPanelProps } from './UnitPanel';
 import {
   accentFor,
   Line,
@@ -15,9 +22,39 @@ import {
   useGlyphSize,
 } from './ui';
 
+/** What a paired wallet holds, as the row of Settings that says it. */
+function HoldsRow(wallet: UnitPanelProps) {
+  const { asked = null } = useSettingsHost();
+  const [open, setOpen] = useState<HubRow | null>(asked);
+  const toggle = useCallback(
+    (id: HubRow) => setOpen(at => nextOpen(at, id)),
+    [],
+  );
+  const { words, look, attention, said } = unitWords(wallet.snapshot);
+  return (
+    <DisclosureRow
+      id="unit"
+      edge="only"
+      step={1}
+      glyph="swap"
+      label={copy.settings.holds.heading}
+      value={words}
+      look={look}
+      attention={attention}
+      said={said}
+      pip={attention}
+      open={open === 'unit'}
+      onToggle={toggle}
+    >
+      {open === 'unit' ? <UnitPanel {...wallet} /> : null}
+    </DisclosureRow>
+  );
+}
+
 export function ControllerPreferences({
   name,
   network,
+  wallet,
   canSpend,
   available,
   supportsDetails,
@@ -26,6 +63,8 @@ export function ControllerPreferences({
 }: React.PropsWithChildren<{
   name: string;
   network: string;
+  /** What the wallet last said it holds, once it has. */
+  wallet?: UnitPanelProps;
   canSpend?: boolean;
   available?: boolean;
   supportsDetails: boolean;
@@ -49,10 +88,18 @@ export function ControllerPreferences({
                 ? 'Checking access…'
                 : canSpend
                 ? 'Send and receive'
+                : wallet && closedBy(wallet.snapshot)
+                ? 'View only'
                 : 'View and receive'
             }
           />
         </Section>
+        {wallet && saysUnit(wallet.snapshot) ? (
+          <>
+            <GroupHeader title={copy.settings.wallet.heading} step={1} />
+            <HoldsRow {...wallet} />
+          </>
+        ) : null}
         <GroupHeader title="This phone" step={1} />
         <AppLockRow edge="only" step={2} />
         <GroupHeader title="Notifications" step={3} />

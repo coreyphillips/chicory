@@ -1,6 +1,8 @@
 import type { WalletSnapshot } from '@beignet/wallet-core';
+import { unitLabel, unitName } from '../../amount';
 import { copy } from '../../design/copy';
 import type { BloomBreath, BloomTone } from '../../glyphs/Bloom';
+import { isStopped } from '../../holding';
 import { durations, overlap } from '../../motion/tokens';
 import {
   answering,
@@ -29,6 +31,7 @@ export { answering };
 
 /** The rows of the hub: each is a setting, a way to look, or a way out. */
 export type HubRow =
+  | 'unit'
   | 'recovery'
   | 'channelRecovery'
   | 'fileBackup'
@@ -85,6 +88,10 @@ export interface HubEntry {
 export interface HubShape {
   /** The recovery phrase is still to be saved, so it leads the page. */
   lead: boolean;
+  /** The wallet has something to say of an asset (`saysUnit`). */
+  unit?: boolean;
+  /** It can neither send nor receive, so what only pays is not offered. */
+  closed?: boolean;
   /** The embedded engine exposes peer-storage and guardian channel recovery. */
   channelRecovery?: boolean;
   /** The phone exposes passphrase-encrypted .chicory file backup via OS Files. */
@@ -121,6 +128,7 @@ export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
   switch (group) {
     case 'wallet':
       return [
+        ...(shape.unit ? (['unit'] as const) : []),
         ...(shape.lead ? [] : (['recovery'] as const)),
         ...(shape.channelRecovery ? (['channelRecovery'] as const) : []),
         ...(shape.fileBackup ? (['fileBackup'] as const) : []),
@@ -133,12 +141,12 @@ export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
       return [
         'applock',
         'haptics',
-        'autopay',
+        ...(shape.closed ? [] : (['autopay'] as const)),
         ...(shape.alerts ? (['alerts'] as const) : []),
       ];
     case 'funds':
       return [
-        ...(shape.drain ? (['empty'] as const) : []),
+        ...(shape.drain && !shape.closed ? (['empty'] as const) : []),
         ...(shape.erase ? (['erase'] as const) : []),
       ];
     case 'help':
@@ -435,6 +443,42 @@ export function primariesWords(
     look: live ? 'live' : 'seeking',
     attention: false,
     said: count,
+  };
+}
+
+type Holds = Pick<WalletSnapshot, 'unit' | 'conversion' | 'assetsOnChain'>;
+
+/**
+ * Whether a wallet has anything to say of an asset: one it holds, a switch
+ * between units, or units that lie on chain, which can be there once it is back
+ * in bitcoin.
+ */
+export const saysUnit = ({ unit, conversion, assetsOnChain }: Holds): boolean =>
+  !!unit || !!conversion || !!assetsOnChain?.length;
+
+/**
+ * The value of the row that says what the wallet holds: bitcoin, or an asset
+ * by its ticker. While the wallet switches it says so, in honey once the switch
+ * waits for somebody, and a screen reader hears how it stands.
+ */
+export function unitWords({ unit, conversion }: Holds): StatusWords {
+  if (conversion) {
+    const stopped = isStopped(conversion);
+    return {
+      words: stopped ? s.holds.stopped : s.holds.switching,
+      look: stopped ? 'stopped' : 'working',
+      attention: stopped,
+      said: conversion.message,
+    };
+  }
+  const plain = { look: null, attention: false };
+  if (!unit) {
+    return { ...plain, words: s.holds.bitcoin, said: s.holds.bitcoin };
+  }
+  return {
+    ...plain,
+    words: unitLabel(unit) || s.holds.unnamed,
+    said: unitName(unit) || s.holds.unnamed,
   };
 }
 

@@ -30,6 +30,7 @@ import {
 } from '../services/facePreference';
 import type { Face } from '../services/facePreference';
 import { useBalanceVisibility } from '../services/useBalanceVisibility';
+import { closedBy } from '../holding';
 import { beginTransition } from '../motion/idle';
 import { dropAway, riseFrom } from '../motion/presets';
 import { ENTRY_GRACE_MS, useSureEntry } from '../motion/sureEntry';
@@ -344,6 +345,20 @@ export function Canvas({
     arrived,
   };
 
+  // A wallet that holds an asset, or that switches, can neither send nor
+  // receive (`closedBy`). The stage hears of it before anything else acts on
+  // this read, a payment link that waited for it among them.
+  const closed = closedBy(snapshot) !== null;
+  useLayoutEffect(() => {
+    if (state.closed !== closed) dispatch({ type: 'close', closed });
+  }, [state.closed, closed, dispatch]);
+  // Send and Receive draw the last wallet they could be used in. One that goes
+  // as the wallet closes, or stays for the answer to a payment that is out,
+  // would take the sats under an asset's units for what it can spend.
+  const payable = useRef(snapshot);
+  if (!closed) payable.current = snapshot;
+  const slot = closed ? { ...region, snapshot: payable.current } : region;
+
   // Measured rather than assumed. The canvas draws edge to edge, top to
   // bottom under the system bars, and each region keeps its own content
   // clear of them. Only a side cutout, in landscape, narrows it. The
@@ -584,7 +599,7 @@ export function Canvas({
   if (drawnTop?.key !== topScene?.key) {
     setDrawnTop(topScene);
     if (drawnTop) {
-      const left = { scene: drawnTop, region };
+      const left = { scene: drawnTop, region: slot };
       setLeaving(list => [...list, left]);
     }
   }
@@ -619,7 +634,7 @@ export function Canvas({
   const top: ReactNode[] = leaving.map(item =>
     drawTop(item.scene, item.region, true),
   );
-  if (topScene) top.push(drawTop(topScene, region, false));
+  if (topScene) top.push(drawTop(topScene, slot, false));
 
   // Settings is drawn on the cover (`SettingsSlide`), so it is kept drawn
   // as it leaves, out of use, until the cover is back down, and let go
@@ -761,7 +776,7 @@ export function Canvas({
                         primaries={settingsLeaving ? nowhere : primaries}
                         scene="settings"
                       >
-                        <SettingsLayer {...region} />
+                        <SettingsLayer {...region} at={drawnSettings} />
                       </PrimaryFor>
                     </EdgeBack>
                     <Reanimated.View

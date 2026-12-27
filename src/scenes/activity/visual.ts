@@ -182,7 +182,7 @@ export function amountVisual(item: Activity): AmountVisual {
 const NOT_KNOWN: Amount = { unit: 'unknown', units: null };
 
 /** One side of a switch. Sats that are not known are not a number. */
-const sideOf = (side: ConversionSide | null): Amount =>
+export const sideOf = (side: ConversionSide | null): Amount =>
   !side ? NOT_KNOWN : side.unit === null ? side.sats ?? NaN : side;
 
 /**

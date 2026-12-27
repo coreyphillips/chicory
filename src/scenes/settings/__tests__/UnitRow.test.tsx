@@ -1,0 +1,418 @@
+import React from 'react';
+import type { PropsWithChildren } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Clipboard from '@react-native-clipboard/clipboard';
+import { act } from 'react-test-renderer';
+import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
+import type { WalletSnapshot } from '@beignet/wallet-core';
+import { copy } from '../../../design/copy';
+import { haptics } from '../../../design/haptics';
+import type { WalletAdapter } from '../../../services/wallet';
+import type { CanvasSession, CanvasView } from '../../../stage/Canvas';
+import { PrimaryFor } from '../../../stage/panes/Primary';
+import type { Primaries } from '../../../stage/panes/Primary';
+import type { Scene } from '../../../stage/scene';
+import { StageProvider, useStageStore } from '../../../stage/StageContext';
+import {
+  assetUnitOf,
+  conversionOf,
+  hex,
+  inAssetOf,
+  primaryOf,
+  snapshotOf,
+} from '../../../../test-support/fixtures';
+import { mount } from '../../../../test-support/guard';
+import {
+  allText,
+  find,
+  meaning,
+  press,
+  visibleText,
+} from '../../../../test-support/query';
+import { ControllerPreferences } from '../ControllerPreferences';
+import { SettingsLayer } from '../SettingsLayer';
+
+/**
+ * The row of Settings that says what a wallet holds, on both of its pages: it is
+ * there only when there is something to say of an asset, says which one it is, how
+ * a switch stands and why nothing can be paid, and hides its amounts with the
+ * balance. What an asset wallet has no use for is not offered.
+ */
+
+const words = copy.settings.holds;
+const usdt = assetUnitOf();
+const bare = assetUnitOf({ name: null, ticker: null });
+const GROUPED = usdt.assetId.match(/.{4}/g)!.join(' ');
+const assetError = { code: 'NOT_READY', message: 'Not ready yet.' };
+
+const client = () =>
+  ({
+    connection: { url: 'embedded:', token: '' },
+    demo: false,
+    getConfig: jest
+      .fn()
+      .mockResolvedValue({ engineVersion: '0.15.0', drainAvailable: true }),
+    snapshot: jest.fn().mockResolvedValue(snapshotOf()),
+    getRecoveryPhrase: jest.fn().mockResolvedValue('abandon ability able'),
+    diagnostics: jest.fn().mockResolvedValue({ setup: 'ready' }),
+    updatePrimary: jest.fn(),
+    retrySetup: jest.fn(),
+    addPrimary: jest.fn(),
+    removePrimary: jest.fn(),
+    reorderPrimaries: jest.fn(),
+    setPrimaryThreshold: jest.fn(),
+    prepareDrain: jest.fn(),
+    getDrain: jest.fn(),
+  } as unknown as WalletAdapter);
+
+const session = {
+  error: '',
+  switchError: '',
+  refreshing: false,
+  connecting: false,
+  refresh: jest.fn(),
+  manualRefresh: jest.fn(),
+  disconnect: jest.fn(),
+  switchNetwork: jest.fn(),
+  eraseDevice: jest.fn(),
+} as unknown as CanvasSession;
+
+const look = { hidden: false, unit: 'sats', symbol: false } as CanvasView;
+
+function OnStage({ children }: PropsWithChildren) {
+  return (
+    <GestureHandlerRootView>
+      <StageProvider value={useStageStore()}>{children}</StageProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+type Asked = Extract<Scene, { name: 'settings' }>;
+
+const settings = (
+  snapshot: WalletSnapshot,
+  { hidden = false, at }: { hidden?: boolean; at?: Asked } = {},
+  primaries: Primaries = new Map(),
+) =>
+  mount(
+    <OnStage>
+      <PrimaryFor primaries={primaries} scene="settings">
+        <SettingsLayer
+          snapshot={snapshot}
+          client={client()}
+          session={session}
+          view={{ ...look, hidden }}
+          stale={false}
+          backup={null}
+          arrived={0}
+          at={at}
+        />
+      </PrimaryFor>
+    </OnStage>,
+  );
+
+const open = async (snapshot: WalletSnapshot, hidden = false) => {
+  const tree = await settings(snapshot, { hidden });
+  await press(tree, words.heading);
+  return tree;
+};
+
+const leave = async (tree: ReactTestRenderer) =>
+  act(async () => tree.unmount());
+
+/** What a screen reader hears for the value of each line named `label`. */
+const lineSaid = (tree: ReactTestRenderer, label: string): string[] =>
+  tree.root
+    .findAll(
+      node =>
+        typeof node.type === 'string' &&
+        node.props.accessibilityLabel === label,
+    )
+    .map((node: ReactTestInstance) => node.props.accessibilityValue?.text);
+
+const switching = (
+  phase: Parameters<typeof conversionOf>[0],
+  over: Parameters<typeof conversionOf>[1] = {},
+) => snapshotOf({ assets: { conversion: conversionOf(phase, over) } });
+
+describe('the row', () => {
+  test.each<[string, Parameters<typeof snapshotOf>[0]]>([
+    ['a bitcoin wallet', {}],
+    [
+      'one that may hold an asset one day',
+      {
+        wallet: { assets: true },
+        assets: { unit: null, conversion: null, assetsOnChain: [] },
+      },
+    ],
+    [
+      'one whose asset side does not answer yet',
+      {
+        wallet: { assets: true },
+        assets: { unit: null, assetBalance: null, assetError },
+      },
+    ],
+  ])('is not there for %s', async (_name, over) => {
+    const tree = await settings(snapshotOf(over));
+    expect(find(tree, words.heading)).toBeUndefined();
+    expect(find(tree, copy.settings.empty.link)).toBeDefined();
+    expect(allText(tree)).toContain(copy.settings.phone.autoPay);
+    await leave(tree);
+  });
+
+  test.each<[string, WalletSnapshot, string, string]>([
+    ['its ticker', inAssetOf(), 'USDT', 'USDT'],
+    [
+      'the short ID of one with no name',
+      inAssetOf({ assets: { unit: bare } }),
+      `#${usdt.shortId}`,
+      `asset ${usdt.shortId}`,
+    ],
+    [
+      'that nobody names it yet',
+      inAssetOf({ assets: { unit: 'unknown', assetBalance: null } }),
+      'An unknown asset',
+      'An unknown asset',
+    ],
+    [
+      'that it is back in bitcoin, with units on chain',
+      snapshotOf({ assets: { assetsOnChain: [{ unit: usdt, units: '5' }] } }),
+      'Bitcoin',
+      'Bitcoin',
+    ],
+    [
+      'a switch',
+      switching('confirming'),
+      'Switching',
+      conversionOf('confirming').message,
+    ],
+    [
+      'a switch that stopped',
+      switching('stuck'),
+      'Switch needs attention',
+      conversionOf('stuck').message,
+    ],
+  ])('says %s', async (_name, snapshot, drawn, said) => {
+    const tree = await settings(snapshot);
+    const row = find(tree, words.heading)!;
+    expect(row.props.accessibilityValue).toEqual({ text: said });
+    expect(visibleText(tree)).toContain(drawn);
+    await leave(tree);
+  });
+});
+
+describe('what it opens', () => {
+  test('says why nothing can be paid, and which asset it is', async () => {
+    const tree = await open(inAssetOf());
+    expect(visibleText(tree)).toEqual(
+      expect.arrayContaining([
+        'This version of Chicory cannot send or receive USDT yet.',
+        'Test Dollar',
+        words.ticker,
+        GROUPED,
+        words.nameProvesNothing,
+      ]),
+    );
+    const copied = jest.spyOn(Clipboard, 'setString');
+    await press(tree, words.copyId);
+    expect(copied).toHaveBeenCalledWith(usdt.assetId);
+    await leave(tree);
+  });
+
+  test('claims no name for an asset without one', async () => {
+    const tree = await open(inAssetOf({ assets: { unit: bare } }));
+    const seen = visibleText(tree);
+    expect(seen).toContain(GROUPED);
+    for (const word of [words.name, words.ticker, words.nameProvesNothing]) {
+      expect(seen).not.toContain(word);
+    }
+    await leave(tree);
+  });
+
+  test('says why the units are not known, and names no ID nobody gave', async () => {
+    const tree = await open(
+      inAssetOf({
+        assets: { unit: 'unknown', assetBalance: null, assetError },
+      }),
+    );
+    const seen = visibleText(tree);
+    expect(seen).toContain(assetError.message);
+    expect(seen).toContain(
+      'This version of Chicory cannot send or receive this asset yet.',
+    );
+    expect(seen).not.toContain(words.id);
+    await leave(tree);
+  });
+
+  test('says how a switch stands, with both sides', async () => {
+    const tree = await open(switching('confirming'));
+    const seen = visibleText(tree);
+    expect(seen).toContain(conversionOf('confirming').message);
+    expect(seen).toContain('1 of 3');
+    expect(lineSaid(tree, words.gives)).toEqual(['50,000 sats']);
+    expect(lineSaid(tree, words.gets)).toEqual(['32.10 USDT']);
+    await leave(tree);
+  });
+
+  test('counts no blocks, and names no side, that nobody has given', async () => {
+    const tree = await open(
+      switching('uncertain', { gives: null, gets: null }),
+    );
+    for (const word of [words.blocks, words.gives, words.gets]) {
+      expect(visibleText(tree)).not.toContain(word);
+    }
+    await leave(tree);
+  });
+
+  test('names units that lie on chain, and which asset they are', async () => {
+    const other = assetUnitOf({ assetId: hex(701), ticker: 'EURT' });
+    const assetsOnChain = [
+      { unit: usdt, units: '1500' },
+      { unit: other, units: null },
+    ];
+    const tree = await open(snapshotOf({ assets: { assetsOnChain } }));
+    expect(lineSaid(tree, words.onChain)).toEqual([
+      '15.00 USDT',
+      'an unknown amount of EURT',
+    ]);
+    expect(visibleText(tree).filter(text => text === words.id)).toHaveLength(2);
+    // This wallet is in bitcoin, so it can pay.
+    expect(meaning(tree)).not.toContain('cannot send or receive');
+    await leave(tree);
+    // The ID of the asset the wallet holds is there once.
+    const holding = await open(inAssetOf({ assets: { assetsOnChain } }));
+    expect(visibleText(holding).filter(text => text === words.id)).toHaveLength(
+      2,
+    );
+    await leave(holding);
+  });
+
+  test('hides its amounts with the balance, also when they are said', async () => {
+    const assetsOnChain = [{ unit: usdt, units: '1500' }];
+    for (const snapshot of [
+      switching('confirming'),
+      snapshotOf({ assets: { assetsOnChain } }),
+    ]) {
+      const tree = await open(snapshot, true);
+      expect(allText(tree)).not.toMatch(/50,000|32\.10|15\.00/);
+      expect(allText(tree)).toContain(copy.amount.hidden);
+      await leave(tree);
+    }
+  });
+});
+
+test('for an asset wallet the page reads no sats, and offers no more than it can do', async () => {
+  const tree = await settings(
+    inAssetOf({ primaries: [primaryOf(1), primaryOf(2)] }),
+  );
+  expect(find(tree, copy.settings.empty.link)).toBeUndefined();
+  expect(allText(tree)).not.toContain(copy.settings.phone.autoPay);
+  // One primary offered the asset, in no order of nodes.
+  expect(find(tree, copy.settings.primaries.heading)).toBeUndefined();
+  await press(tree, copy.settings.primary.heading);
+  expect(allText(tree)).not.toMatch(/\bsats\b|₿/);
+  await leave(tree);
+  const mid = await settings(switching('confirming'));
+  expect(find(mid, copy.settings.empty.link)).toBeUndefined();
+  expect(allText(mid)).not.toContain(copy.settings.phone.autoPay);
+  await leave(mid);
+});
+
+describe('being led to it', () => {
+  const at = (over: Partial<Asked> = {}): Asked => ({
+    name: 'settings',
+    row: 'unit',
+    key: 4,
+    ...over,
+  });
+  const landing = (primaries: Primaries) =>
+    primaries.get('settings')!.current as unknown as ReactTestInstance;
+
+  test('opens it as a refusal, and lands a screen reader on the reason', async () => {
+    const primaries: Primaries = new Map();
+    const warned = jest.spyOn(haptics, 'warning');
+    warned.mockClear();
+    const refused = { at: at({ refused: true }) };
+    const tree = await settings(inAssetOf(), refused, primaries);
+    expect(find(tree, words.heading)!.props.accessibilityState).toMatchObject({
+      expanded: true,
+    });
+    expect(landing(primaries).props.children).toBe(
+      'This version of Chicory cannot send or receive USDT yet.',
+    );
+    expect(warned).toHaveBeenCalledTimes(1);
+    await leave(tree);
+  });
+
+  test('is no refusal when it was asked for', async () => {
+    const warned = jest.spyOn(haptics, 'warning');
+    warned.mockClear();
+    const tree = await settings(switching('confirming'), { at: at() });
+    expect(visibleText(tree)).toContain(words.gives);
+    expect(warned).not.toHaveBeenCalled();
+    await leave(tree);
+  });
+
+  test('opened by hand, Settings keeps the landing it always had', async () => {
+    const primaries: Primaries = new Map();
+    const tree = await settings(inAssetOf(), {}, primaries);
+    const before = landing(primaries);
+    await press(tree, words.heading);
+    expect(landing(primaries)).toBe(before);
+    await leave(tree);
+  });
+});
+
+describe('the page of a paired wallet', () => {
+  const page = (
+    snapshot?: WalletSnapshot,
+    canSpend?: boolean,
+    hidden = false,
+  ) =>
+    mount(
+      <OnStage>
+        <ControllerPreferences
+          name="Kitchen"
+          network="mainnet"
+          wallet={snapshot && { snapshot, hidden, unit: 'sats', symbol: false }}
+          canSpend={canSpend}
+          available={false}
+          supportsDetails={false}
+          alerts={
+            {} as React.ComponentProps<typeof ControllerPreferences>['alerts']
+          }
+        />
+      </OnStage>,
+    );
+
+  test('has the row where there is something to say, and hides its amounts', async () => {
+    const tree = await page(inAssetOf(), true);
+    await press(tree, words.heading);
+    expect(visibleText(tree)).toContain(GROUPED);
+    await press(tree, words.heading);
+    expect(visibleText(tree)).not.toContain(GROUPED);
+    await leave(tree);
+    const masked = await page(switching('confirming'), true, true);
+    await press(masked, words.heading);
+    expect(allText(masked)).not.toMatch(/50,000|32\.10/);
+    await leave(masked);
+    for (const snapshot of [undefined, snapshotOf()]) {
+      const plain = await page(snapshot, true);
+      expect(find(plain, words.heading)).toBeUndefined();
+      await leave(plain);
+    }
+  });
+
+  test.each<[string, WalletSnapshot, boolean, string]>([
+    ['only look at an asset', inAssetOf(), false, 'View only'],
+    ['look and receive', snapshotOf(), false, 'View and receive'],
+    ['spend', inAssetOf(), true, 'Send and receive'],
+  ])(
+    'says what a phone that may %s has',
+    async (_name, snapshot, spend, said) => {
+      const tree = await page(snapshot, spend);
+      expect(visibleText(tree)).toContain(said);
+      await leave(tree);
+    },
+  );
+});
