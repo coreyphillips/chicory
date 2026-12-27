@@ -1,11 +1,12 @@
-import { sats } from './shared';
+import type { Amount } from '../../amount';
+import { spoken } from './shared';
 
 /** The Activity sheet: its grip, rows, filters, search and empty states. */
 export const activity = {
   /** The grip at the top of the sheet, which opens the whole list. */
   sheet: 'Activity',
-  row: (title: string, value: number, status: string) =>
-    `${title}, ${sats(value)}, ${status}`,
+  row: (title: string, value: Amount, status: string) =>
+    `${title}, ${spoken(value)}, ${status}`,
   rowHidden: (title: string, status: string) =>
     `${title}, amount hidden, ${status}`,
   /** A request that lets the payer choose the amount. */

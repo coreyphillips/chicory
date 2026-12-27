@@ -1,10 +1,13 @@
+import { isAsset, isPositive } from '../../amount';
+import type { Amount } from '../../amount';
 import { amountIn } from '../../theme';
 import type { Unit } from '../../theme';
-import { sats } from './shared';
+import { spoken } from './shared';
 
 /** Home: the balance, the actions under it and the status row. */
 export const home = {
-  totalBalance: (value: number, unit: Unit) => {
+  totalBalance: (value: Amount, unit: Unit) => {
+    if (isAsset(value)) return `Total balance ${spoken(value)}`;
     const amount = amountIn(value, unit);
     return `Total balance ${amount.value} ${amount.suffix}`;
   },
@@ -18,11 +21,11 @@ export const home = {
    * What the vessel says: nothing about arriving when nothing is, and money
    * out of reach only when a reserve cannot explain it.
    */
-  split: (available: number, arriving: number, unreachable = 0) =>
+  split: (available: Amount, arriving: Amount, unreachable: Amount = 0) =>
     [
-      `${sats(available)} ready to send`,
-      arriving > 0 ? `${sats(arriving)} arriving` : '',
-      unreachable > 0 ? `${sats(unreachable)} out of reach` : '',
+      `${spoken(available)} ready to send`,
+      isPositive(arriving) ? `${spoken(arriving)} arriving` : '',
+      isPositive(unreachable) ? `${spoken(unreachable)} out of reach` : '',
     ]
       .filter(Boolean)
       .join(', '),

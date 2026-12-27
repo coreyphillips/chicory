@@ -1,5 +1,6 @@
+import type { Amount } from '../../amount';
 import { number } from '../../theme';
-import { sats } from './shared';
+import { sats, spoken } from './shared';
 
 /** The fewest sats an offline receive can take. */
 const OFFLINE_MIN = 354;
@@ -41,10 +42,10 @@ export const receive = {
     )} for one receive. Request less.`,
 
   // The quote.
-  requested: (value: number) => `Requested, ${sats(value)}`,
+  requested: (value: Amount) => `Requested, ${spoken(value)}`,
   senderChooses: 'Requested, Sender chooses',
-  fee: (value: number) => `Receive fee, ${sats(value)}`,
-  net: (value: number) => `You receive, ${sats(value)}`,
+  fee: (value: Amount) => `Receive fee, ${spoken(value)}`,
+  net: (value: Amount) => `You receive, ${spoken(value)}`,
   justInTime: 'Provisioned by your primary node just in time.',
   /** With several primaries, which one takes this receive. */
   through: (name: string) => `Through ${name}.`,
