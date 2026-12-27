@@ -24,6 +24,8 @@ export interface GuardedState {
    * it for a state drawn from the shared fixtures.
    */
   data: string[];
+  /** The tickers of the assets it shows, as they are drawn. */
+  tickers?: string[];
 }
 
 /** Renders `element` and lets its effects settle, for a state's `render`. */
@@ -46,7 +48,7 @@ export function guard(track: string, states: GuardedState[]) {
     for (const state of states) {
       test(`${state.name} shows only data`, async () => {
         const tree = await state.render();
-        const found = copyViolations(tree, { data: state.data });
+        const found = copyViolations(tree, state);
         await act(async () => tree.unmount());
         expect(found).toEqual([]);
       });

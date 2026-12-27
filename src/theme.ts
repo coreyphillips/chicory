@@ -2,6 +2,8 @@ import { Platform } from 'react-native';
 import type { TextStyle } from 'react-native';
 import { formatSats, satsToBtcString } from '@beignet/wallet-core';
 import type { PaymentStatus } from '@beignet/wallet-core';
+import { isAsset, unitLabel, unitsText } from './amount';
+import type { Amount } from './amount';
 import { palette } from './design/palette';
 
 /**
@@ -266,15 +268,35 @@ export const unitAffixes = (
     : { prefix: '', suffix: 'sats' };
 
 /**
+ * What stands on either side of `amount`. An asset has one face, whichever is
+ * chosen for bitcoin: its ticker after the figures. Hidden, bitcoin keeps its
+ * unit beside the dots, and an asset is the dots alone, since its ticker says
+ * what the wallet holds.
+ */
+export const affixesOf = (
+  amount: Amount,
+  unit: Unit,
+  symbol = false,
+  masked = false,
+): { prefix: string; suffix: string } =>
+  isAsset(amount)
+    ? { prefix: '', suffix: masked ? '' : unitLabel(amount.unit) }
+    : unitAffixes(unit, symbol);
+
+/**
  * The face a tap on the balance rolls to: the integer after the bitcoin sign,
  * then BTC, then sats, then the bitcoin sign again. The balance opens on the
- * bitcoin sign (`DEFAULT_FACE`).
+ * bitcoin sign (`DEFAULT_FACE`). A `balance` in an asset has nowhere to roll,
+ * and leaves the face as bitcoin had it.
  */
 export const nextFace = (
   unit: Unit,
   symbol: boolean,
+  balance: Amount = 0,
 ): { unit: Unit; symbol: boolean } =>
-  unit === 'btc'
+  isAsset(balance)
+    ? { unit, symbol }
+    : unit === 'btc'
     ? { unit: 'sats', symbol: false }
     : symbol
     ? { unit: 'btc', symbol: false }
@@ -347,20 +369,25 @@ export const symbolBeside = (
 
 /**
  * One amount, rendered in the unit the user chose, with what stands either
- * side of it (`unitAffixes`). A sign, where one is drawn, goes before the
- * prefix: `−₿2,000`.
+ * side of it (`affixesOf`). A sign, where one is drawn, goes before the
+ * prefix: `−₿2,000`. An asset's that is not known is the same dash as sats
+ * that do not read.
  */
 export const amountIn = (
-  value: number,
+  value: Amount,
   unit: Unit,
   symbol = false,
 ): { prefix: string; value: string; suffix: string } => ({
-  ...unitAffixes(unit, symbol),
-  value: unit === 'btc' ? btc(value) : number(value),
+  ...affixesOf(value, unit, symbol),
+  value: isAsset(value)
+    ? unitsText(value) ?? '-'
+    : unit === 'btc'
+    ? btc(value)
+    : number(value),
 });
 
 /** One amount as a line of text, in the face the balance is drawn in. */
-export const amountText = (value: number, unit: Unit, symbol = false) => {
+export const amountText = (value: Amount, unit: Unit, symbol = false) => {
   const { prefix, value: figures, suffix } = amountIn(value, unit, symbol);
   return `${prefix}${figures}${suffix ? ` ${suffix}` : ''}`;
 };

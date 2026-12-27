@@ -1,4 +1,5 @@
-import { sats } from './shared';
+import type { Amount } from '../../amount';
+import { spoken } from './shared';
 
 /**
  * A payment's detail: what its ring says, the words its lines used to show
@@ -20,11 +21,11 @@ export const detail = {
   unavailable: 'Payment status unavailable. Last known result shown.',
   status: (word: string) => `Status, ${word}`,
   // The lines, each named for the label its value used to sit beside.
-  amount: (value: number) => `Amount, ${sats(value)}`,
+  amount: (value: Amount) => `Amount, ${spoken(value)}`,
   amountHidden: 'Amount, amount hidden',
   date: (label: string) => `Date, ${label}`,
-  fee: (value: number) => `Fee, ${sats(value)}`,
-  estimatedFee: (value: number) => `Estimated fee, ${sats(value)}`,
+  fee: (value: Amount) => `Fee, ${spoken(value)}`,
+  estimatedFee: (value: Amount) => `Estimated fee, ${spoken(value)}`,
   feeHidden: (estimated: boolean) =>
     `${estimated ? 'Estimated fee' : 'Fee'}, amount hidden`,
   feeUnavailable: 'Fee, Unavailable',

@@ -3,6 +3,7 @@
  * moved to the present, behind a client and a session that answer at once
  * and never open a vault, start an engine or reach the network.
  */
+import { assetMessage } from '@beignet/wallet-core';
 import type {
   Activity,
   DrainProgress,
@@ -335,6 +336,12 @@ function diagnostics(): WalletDiagnostics {
   };
 }
 
+/** What a wallet whose engine has no asset module says to a switch. */
+const noAssets = async (): Promise<never> => {
+  const code = 'ASSETS_UNAVAILABLE';
+  throw Object.assign(new Error(assetMessage(code)), { code });
+};
+
 /**
  * A wallet that answers every call at once, from the fixtures, and with
  * `over` in place of any call a state needs answered its own way.
@@ -414,6 +421,11 @@ export function clientOf(over: Partial<WalletAdapter> = {}): WalletAdapter {
     receive: async quote => requestFor(quote),
     getReceiveStatus: async () => receiptOf('waiting'),
     importReceiveRequest: async () => requestFor(quoteOf()),
+    listAssets: noAssets,
+    canConvert: noAssets,
+    quoteConversion: noAssets,
+    convert: noAssets,
+    getConversion: noAssets,
     updatePrimary: async () => wallet,
     // Ranked primaries (coreyphillips/beignet#1924): the preview answers the
     // same policy to every edit; a state sets `snapshot.primaries` itself.
