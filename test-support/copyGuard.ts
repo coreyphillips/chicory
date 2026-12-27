@@ -53,6 +53,23 @@ const SHAPES = [
 const SPLIT_WHOLE = /^[+\-−]?\s?[\d,]+\.$/;
 const SPLIT_DECIMALS = /^\d{1,8}$/;
 
+/**
+ * The same for a state that shows an asset, whose test names its `tickers` as
+ * they are drawn: an amount followed by one of them, a bare one, and as many
+ * decimals as an asset can have. A dash stands for an amount that is not
+ * known. Only a named ticker is data, so any other word beside a number still
+ * fails, a wallet's name in `data` too.
+ */
+const ASSET_AMOUNT = /^[+\-−]?\s?[\d,]+\.\d{1,12}$/;
+const ASSET_DECIMALS = /^\d{1,12}$/;
+const tickerShape = (ticker: string) =>
+  new RegExp(
+    `^(([+\\-−]?\\s?[\\d,]+(\\.\\d{1,12})?|-)\\s)?${ticker.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      '\\$&',
+    )}$`,
+  );
+
 /** Every string under `node`, in order. */
 const textOf = (node: ReactTestInstance): string =>
   node.children
@@ -61,9 +78,12 @@ const textOf = (node: ReactTestInstance): string =>
 
 /**
  * The runs of `children` that are the whole part of a split amount: a run
- * ending in a point, followed at once by a child whose text is its decimals.
+ * ending in a point, followed at once by a child whose text is its `decimals`.
  */
-function splitWholes(children: ReadonlyArray<ReactTestInstance | string>) {
+function splitWholes(
+  children: ReadonlyArray<ReactTestInstance | string>,
+  decimals: RegExp,
+) {
   const found = new Set<string>();
   let run = '';
   for (const child of children) {
@@ -72,7 +92,7 @@ function splitWholes(children: ReadonlyArray<ReactTestInstance | string>) {
       continue;
     }
     const whole = run.trim();
-    if (SPLIT_WHOLE.test(whole) && SPLIT_DECIMALS.test(textOf(child))) {
+    if (SPLIT_WHOLE.test(whole) && decimals.test(textOf(child))) {
       found.add(whole);
     }
     run = '';
@@ -97,14 +117,15 @@ const isMarker = (node: ReactTestInstance) =>
  * content rather than shape: formatter output such as dates, and fixture
  * values such as wallet names, notes, request strings, txids and recovery
  * words. A string passes only when it is exactly one of them, so a label that
- * merely contains a wallet name still fails.
+ * merely contains a wallet name still fails. `tickers` lists the assets it was
+ * rendered with, as they are drawn, each of which may follow an amount.
  *
  * Throws when the tree holds more than one settings marker, since a second one
  * would switch the guard off for a surface that is not settings-class.
  */
 export function copyViolations(
   tree: ReactTestRenderer,
-  { data }: { data: string[] },
+  { data, tickers = [] }: { data: string[]; tickers?: string[] },
 ): CopyViolation[] {
   const markers = tree.root.findAll(isMarker);
   if (markers.length > 1) {
@@ -114,6 +135,11 @@ export function copyViolations(
     );
   }
   const allowed = new Set(data);
+  const inAsset = tickers.length > 0;
+  const shapes = inAsset
+    ? [...SHAPES, ASSET_AMOUNT, ...tickers.map(tickerShape)]
+    : SHAPES;
+  const decimals = inAsset ? ASSET_DECIMALS : SPLIT_DECIMALS;
   const out: CopyViolation[] = [];
   const walk = (node: ReactTestInstance) => {
     if (isMarker(node)) return;
@@ -124,12 +150,12 @@ export function copyViolations(
         if (typeof value === 'string' && value.trim()) shown.push(value.trim());
       }
     }
-    const split = splitWholes(node.children);
+    const split = splitWholes(node.children, decimals);
     for (const text of shown) {
       if (
         !allowed.has(text) &&
         !split.has(text) &&
-        !SHAPES.some(shape => shape.test(text))
+        !shapes.some(shape => shape.test(text))
       ) {
         out.push({ text, path: componentPath(node) });
       }

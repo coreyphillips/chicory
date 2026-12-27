@@ -17,9 +17,13 @@ function FakeScene({ children }: { children: React.ReactNode }) {
   return <View>{children}</View>;
 }
 
-async function violations(element: React.ReactElement, data: string[] = []) {
+async function violations(
+  element: React.ReactElement,
+  data: string[] = [],
+  tickers?: string[],
+) {
   const tree = await mount(element);
-  const found = copyViolations(tree, { data });
+  const found = copyViolations(tree, { data, tickers });
   await act(async () => tree.unmount());
   return found;
 }
@@ -263,6 +267,84 @@ const { ESLint } = require('eslint') as {
  * The lint that stops prose before it is drawn (REDESIGN.md rule 1), run
  * with the repo's own config over probes that stand where canvas code lives.
  */
+describe('the ticker of an asset', () => {
+  /** What of `texts`, each drawn on its own, is not data. */
+  const prose = async (texts: string[], data: string[], tickers?: string[]) =>
+    (
+      await violations(
+        <FakeScene>
+          {texts.map(text => (
+            <Text key={text}>{text}</Text>
+          ))}
+        </FakeScene>,
+        data,
+        tickers,
+      )
+    ).map(item => item.text);
+
+  const AMOUNTS = [
+    '12.50 USDT',
+    '+12.50 USDT',
+    '−1,745.80 USDT',
+    '1,708 USDT',
+    '0.000000000001 USDT',
+    '184,467,440,737.09551615 USDT',
+    '- USDT',
+    'USDT',
+  ];
+
+  test('an amount in an asset is data once the test names its ticker', async () => {
+    expect(await prose(AMOUNTS, [], ['USDT'])).toEqual([]);
+    expect(await prose(AMOUNTS, [])).toEqual(AMOUNTS);
+    expect(await prose(AMOUNTS, [], ['POINTS'])).toEqual(AMOUNTS);
+  });
+
+  test('another word beside a number still fails, whatever else is data', async () => {
+    const words = [
+      '12.50 payments',
+      '12.50 Everyday',
+      '12.50 USDT left',
+      'Pay 12.50 USDT',
+      'USDT 12.50',
+      '12.50 USDTs',
+      '12.50 usdt',
+      'more USDT',
+    ];
+    expect(await prose(words, ['Everyday'], ['USDT'])).toEqual(words);
+  });
+
+  test('a ticker is matched as it is written', async () => {
+    const texts = ['1.00 A.B+', '1.00 AxBB'];
+    expect(await prose(texts, [], ['A.B+'])).toEqual(['1.00 AxBB']);
+  });
+
+  test('its decimals, up to twelve, may be drawn apart from it', async () => {
+    const row = (whole: string, decimals: string, ticker: string) => (
+      <Text>
+        {whole}
+        <Text>{decimals}</Text> <Text>{ticker}</Text>
+      </Text>
+    );
+    const drawn = (
+      <FakeScene>
+        {row('12.', '00', 'USDT')}
+        {row('12.5', '0', 'USDT')}
+        {row('0.', '0'.repeat(12), 'USDT')}
+        <Text>{'0.000000000001'}</Text>
+      </FakeScene>
+    );
+    expect(await violations(drawn, [], ['USDT'])).toEqual([]);
+    // Bitcoin has eight, so a ninth is no amount of it.
+    expect((await violations(drawn)).map(item => item.text)).toEqual([
+      'USDT',
+      'USDT',
+      '0.',
+      'USDT',
+      '0.000000000001',
+    ]);
+  });
+});
+
 describe('the visible copy lint', () => {
   const eslint = new ESLint({ cwd: ROOT });
   const RULE = 'no-restricted-syntax';
