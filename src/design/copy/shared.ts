@@ -1,13 +1,29 @@
+import type { AssetUnit } from '@beignet/wallet-core';
+import { isAsset, unitName, unitsText } from '../../amount';
+import type { Amount } from '../../amount';
 import { number } from '../../theme';
 
 /**
  * The words more than one area speaks: how an amount is read out, what a
  * scene is called, and the one notice still written on screen, in Settings.
  *
- * Amounts are always spoken in sats, whatever unit is on screen, except where
+ * Bitcoin is always spoken in sats, whatever unit is on screen, except where
  * the unit is part of what is being read out.
  */
 export const sats = (value: number) => `${number(value)} sats`;
+
+/**
+ * Any amount, read out: sats, or the units of an asset with its name whole.
+ * One that is not known says so, and never says 0.
+ */
+export const spoken = (value: Amount): string => {
+  if (!isAsset(value)) return sats(value);
+  const name = unitName(value.unit) || 'an asset';
+  const figures = unitsText(value);
+  return figures === null
+    ? `an unknown amount of ${name}`
+    : `${figures} ${name}`;
+};
 
 /** What a screen reader calls a scene, where a title bar used to say it. */
 export const scene = {
@@ -20,9 +36,12 @@ export const scene = {
 
 export const amount = {
   /** How any amount is read out, whatever unit is on screen. */
-  spoken: (value: number) => sats(value),
+  spoken,
   hidden: 'Amount hidden',
   field: 'Amount in sats',
+  /** The entry of an amount in what it is keyed in: sats, or an asset. */
+  fieldIn: (asset: AssetUnit | null): string =>
+    asset ? `Amount in ${unitName(asset)}` : amount.field,
   preset: (value: number) => number(value),
   any: 'Any amount',
   required: 'Amount required',

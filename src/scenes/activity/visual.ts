@@ -1,7 +1,9 @@
 import type { Activity } from '@beignet/wallet-core';
+import { isAsset } from '../../amount';
+import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import type { GlyphName } from '../../design/glyphs';
-import { btc, number, unitAffixes } from '../../theme';
+import { MASK, affixesOf, amountIn } from '../../theme';
 import type { Unit } from '../../theme';
 
 /**
@@ -187,18 +189,27 @@ const BTC_DECIMALS = 8;
  * amount with no significant decimal at all, a fee of nothing or a whole
  * bitcoin, dims all eight, as the hero does. With `symbol` on, sats are
  * `₿` before the figures and no suffix (`unitAffixes`); BTC is unchanged.
+ * An asset's amount shows all of its decimals and dims its own the same way.
+ * `masked`, any amount is the dots, beside what still stands there then
+ * (`affixesOf`).
  */
 export function figureOf(
-  sats: number,
+  amount: Amount,
   unit: Unit,
   symbol = false,
+  masked = false,
 ): { prefix: string; value: string; dim: string; suffix: string } {
-  const affixes = unitAffixes(unit, symbol);
-  if (unit === 'sats') return { ...affixes, value: number(sats), dim: '' };
-  const text = btc(sats);
-  const [whole, fraction = ''] = text.split('.');
-  if (!/^\d+$/.test(whole)) return { ...affixes, value: text, dim: '' };
-  const decimals = fraction.padEnd(BTC_DECIMALS, '0');
+  const affixes = affixesOf(amount, unit, symbol, masked);
+  if (masked) return { ...affixes, value: MASK, dim: '' };
+  const { value } = amountIn(amount, unit);
+  const [whole, fraction = ''] = value.split('.');
+  // Sats, whole units and the dash of an amount that does not read have none.
+  const decimals = isAsset(amount)
+    ? fraction
+    : unit === 'btc' && /^\d+$/.test(whole)
+    ? fraction.padEnd(BTC_DECIMALS, '0')
+    : '';
+  if (!decimals) return { ...affixes, value, dim: '' };
   const kept = decimals.replace(/0+$/, '');
   return {
     ...affixes,

@@ -9,6 +9,7 @@
  */
 import type {
   Activity,
+  AssetUnit,
   PaymentStatus,
   PrimariesPolicy,
   PrimaryStatus,
@@ -35,6 +36,20 @@ export function hex(seed: number, length = 64): string {
     out += value.toString(16).padStart(8, '0');
   }
   return out.slice(0, length);
+}
+
+/** An asset as wallet-core names it: a dollar with cents, unless `over` says. */
+export function assetUnitOf(over: Partial<AssetUnit> = {}): AssetUnit {
+  const assetId = over.assetId ?? hex(700);
+  return {
+    assetId,
+    shortId: `${assetId.slice(0, 6)}…${assetId.slice(-6)}`,
+    name: 'Test Dollar',
+    ticker: 'USDT',
+    decimals: 2,
+    source: null,
+    ...over,
+  };
 }
 
 export type Lfbw = NonNullable<WalletRecord['lfbw']>;
