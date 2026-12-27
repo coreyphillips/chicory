@@ -540,6 +540,8 @@ describe('the vessel', () => {
       {},
       { availableSats: of(MOST, longest), pendingSats: of('0', longest) },
       { availableSats: of(null), totalSats: of('1') },
+      // Some of it out of reach, which a pill that is not hidden says.
+      { totalSats: of('500000') },
     ]) {
       const tree = await draw(vessel({ ...over, masked: true }));
       expect(a11yText(tree)).toEqual([copy.home.balanceHidden]);
@@ -768,6 +770,9 @@ describe('an activity row', () => {
       expect(drawn.startsWith('+184,467,440,737.09551615')).toBe(true);
       const { fontSize } = flat(line());
       expect(fontSize).toBeLessThan(typography.row.fontSize);
+      // And its name with it, while there is room for one.
+      const name = texts(tree).find(at => at.children[0] === ' ');
+      expect(name ? flat(name).fontSize : 0).toBeLessThanOrEqual(fontSize);
       expect((21 * 0.6 + 4 * 0.3) * fontSize * 1.4).toBeLessThanOrEqual(width);
     }
     // An ordinary one is as large as every other row.

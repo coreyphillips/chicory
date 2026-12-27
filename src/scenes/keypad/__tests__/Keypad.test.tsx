@@ -743,6 +743,45 @@ describe('an amount of an asset', () => {
     }
   });
 
+  test('a text from elsewhere is drawn and keyed on as the amount it is', async () => {
+    for (const [start, shown, key, next] of [
+      ['1,234.5', '1,234.5USDT', '6', '1234.56'],
+      [' 42 ', '42USDT', '0', '420'],
+      // No amount of it: nothing is shown, and a key begins anew.
+      ['12.345', '0USDT', '7', '7'],
+      ['1e5', '0USDT', '7', '7'],
+    ]) {
+      const { tree, held, keys, drawn } = await entry({}, start);
+      expect(drawn()).toBe(shown);
+      await keys(key);
+      expect(held.text).toBe(next);
+      await act(async () => tree.unmount());
+    }
+  });
+
+  test('another asset in the same field has its own decimals', async () => {
+    const over = { asset: usdt };
+    const { tree, held, keys } = await entry(over, '12.3');
+    over.asset = assetUnitOf({ decimals: 3 });
+    // The first key draws the field with it, and the second is its third decimal.
+    await keys('45');
+    expect(held.text).toBe('12.345');
+    await act(async () => tree.unmount());
+  });
+
+  test('on a page of 320 its name shrinks with its figures', async () => {
+    const window = Dimensions.get('window');
+    const screen = Dimensions.get('screen');
+    Dimensions.set({ window: { ...window, width: 320 }, screen });
+    const over = { asset: assetUnitOf({ decimals: 8 }) };
+    const { tree, sizes } = await entry(over, '1234567890.12345678');
+    const row = sizes();
+    expect(row[0]).toEqual({ text: '1,', size: 12 });
+    expect(row[row.length - 1]).toEqual({ text: 'USDT', size: 12 });
+    await act(async () => tree.unmount());
+    Dimensions.set({ window, screen });
+  });
+
   test('every digit there can be fits its field with its name and its marks', async () => {
     const long = assetUnitOf({ ticker: 'LONGTICKERNAME', decimals: 8 });
     const { fontScale, width } = Dimensions.get('window');

@@ -331,6 +331,30 @@ describe('the fit of an asset', () => {
     },
   );
 
+  test('the figures are as large as their tracking allows', () => {
+    const at = (tracking?: number) =>
+      fitUnits('1,234,567.89', usdt, {
+        figure: 64,
+        unit: 15,
+        room: 345,
+        scale: 1,
+        tracking,
+      }).size;
+    expect(at(-3 / 64)).toBe(48);
+    expect(at()).toBe(40);
+  });
+
+  test('a currency sign in a name takes as much as its widest letter', () => {
+    const at = (ticker: string) =>
+      fitUnits('1', assetUnitOf({ ticker }), {
+        figure: 16,
+        unit: 10,
+        room: 300,
+        scale: 1,
+      }).wide;
+    expect(at('USD₮')).toBe(at('USDM'));
+  });
+
   test('the figures step down before the name is cut, and the name goes before they are hard to read', () => {
     const text = formatUnits(MOST, 8);
     const at = (room: number, scale = 1) =>
