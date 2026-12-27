@@ -32,6 +32,7 @@ import {
 } from './src/stage/StageContext';
 
 import type { ControllerProfile } from './src/services/controllerSelection';
+import type { PairedRow } from './src/components/WalletLocationContext';
 import { WalletLocationGate } from './src/scenes/settings/WalletLocation';
 import { ControllerWallet } from './src/screens/ControllerWallet';
 import { WalletLocationContext } from './src/components/WalletLocationContext';
@@ -39,11 +40,11 @@ import { WalletLocationContext } from './src/components/WalletLocationContext';
 function WalletApp({
   choose,
   lock,
-  resumeUmbrel,
+  pairings,
   pairingOpen,
 }: {
   choose: () => void;
-  resumeUmbrel?: () => void;
+  pairings: readonly PairedRow[];
   pairingOpen: boolean;
   lock: ReturnType<typeof useAppLock>;
 }) {
@@ -95,7 +96,7 @@ function WalletApp({
 
   const phase = derivePhase(phaseInput(lock, session));
   return (
-    <WalletLocationContext.Provider value={{ choose, resumeUmbrel }}>
+    <WalletLocationContext.Provider value={{ choose, pairings }}>
       <StageProvider value={stage}>
         <Stage phase={phase} session={session} onUnlock={lock.prompt} />
       </StageProvider>
@@ -127,14 +128,14 @@ function Root({ children }: { children: React.ReactNode }) {
 function renderPhone(
   choose: () => void,
   lock: ReturnType<typeof useAppLock>,
-  resumeUmbrel: (() => void) | undefined,
+  pairings: readonly PairedRow[],
   pairingOpen: boolean,
 ) {
   return (
     <WalletApp
       choose={choose}
       lock={lock}
-      resumeUmbrel={resumeUmbrel}
+      pairings={pairings}
       pairingOpen={pairingOpen}
     />
   );
@@ -143,6 +144,9 @@ function renderController(
   profile: ControllerProfile,
   choose: () => void,
   forget: () => Promise<void>,
+  scan: () => void,
+  pairings: readonly PairedRow[],
+  pairingOpen: boolean,
 ) {
   return (
     <ControllerWallet
@@ -150,6 +154,9 @@ function renderController(
       profile={profile}
       choose={choose}
       forget={forget}
+      scan={scan}
+      pairings={pairings}
+      pairingOpen={pairingOpen}
     />
   );
 }

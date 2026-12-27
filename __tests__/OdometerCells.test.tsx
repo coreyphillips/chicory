@@ -14,7 +14,7 @@ import {
   rowFade,
   rowInView,
 } from '../src/glyphs/Odometer';
-import type { OdometerVariant } from '../src/glyphs/Odometer';
+import type { OdometerProps, OdometerVariant } from '../src/glyphs/Odometer';
 import { type as typography } from '../src/theme';
 
 /**
@@ -110,7 +110,6 @@ describe('a cell', () => {
           expect(flat(figure)).toMatchObject({
             height,
             includeFontPadding: false,
-            textAlignVertical: 'center',
           });
         }
       }
@@ -124,6 +123,40 @@ describe('a cell', () => {
           includeFontPadding: false,
         });
       }
+    },
+  );
+
+  // From Android 14 a large text size grows a cell by more than the line of a
+  // big figure. Only a digit has a height of its own to be centred in, while a
+  // comma, a dot and the unit's baseline all count from the top of the cell.
+  test.each<[string, Partial<OdometerProps>]>([
+    ['a balance', { symbol: true }],
+    ['one before its unit', { sign: '+' }],
+    ['one in BTC', { unit: 'btc' }],
+    ['a hidden one', { masked: true }],
+  ])(
+    '%s: every figure starts at the top of its cell, so all share a baseline',
+    async (_, props) => {
+      const given = { unit: 'sats', variant: 'hero', ...props } as const;
+      const tree = await render(<Odometer sats={1_200} {...given} />);
+      const texts = () =>
+        cells(tree).flatMap(cell =>
+          cell.findAll(
+            node =>
+              typeof node.type === 'string' &&
+              typeof node.children[0] === 'string',
+          ),
+        );
+      expect(texts().length).toBeGreaterThan(4);
+      for (const text of texts()) {
+        expect(flat(text).textAlignVertical).toBe('top');
+      }
+      // And in the columns of a roll.
+      act(() => tree.update(<Odometer sats={1_450} {...given} />));
+      for (const text of texts()) {
+        expect(flat(text).textAlignVertical).toBe('top');
+      }
+      await act(async () => {});
     },
   );
 

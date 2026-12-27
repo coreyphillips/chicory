@@ -1,6 +1,6 @@
 import { TurboModuleRegistry } from 'react-native';
 import { Buffer } from 'buffer';
-import { secureRandomBytes } from '../src/embedded/random';
+import { installNativeCrypto, secureRandomBytes } from '../src/embedded/random';
 
 afterEach(() => jest.restoreAllMocks());
 test('native secure randomness fails closed when the native generator is unavailable', () => {
@@ -27,4 +27,13 @@ test('native secure randomness rejects a truncated result instead of generating 
   expect(() => secureRandomBytes(65537)).toThrow(
     'Invalid secure random byte count',
   );
+});
+test('installing it changes the crypto of this test file, not the one a Jest worker shares', () => {
+  type Crypto = { getRandomValues(bytes: Uint8Array): Uint8Array };
+  const { webcrypto: shared } = require('crypto') as { webcrypto: Crypto };
+  const { crypto: own } = globalThis as unknown as { crypto: Crypto };
+  const before = [own.getRandomValues, shared.getRandomValues];
+  installNativeCrypto();
+  expect(own.getRandomValues).not.toBe(before[0]);
+  expect(shared.getRandomValues).toBe(before[1]);
 });

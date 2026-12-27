@@ -998,7 +998,9 @@ export function Action({
  * A lighter control, set in words: a way out, a change, a cancel. Its `bloom`
  * tone is the accent, so slate on a test network. `busy` turns its glyph
  * into an orbit, in the glyph's place, while what it asked for is under
- * way, as an `Action` does. `focus` lands a screen reader on it.
+ * way, as an `Action` does. `focus` lands a screen reader on it. `inset` is
+ * for a row of a card whose words can be long, a wallet's name: it keeps them
+ * off the card's edges and off the rows beside it.
  */
 export function Link({
   label,
@@ -1008,6 +1010,7 @@ export function Link({
   disabled = false,
   busy = false,
   focus = false,
+  inset = false,
 }: {
   label: string;
   onPress: () => unknown;
@@ -1016,6 +1019,7 @@ export function Link({
   disabled?: boolean;
   busy?: boolean;
   focus?: boolean;
+  inset?: boolean;
 }) {
   const live = usePaneActive();
   const { accent } = useAccent();
@@ -1046,6 +1050,7 @@ export function Link({
       }
       style={({ pressed }) => [
         styles.link,
+        inset && styles.linkInset,
         pressed && styles.pressed,
         inactive && styles.inactive,
       ]}
@@ -1692,6 +1697,7 @@ const styles = StyleSheet.create({
     gap: space.xs,
     minHeight: TOUCH,
   },
+  linkInset: { paddingHorizontal: space.sm, paddingVertical: space.xxs + 2 },
   linkLabel: { ...type.label, flexShrink: 1, textAlign: 'center' },
 
   choice: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },

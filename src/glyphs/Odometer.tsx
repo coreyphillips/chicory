@@ -860,7 +860,7 @@ type Grows = Pick<TextProps, 'allowFontScaling' | 'maxFontSizeMultiplier'>;
 const SET: Grows = { allowFontScaling: false };
 
 /** Big figures stop growing sooner, so they never outrun the screen. */
-const MAX_SCALE: Record<OdometerVariant, number> = {
+export const MAX_SCALE: Record<OdometerVariant, number> = {
   hero: 1.2,
   amount: 1.2,
   amountDetail: 1.2,
@@ -1643,8 +1643,10 @@ const styles = StyleSheet.create({
   cells: { flexDirection: 'row' },
   cell: { overflow: 'hidden' },
   // A figure's line box and nothing more: no font padding over it on
-  // Android, and its glyphs in the middle of it.
-  figure: { includeFontPadding: false, textAlignVertical: 'center' },
+  // Android. It stands at the top of its cell, where a comma's, a dot's and
+  // the unit's baseline are counted from: from Android 14 a large text size
+  // grows a cell by more than the line of a big figure.
+  figure: { includeFontPadding: false, textAlignVertical: 'top' },
   over: { position: 'absolute', top: 0, left: 0, right: 0 },
   mark: { textAlign: 'center' },
   received: { fontWeight: '600' },

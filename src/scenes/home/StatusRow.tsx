@@ -1,6 +1,12 @@
 import { WalletLocationContext } from '../../components/WalletLocationContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import Reanimated, { useDerivedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { copy } from '../../design/copy';
@@ -9,26 +15,34 @@ import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
 import { Bloom } from '../../glyphs/Bloom';
 import type { BloomEvent } from '../../glyphs/Bloom';
+import { MAX_SCALE } from '../../glyphs/Odometer';
 import { PulseDot } from '../../glyphs/PulseDot';
 import { Whisper } from '../../glyphs/Whisper';
 import { riseIn } from '../../motion/presets';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import type { RegionProps } from '../../stage/Canvas';
 import type { CanvasSceneName } from '../../stage/layout';
-import { STATUS_ROW } from '../../stage/layout';
+import { SCENE_LAYOUT, STATUS_ROW } from '../../stage/layout';
 import { CORNER_ROOM } from '../../stage/panes/CornerControl';
 import { useBuild } from '../../stage/panes/Build';
 import { usePaneActive, usePanes } from '../../stage/panes/Pane';
 import { useStage } from '../../stage/StageContext';
 import { HIT_SLOP, space } from '../../theme';
 import { BackupTile } from './BackupTile';
-import { pullProgress } from './motion';
+import { miniWidth, pullProgress } from './motion';
 import { useAppActive } from './useAppActive';
 import { healthText, markVisual } from './visual';
 
 /** The mark's size, and the touch target around it. */
 const MARK = 28;
 const TARGET = 48;
+/** Where the row starts, so the mark is drawn at the page's edge. */
+const EDGE = space.xl - (TARGET - MARK) / 2;
+/**
+ * The page from which "Umbrel" stays clear of an ordinary balance in the
+ * middle of the row, at any text size.
+ */
+const UMBREL_FROM = 360;
 
 /**
  * The status row, which every scene on the canvas keeps: the bloom mark,
@@ -43,7 +57,7 @@ const TARGET = 48;
  * go would refresh (REDESIGN.md 6). Its PulseDot is the connection. What it all means is its
  * accessibility value, and a long press whispers it. The network shows as a
  * colour, slate off mainnet with a flask beside the mark, and the wallet's
- * name is left to Settings.
+ * name is left to Settings, unless the phone is paired with several.
  *
  * The corner control at its right is the canvas's own, drawn after Home so a
  * screen reader reaches it in order (REDESIGN.md 9); the row leaves it room.
@@ -63,6 +77,7 @@ export function StatusRow({
   const live = usePaneActive();
   const { actions } = useStage();
   const { top } = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { reduced } = useMotionPrefs();
   const awake = useAppActive();
   const refreshing = session.refreshing || session.connecting;
@@ -75,7 +90,6 @@ export function StatusRow({
     backupPending: !!backup?.pending,
   };
   const mark = markVisual(health);
-  const value = healthText(health);
   // A wallet back from offline bursts its mark as the canvas builds in
   // (REDESIGN.md 7, R-5).
   const build = useBuild();
@@ -87,11 +101,23 @@ export function StatusRow({
     haptics.tick();
     session.manualRefresh();
   }, [session]);
+  // Under the sheet's compact stop the balance rests in the middle of this
+  // row, so there the wallet's name stands alone, grown no more than the
+  // balance is. One of several is cut before it. A lone "Umbrel" is whole,
+  // and a screen reader still says all of its label. On a page too narrow
+  // for it the mark stands alone, and says that label with its own words.
+  const name =
+    SCENE_LAYOUT[shown].seam === 'compact' ? location?.name : undefined;
+  const cut = name && location?.several;
+  const lone = name && !cut ? location?.label : undefined;
+  const narrow = lone && width < UMBREL_FROM;
+  const beside = { maxWidth: (width - miniWidth(width)) / 2 - EDGE - space.xs };
+  const value = (narrow ? `${lone}. ` : '') + healthText(health);
   return (
     <View
       style={[styles.status, { paddingTop: top, height: top + STATUS_ROW }]}
     >
-      <View style={styles.identity}>
+      <View style={[styles.identity, cut ? beside : null]}>
         <Whisper label={value}>
           <Pressable
             accessibilityRole="button"
@@ -125,9 +151,14 @@ export function StatusRow({
             {mark.droop ? <View style={styles.pip} /> : null}
           </Pressable>
         </Whisper>
-        {location?.label && (
-          <Text numberOfLines={1} style={styles.remote}>
-            {location.label}
+        {location?.label && !narrow && (
+          <Text
+            numberOfLines={1}
+            accessibilityLabel={lone}
+            maxFontSizeMultiplier={name ? MAX_SCALE.hero : undefined}
+            style={styles.remote}
+          >
+            {name ?? location.label}
           </Text>
         )}
         {/* A test network is a safety state (REDESIGN.md rule 4): the slate
@@ -197,7 +228,7 @@ function useMarkEvent(
 const styles = StyleSheet.create({
   remote: { color: palette.steam, flexShrink: 1 },
   status: {
-    paddingLeft: space.xl - (TARGET - MARK) / 2,
+    paddingLeft: EDGE,
     paddingRight: space.xl + CORNER_ROOM,
     flexDirection: 'row',
     alignItems: 'center',

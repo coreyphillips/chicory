@@ -103,7 +103,11 @@ class ReceiptPushModule(private val context: ReactApplicationContext) : ReactCon
         }
         val activity = context.currentActivity
         val active = prefs.getString("scope", null)
-        if (activity == null || (active != null && active != scope) || selection != null) {
+        if (active != null && active != scope) {
+            promise.reject("SESSION", "Turn off payment notifications in your other paired wallet first.")
+            return@run
+        }
+        if (activity == null || selection != null) {
             promise.reject("SESSION", "Finish the current notification setup first.")
             return@run
         }

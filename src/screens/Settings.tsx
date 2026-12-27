@@ -19,9 +19,11 @@ import { validatePrimaryUri } from '@beignet/wallet-core';
 import type { Network, WalletSnapshot } from '@beignet/wallet-core';
 import { RecoveryPhraseBody } from '../components/RecoveryPhrase';
 import type { PhraseLanding } from '../components/RecoveryPhrase';
+import type { PairedRow } from '../components/WalletLocationContext';
 import { announce } from '../design/announce';
 import { copy } from '../design/copy';
 import { Glyph } from '../design/glyphs';
+import type { GlyphName } from '../design/glyphs';
 import { haptics } from '../design/haptics';
 import { palette } from '../design/palette';
 import { useFocus } from '../motion/focus';
@@ -98,6 +100,7 @@ import {
   hubItems,
   networkWords,
   nextOpen,
+  pairingRow,
   primariesWords,
   primaryWords,
 } from '../scenes/settings/hubModel';
@@ -1130,31 +1133,32 @@ function About({ engine, step }: { engine: string | null; step: number }) {
 function UmbrelRow({
   edge,
   step,
-  resume,
-  scan,
+  glyph,
+  label,
+  onPress,
   disabled,
 }: {
   edge: HubEdge;
   step: number;
-  resume?: () => void;
-  scan?: () => void;
+  glyph: GlyphName;
+  label: string;
+  onPress?: () => void;
   disabled: boolean;
 }) {
   const active = usePaneActive();
   const { accent, soft } = useAccent();
   const size = useGlyphSize(ROW_GLYPH);
-  const label = resume ? words.resumeUmbrel : words.scanUmbrel;
   return (
     <HubItem edge={edge} step={step}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
         disabled={!active || disabled}
-        onPress={resume ?? scan}
+        onPress={onPress}
         style={({ pressed }) => [hubStyles.row, pressed && hubStyles.pressed]}
       >
         <GlyphDisc fill={soft}>
-          <Glyph name={resume ? 'wallet' : 'qr'} size={size} color={accent} />
+          <Glyph name={glyph} size={size} color={accent} />
         </GlyphDisc>
         <Text style={hubStyles.label}>{label}</Text>
       </Pressable>
@@ -1509,7 +1513,7 @@ function FileBackupPanel({
 
 export function SettingsScreen({
   onScanUmbrel,
-  onResumeUmbrel,
+  pairings,
   snapshot,
   client,
   switchError,
@@ -1526,7 +1530,8 @@ export function SettingsScreen({
   stale = false,
 }: {
   onScanUmbrel?: () => void;
-  onResumeUmbrel?: () => void;
+  /** The wallets on an Umbrel this phone is paired with. */
+  pairings?: readonly PairedRow[];
   snapshot: WalletSnapshot;
   client: WalletAdapter;
   /** Why the last network switch failed. It outlives the screen that ran it. */
@@ -1727,7 +1732,7 @@ export function SettingsScreen({
 
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
-  const umbrel = !!(onResumeUmbrel || onScanUmbrel);
+  const umbrel = !!onScanUmbrel;
   const recoveryAdapter = useMemo(() => recoveryAdapterOf(client), [client]);
   const [recoveryInfo, setRecoveryInfo] =
     useState<DetailedRecoveryStatus | null>(null);
@@ -1821,12 +1826,21 @@ export function SettingsScreen({
         lead,
         drain: drainAvailable,
         erase: erasable,
+        pairings: pairings?.map(({ scope }) => scope),
         umbrel,
         channelRecovery,
         fileBackup,
         alerts: alertsAvailable(),
       }),
-    [lead, drainAvailable, erasable, umbrel, channelRecovery, fileBackup],
+    [
+      lead,
+      drainAvailable,
+      erasable,
+      pairings,
+      umbrel,
+      channelRecovery,
+      fileBackup,
+    ],
   );
   const live = answering({ snapshot, connecting, stale });
   const bloom = cardBloom({
@@ -1852,6 +1866,18 @@ export function SettingsScreen({
 
   const drawRow = (item: HubEntry): ReactNode => {
     const at = { edge: item.edge, step: item.step };
+    const paired = pairings?.find(row => pairingRow(row.scope) === item.row);
+    if (paired)
+      return (
+        <UmbrelRow
+          key={item.key}
+          {...at}
+          glyph="wallet"
+          label={paired.label}
+          onPress={paired.open}
+          disabled={busy}
+        />
+      );
     switch (item.row) {
       case 'channelRecovery':
         return recoveryAdapter ? (
@@ -1926,8 +1952,9 @@ export function SettingsScreen({
           <UmbrelRow
             key="umbrel"
             {...at}
-            resume={onResumeUmbrel}
-            scan={onScanUmbrel}
+            glyph="qr"
+            label={words.scanUmbrel}
+            onPress={onScanUmbrel}
             disabled={busy}
           />
         );
