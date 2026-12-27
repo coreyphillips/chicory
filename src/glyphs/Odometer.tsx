@@ -797,28 +797,12 @@ const VARIANTS: Record<OdometerVariant, TextStyle> = {
   row: typography.row,
 };
 
-/** The hero at each of its sizes, its line height and tracking in step. */
-const HERO_AT: Record<number, TextStyle> = Object.fromEntries(
-  HERO_SIZES.map(size => [
-    size,
-    {
-      ...typography.hero,
-      fontSize: size,
-      lineHeight: Math.round(
-        ((typography.hero.lineHeight ?? 0) * size) / HERO_SIZES[0],
-      ),
-      letterSpacing: heroSpacing(size),
-    },
-  ]),
-);
-
-/** A variant's figures at the sizes an asset's amount has stepped down to. */
+/** The figures at the sizes they have stepped down to. */
 const STEPPED = new Map<string, TextStyle>();
 
 /**
- * `variant` at `size`, its line height and tracking in step as the hero's
- * are, and the same object each time, as the cells are drawn afresh for a new
- * one.
+ * `variant` at `size`, its line height and tracking in step, and the same
+ * object each time, as the cells are drawn afresh for a new one.
  */
 function steppedTo(variant: OdometerVariant, size: number): TextStyle {
   const own = VARIANTS[variant];
@@ -1425,7 +1409,7 @@ export function Odometer({
   const base = fit
     ? steppedTo(variant, fit.size)
     : variant === 'hero'
-    ? HERO_AT[fitted]
+    ? steppedTo(variant, fitted)
     : own;
   // Each step to another size in the same face keys the figures afresh, so
   // the old ones fade out as the new ones fade in.
