@@ -209,13 +209,15 @@ function unread(times = Infinity) {
     left = 0;
   };
 }
-/** Has it refuse the next write of `service`, which can take the entry. */
-function refuse(service: string, takes = false) {
+/** Has it refuse the next `times` writes of `service`, which can take it. */
+function refuse(service: string, takes = false, times = 1) {
+  let left = times;
   const save = jest.mocked(Keychain.setGenericPassword);
   const works = save.getMockImplementation()!;
   save.mockImplementation(async (user, value, options) => {
     if (options!.service !== service) return works(user, value, options);
-    save.mockImplementation(works);
+    left -= 1;
+    if (!left) save.mockImplementation(works);
     // An iPhone replaces an entry by deleting it and adding the new one.
     if (takes) records.delete(service);
     return false;
@@ -901,7 +903,7 @@ test.each([
     put('umbrel', [kitchen, savings, travel]);
     await launch();
     await tap('Settings');
-    refuse(service, true);
+    refuse(service, true, 2);
     await tap(first);
     expect(alerts()).toEqual([[title, reason]]);
     expect(wallet()).toEqual([kitchen.walletId]);
@@ -912,6 +914,31 @@ test.each([
     expect(wallet()).toEqual(open);
     await tap('Settings');
     expect(rows()).toEqual(listed);
+  },
+);
+
+test.each([
+  [PHONE, FIRST],
+  ['Open Travel', FURTHER],
+])(
+  'after "%s" is refused, and takes %s with it, a launch is as before',
+  async (label, service) => {
+    put('umbrel', [kitchen, savings, travel], savings);
+    await launch();
+    await tap('Settings');
+    refuse(service, true);
+    await tap(label);
+    expect(alerts()).toHaveLength(1);
+    await launch();
+    expect(wallet()).toEqual([savings.walletId]);
+    await tap('Settings');
+    expect(rows()).toEqual([
+      PHONE,
+      'Open Kitchen',
+      'Open Travel',
+      SCAN,
+      FORGET,
+    ]);
   },
 );
 
@@ -1180,6 +1207,30 @@ describe('the second entry at launch', () => {
     expect(alert.mock.calls).toEqual([OPENED]);
   });
 
+  test('that is read while a wallet is being opened opens no other', async () => {
+    put('phone', [kitchen, savings], savings);
+    const mend = unread();
+    await launch();
+    await tap('Settings');
+    const save = jest.mocked(Keychain.setGenericPassword);
+    const works = save.getMockImplementation()!;
+    let write = () => {};
+    save.mockImplementationOnce(
+      (...entry) =>
+        new Promise(resolve => {
+          write = () => resolve(works(...entry));
+        }),
+    );
+    await tap('Open paired Umbrel wallet');
+    mend();
+    await move('active');
+    await act(async () => write());
+    expect(wallet()).toEqual([kitchen.walletId]);
+    expect(alert.mock.calls).toEqual([OPENED]);
+    await tap('Settings');
+    expect(rows()).toEqual([PHONE, 'Open Savings', SCAN, FORGET]);
+  });
+
   test('outlives a first entry that cannot be read', async () => {
     put('umbrel', [kitchen, savings, travel]);
     records.set(FIRST, 'not json');
@@ -1190,6 +1241,29 @@ describe('the second entry at launch', () => {
         .find((choice: { text: string }) => choice.text === PHONE)
         .onPress(),
     );
+    expect(wallet()).toEqual(['phone']);
+    await tap('Settings');
+    expect(rows()).toEqual(['Open Savings', 'Open Travel', SCAN]);
+  });
+
+  test('and leaves that one as it is when going on without it is refused', async () => {
+    put('umbrel', [kitchen, savings, travel]);
+    records.set(FIRST, 'not json');
+    await launch();
+    await tap('Settings');
+    refuse(FIRST);
+    await choose(PHONE);
+    expect(records.get(FIRST)).toBe('not json');
+  });
+
+  test('and is there for a retry, if its write was refused and took it', async () => {
+    put('umbrel', [kitchen, savings, travel]);
+    records.set(FIRST, 'not json');
+    await launch();
+    await tap('Settings');
+    refuse(FURTHER, true);
+    await choose(PHONE);
+    await tap('Retry');
     expect(wallet()).toEqual(['phone']);
     await tap('Settings');
     expect(rows()).toEqual(['Open Savings', 'Open Travel', SCAN]);

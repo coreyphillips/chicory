@@ -622,16 +622,22 @@ describe('a write that is refused', () => {
   const [A, B, C] = ['A', 'B', 'C'].map(letter => pairing(letter));
 
   /**
-   * Refuses one write, the one after `past` more. An iPhone replaces an entry
-   * by deleting it and adding the new one, so there it `takes` the entry too.
+   * Refuses the write after `past` more, or that one and the `times - 1` next.
+   * An iPhone replaces an entry by deleting it and adding the new one, so
+   * there it `takes` the entry too.
    */
-  function refuse(past: number, takes: boolean) {
+  function refuse(past: number, takes: boolean, times = 1) {
     let left = past;
+    let more = times;
     const save = jest.mocked(Keychain.setGenericPassword);
     const works = save.getMockImplementation()!;
     save.mockImplementation(async (user, value, options) => {
-      if (left--) return works(user, value, options);
-      save.mockImplementation(works);
+      if (left > 0) {
+        left -= 1;
+        return works(user, value, options);
+      }
+      more -= 1;
+      if (!more) save.mockImplementation(works);
       if (takes) records.delete(options!.service!);
       throw new Error('Refused.');
     });
@@ -658,7 +664,7 @@ describe('a write that is refused', () => {
     async (_name, plan, taken, other, left) => {
       put({ mode: 'umbrel', first: A, further: [B, C] });
       const stored = { current: await launch() };
-      refuse(0, true);
+      refuse(0, true, 2);
       await expect(changePairings(stored, plan)).rejects.toThrow('Refused.');
       expect(records.has(taken)).toBe(false);
       await changePairings(stored, other);
@@ -669,11 +675,11 @@ describe('a write that is refused', () => {
   test('and refused again while it is put back, is put back by the change after that', async () => {
     put({ mode: 'umbrel', first: A, further: [B, C], open: 'C' });
     const stored = { current: await launch() };
-    for (const plan of [
-      openPhone,
-      (now => openPairing(now, scopeOf('B'))) as Plan,
-    ]) {
-      refuse(0, true);
+    for (const [plan, times] of [
+      [openPhone, 2],
+      [now => openPairing(now, scopeOf('B')), 1],
+    ] as [Plan, number][]) {
+      refuse(0, true, times);
       await expect(changePairings(stored, plan)).rejects.toThrow('Refused.');
       expect(records.has(FIRST)).toBe(false);
       expect(records.has(FURTHER)).toBe(true);
@@ -685,7 +691,7 @@ describe('a write that is refused', () => {
   test('puts back only what was there, once', async () => {
     put({ mode: 'umbrel', first: A, further: [B, C], open: 'C' });
     const stored = { current: await launch() };
-    refuse(0, true);
+    refuse(0, true, 2);
     const plan: Plan = now => openPairing(now, scopeOf('B'));
     await expect(changePairings(stored, plan)).rejects.toThrow('Refused.');
     written = [];
@@ -707,6 +713,7 @@ describe('a write that is refused', () => {
     async (_name, state) => {
       put(state);
       const held = heldNow();
+      const before = await opens();
       for (const first of changesOf(state.first ? held : [], held))
         for (const takes of [false, true])
           for (let past = 0; ; past++) {
@@ -721,6 +728,16 @@ describe('a write that is refused', () => {
             if (!refused) break;
             const entries = new Map(records);
             const listed = pairingsOf(stored.current).map(p => p.name);
+            // It is back at once, so the app can end here too.
+            const after = `${first.name}, refused at ${past}, and a launch`;
+            if (state.first && stored.current.first.profile) {
+              const has = pairingsOf(await launch()).map(p => p.name);
+              expect([after, has]).toEqual([after, listed]);
+              expect([after, [before, 'phone']]).toEqual([
+                after,
+                expect.arrayContaining([await opens()]),
+              ]);
+            }
             for (const next of changesOf(listed)) {
               // The phone's own wallet is only opened from a paired one.
               if (next.plan === openPhone && !stored.current.first.profile)

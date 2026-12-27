@@ -44,7 +44,7 @@ export interface StoredPairings {
   first: WalletLocation;
   /** Unset until the second entry has been read, and while it cannot be. */
   further?: FurtherPairings;
-  /** What puts back the entry whose write was refused last. */
+  /** What puts back the entry whose write was refused last, if anything does. */
   torn?: PairingWrite[];
 }
 export type PairingWrite =
@@ -231,27 +231,35 @@ export const forgetFurther = (): PairingWrite[] => [
   { further: { pairings: [] } },
 ];
 
-/** Makes `writes`, with what puts an entry back at hand while it is replaced. */
+/**
+ * Makes `writes`, with what puts an entry back at hand while it is replaced. A
+ * first entry without a pairing holds nothing to put back, and may never have
+ * been read.
+ */
 async function make(
   stored: { current: StoredPairings },
   writes: PairingWrite[],
 ) {
   for (const write of writes) {
     const { first, further } = stored.current;
-    const torn = 'first' in write ? [{ first }] : further ? [{ further }] : [];
-    stored.current = { ...stored.current, torn };
+    const old =
+      'first' in write ? first.profile && { first } : further && { further };
+    stored.current = { ...stored.current, torn: old ? [old] : [] };
     if ('first' in write) await saveWalletLocation(write.first);
     else await saveFurtherPairings(write.further);
-    stored.current = { ...after(stored.current, [write]), torn: undefined };
+    // From where the write began: a list that was read meanwhile opens nothing.
+    stored.current = { first, further, ...write };
   }
 }
 
 /**
  * Makes a change, reading the second entry first if that has not worked yet.
  * `stored` holds what has been written, so a change that fails halfway goes
- * on from there when it is tried again, and any other change does too: an
+ * on from there when it is tried again, and any other change does too. An
  * iPhone replaces an entry by deleting it and adding the new one, so a write
- * that was refused may have left nothing of it, and it is put back first.
+ * that was refused may have left nothing of it. It is put back at once, since
+ * whoever reads of a failure may well start the app again, and before the next
+ * change if that is refused too.
  */
 export async function changePairings(
   stored: { current: StoredPairings },
@@ -261,6 +269,12 @@ export async function changePairings(
     const further = await loadFurtherPairings().catch(() => undefined);
     stored.current = { ...stored.current, further };
   }
-  await make(stored, stored.current.torn ?? []);
-  await make(stored, await change(stored.current));
+  const putBack = () => make(stored, stored.current.torn ?? []);
+  await putBack();
+  try {
+    await make(stored, await change(stored.current));
+  } catch (e) {
+    await putBack().catch(() => {});
+    throw e;
+  }
 }
