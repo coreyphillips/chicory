@@ -1,0 +1,4 @@
+Chicory 0.7.32
+* Updated engine (Beignet 0.47.11): a deposit its sender cancels before it confirms no longer counts in your balance, and you can force close a held channel in Settings, Channel recovery.
+* Keep up to five paired Umbrels on one phone, with cleaner labels when one Umbrel is paired.
+* Display fixes so balances keep one baseline at large text sizes.

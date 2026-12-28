@@ -139,6 +139,7 @@ export function SendScene({
               primaryExpected={primaryExpected}
               quoteRevision={snapshot.updatedAt}
               balance={snapshot.balance}
+              hold={snapshot.fundingHold}
               activity={snapshot.activity}
               onActivity={actions.openActivity}
               onRefresh={session.refresh}

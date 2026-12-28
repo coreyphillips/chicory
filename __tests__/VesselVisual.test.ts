@@ -36,6 +36,7 @@ const GLASS: VesselVisual = {
   solid: 0.75,
   unreachable: 0,
   reach: null,
+  onHold: 0,
   fill: 'glass',
   sheen: 'sweep',
   glyph: null,

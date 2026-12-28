@@ -125,6 +125,8 @@ test('ChannelRecoveryPanel adopts capsule guardians and runs live guardian resto
     updateRecoverySettings: jest.fn(),
     quoteSelfClose: jest.fn(),
     executeSelfClose: jest.fn(),
+    quoteForceClose: jest.fn(),
+    executeForceClose: jest.fn(),
   };
 
   let tree!: ReactTestRenderer;

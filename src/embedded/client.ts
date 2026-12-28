@@ -1,6 +1,6 @@
 import { AppState, Platform } from 'react-native';
 import * as Keychain from 'react-native-keychain';
-import { EmbeddedWalletClient } from '@beignet/wallet-core';
+import { EmbeddedWalletClient, WalletError } from '@beignet/wallet-core';
 import { installNativeCrypto } from './random';
 import type { Network } from '@beignet/wallet-core';
 import {
@@ -23,6 +23,7 @@ import type { WalletAdapter } from '../services/wallet';
 import type {
   ChannelRecoveryAdapter,
   DetailedRecoveryStatus,
+  ForceCloseQuote,
   RecoveryChannelDetail,
   RecoveryMode,
   RecoveryRestoreResult,
@@ -935,6 +936,18 @@ export async function openDeviceWallet(
         return { txid: typeof res?.txid === 'string' ? res.txid : undefined };
       },
 
+      quoteForceClose(channelId: string): Promise<ForceCloseQuote> {
+        return embeddedForceClose(runtime, requireWalletId).quoteForceClose(
+          channelId,
+        );
+      },
+
+      executeForceClose(channelId: string): Promise<{ txid?: string }> {
+        return embeddedForceClose(runtime, requireWalletId).executeForceClose(
+          channelId,
+        );
+      },
+
       async getStaticChannelBackup(): Promise<{ encoded: string }> {
         const id = await requireWalletId();
         return (await runtime.request({
@@ -1063,4 +1076,97 @@ export async function openDeviceWallet(
       }
     }
   }
+}
+
+export function embeddedForceClose(
+  runtime: {
+    request(req: {
+      method?: string;
+      path: string;
+      body?: unknown;
+    }): Promise<unknown>;
+  },
+  requireWalletId: () => Promise<string>,
+): Pick<ChannelRecoveryAdapter, 'quoteForceClose' | 'executeForceClose'> {
+  return {
+    async quoteForceClose(channelId: string): Promise<ForceCloseQuote> {
+      const id = await requireWalletId();
+      const api = `/wallets/${encodeURIComponent(id)}/api`;
+      const [rows, rates] = (await Promise.all([
+        runtime.request({ method: 'GET', path: `${api}/channels` }),
+        runtime.request({ method: 'GET', path: `${api}/fees/estimates` }),
+      ])) as [Record<string, any>[], Record<string, any>];
+      const row = Array.isArray(rows)
+        ? rows.find(channel => channel?.channelId === channelId)
+        : undefined;
+      const claim = Math.ceil(Number(rates?.normal) * 121);
+      const closeFee =
+        row?.isOpener === false
+          ? 0
+          : row?.isOpener === true &&
+              typeof row.feeratePerKw === 'number' &&
+              row.feeratePerKw > 0
+            ? Math.floor(
+                (row.feeratePerKw * (row.isAnchor ? 1_124 : 724)) / 1_000,
+              ) + (row.isAnchor ? 660 : 0)
+            : NaN;
+      const feeSats = claim + closeFee;
+      const delay = row?.toSelfDelay;
+      return {
+        channelId,
+        feeSats: claim > 0 && Number.isSafeInteger(feeSats) ? feeSats : null,
+        delayBlocks: Number.isSafeInteger(delay) && delay > 0 ? delay : null,
+      };
+    },
+
+    async executeForceClose(channelId: string): Promise<{ txid?: string }> {
+      const id = await requireWalletId();
+      const api = `/wallets/${encodeURIComponent(id)}/api`;
+      const row = async () => {
+        const rows = (await runtime.request({
+          method: 'GET',
+          path: `${api}/channels`,
+        })) as Record<string, any>[];
+        return Array.isArray(rows)
+          ? rows.find(channel => channel?.channelId === channelId)
+          : undefined;
+      };
+      const held = await row().catch((cause: unknown) => {
+        throw new WalletError(
+          cause instanceof Error ? cause.message : String(cause),
+          'FORCE_CLOSE_FAILED',
+        );
+      });
+      if (!held?.fundingConflict) {
+        throw new WalletError(
+          'This channel is not on hold any more.',
+          'FORCE_CLOSE_FAILED',
+        );
+      }
+      const res = (await runtime
+        .request({
+          method: 'POST',
+          path: `${api}/channel/forceclose`,
+          body: { channelId },
+        })
+        .catch(async cause => {
+          if ((await row().catch(() => undefined))?.state === 'FORCE_CLOSED') {
+            return { forceClosed: true };
+          }
+          throw cause;
+        })) as Record<string, any>;
+      if (res?.forceClosed !== true) {
+        throw new WalletError(
+          'The wallet did not close this channel.',
+          'FORCE_CLOSE_FAILED',
+        );
+      }
+      return {
+        txid:
+          typeof res.commitmentTxid === 'string'
+            ? res.commitmentTxid
+            : undefined,
+      };
+    },
+  };
 }
