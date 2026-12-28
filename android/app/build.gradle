@@ -24,8 +24,10 @@ react {
     // debuggableVariants = ["liteDebug", "liteDebugOptimized", "prodDebug", "prodDebugOptimized"]
 
     /* Bundling */
-    //   A list containing the node command and its flags. Default is just 'node'.
-    // nodeExecutableAndArgs = ["node"]
+    // The 0.47.11 portable engine bundle is ~10.8 MB; Node's default 2 GB heap
+    // limit on an 8 GB Linux builder (Docker / F-Droid) hits V8 OOM while Metro
+    // parses and minifies it. Forked Metro workers inherit execArgv too.
+    nodeExecutableAndArgs = ["node", "--max-old-space-size=4096"]
     //
     //   The command to run when bundling. By default is 'bundle'
     // bundleCommand = "ram-bundle"
