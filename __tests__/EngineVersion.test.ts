@@ -28,7 +28,7 @@ test('the installed engine reports the verified upstream release', async () => {
     // The redial on return.
     runtime.redialPrimaries();
     const config = await runtime.request({ path: '/api/config' });
-    expect(config.engineVersion).toBe('0.41.0-portable');
+    expect(config.engineVersion).toBe('0.47.11-portable');
     expect(config.offlineReceiveAvailable).toBe(true);
     expect(config.concurrentOfflineReceiveAvailable).toBe(true);
     // Ranked primaries and the channel send (coreyphillips/beignet#1924).

@@ -88,6 +88,8 @@ test('the set is the one REDESIGN.md section 4 names', () => {
     'haptics',
     'autoPay',
     'contactless',
+    'checking',
+    'onHold',
   ];
   expect([...NAMES].sort()).toEqual(
     [...kept, ...renamed, ...settingsOnly, ...added].sort(),

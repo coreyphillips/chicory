@@ -43,6 +43,7 @@ import { curves, durations, overlap, springs } from '../../motion/tokens';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { ActionCircle } from '../../scenes/home/ActionCircle';
 import type { Point } from '../../scenes/home/ActionCircle';
+import { HoldTile } from '../../scenes/home/HoldTile';
 import {
   LAUNCH_DROP,
   PULL_TRIGGER,
@@ -57,12 +58,18 @@ import {
   vesselOpacity,
 } from '../../scenes/home/motion';
 import type { HeroFrame, Launch } from '../../scenes/home/motion';
-import { isTestNetwork } from '../../scenes/home/visual';
+import {
+  holdVisual,
+  isTestNetwork,
+  onHoldSats,
+} from '../../scenes/home/visual';
 import {
   HOME,
   PANE_SETTLE_MS,
   PRIMARY_CONTROL,
+  TIGHT_HOME,
   heroBox,
+  tightHome,
   veilOpacity,
 } from '../../stage/layout';
 import type { BuildBeats, ControlLook } from '../../stage/layout';
@@ -87,7 +94,8 @@ const ROW_HEIGHT = HOME.row;
  * and the three things you do with it (REDESIGN.md 6, Wallet health). There
  * are no words on it. The balance is the hero, the vessel under it says what
  * is waiting and why, and the action row is three circles: Send, Scan and
- * Receive.
+ * Receive. A channel on hold after a cancelled transfer has a tile of its own
+ * under the vessel for as long as it lasts (`HoldTile`).
  *
  * Tapping the hero rolls it from sats to `₿` to BTC and back to sats
  * (`nextFace`), and a long press hides it; a screen reader has both as
@@ -120,6 +128,7 @@ export function HomeScreen({
   onSend,
   onReceive,
   onScan,
+  onHold,
   onToggleUnit,
   onToggleHidden,
   onRefresh,
@@ -152,6 +161,8 @@ export function HomeScreen({
   onReceive: () => void;
   /** Opens the scan, growing from `origin`, where the circle is. */
   onScan?: (origin?: Point) => void;
+  /** Opens where a channel on hold is dealt with, for the tile that shows one. */
+  onHold?: () => void;
   onActivity: () => void;
   onDetail: (item: Activity) => void;
   onToggleUnit?: () => void;
@@ -228,8 +239,16 @@ export function HomeScreen({
   const landing = useLaunch();
   const sendRest = useWindowPlace();
   const receiveRest = useWindowPlace();
+  const [paneRoom, setPaneRoom] = useState<number | null>(null);
+  const readPane = useCallback((event: LayoutChangeEvent) => {
+    setPaneRoom(event.nativeEvent.layout.height);
+  }, []);
   const test = isTestNetwork(snapshot.wallet.network);
   const { balance } = snapshot;
+  // A channel on hold after a cancelled transfer, or being checked for one:
+  // its part of the vessel, and the tile under it.
+  const hold = holdVisual(snapshot);
+  const tight = paneRoom !== null && tightHome(paneRoom, !!hold);
 
   // The stale gate shrinks the circles. It is kept here rather than in each
   // circle, which is drawn anew as the gate closes, so the change is seen.
@@ -414,17 +433,19 @@ export function HomeScreen({
   // under it (REDESIGN.md 2.3: layout moves by transform only). A new text
   // size starts afresh.
   const { fontScale } = useWindowDimensions();
-  const [tallest, setTallest] = useState({ fontScale, height: 0 });
+  const [tallest, setTallest] = useState({ fontScale, tight, height: 0 });
   const heroHeight = Math.max(
-    heroBox(fontScale, PixelRatio.get()),
-    tallest.fontScale === fontScale ? tallest.height : 0,
+    heroBox(fontScale, PixelRatio.get(), tight),
+    tallest.fontScale === fontScale && tallest.tight === tight
+      ? tallest.height
+      : 0,
   );
   const measureFigures = (event: LayoutChangeEvent) => {
     const { height } = event.nativeEvent.layout;
     setTallest(last =>
-      last.fontScale === fontScale && last.height >= height
+      last.fontScale === fontScale && last.tight === tight && last.height >= height
         ? last
-        : { fontScale, height },
+        : { fontScale, tight, height },
     );
   };
   // The scale the hero is drawn at, which its unit holds its size against.
@@ -515,9 +536,11 @@ export function HomeScreen({
 
   return (
     <GestureDetector gesture={pan}>
-      <View style={styles.fill}>
+      <View style={styles.fill} onLayout={readPane}>
         <Reanimated.View style={[styles.stack, stackStyle]}>
-          <Reanimated.View style={[styles.middle, veiled]}>
+          <Reanimated.View
+            style={[styles.middle, tight && styles.middleTight, veiled]}
+          >
             <Reanimated.View
               testID="home-hero"
               onLayout={measureHero}
@@ -537,7 +560,7 @@ export function HomeScreen({
                 onLongPress={toggleMask}
                 delayLongPress={400}
                 onLayout={measureFigures}
-                style={styles.balance}
+                style={[styles.balance, tight && styles.balanceTight]}
               >
                 <Reanimated.View
                   style={figuresStyle}
@@ -560,6 +583,7 @@ export function HomeScreen({
                         stale={stale}
                         variant="hero"
                         room={room}
+                        maxHeroSize={tight ? TIGHT_HOME.figureSize : undefined}
                         scaled={heroScale}
                         unseen={spendable}
                         accessibilityLabel={label}
@@ -577,6 +601,7 @@ export function HomeScreen({
                         stale={stale}
                         variant="hero"
                         room={room}
+                        maxHeroSize={tight ? TIGHT_HOME.figureSize : undefined}
                         scaled={heroScale}
                         unseen={!spendable}
                         accessibilityLabel={label}
@@ -595,6 +620,8 @@ export function HomeScreen({
                   availableSats={balance.availableSats}
                   pendingSats={balance.pendingSats}
                   totalSats={balance.totalSats}
+                  heldSats={onHoldSats(snapshot)}
+                  hold={hold}
                   lfbw={snapshot.wallet.lfbw}
                   connected={snapshot.primary.connected}
                   unit={unit}
@@ -605,6 +632,18 @@ export function HomeScreen({
                 />
               </Reanimated.View>
             </Reanimated.View>
+            {hold ? (
+              <Reanimated.View style={vesselStyle}>
+                <HoldTile
+                  hold={hold}
+                  unit={unit}
+                  symbol={symbol}
+                  masked={hidden}
+                  compact={tight}
+                  onOpen={whileLive(onHold)}
+                />
+              </Reanimated.View>
+            ) : null}
           </Reanimated.View>
           {/* Each circle sits in a slot as tall as the row, so the three
               share one top edge and VoiceOver, which orders what shares a
@@ -612,7 +651,11 @@ export function HomeScreen({
               Receive (REDESIGN.md 9). Each circle fades on its own. An
               entry's key says only where its entrance stands, the same for
               all three, so each slot's key names its action too. */}
-          <View testID="home-bar" onLayout={measureRow} style={styles.bar}>
+          <View
+            testID="home-bar"
+            onLayout={measureRow}
+            style={[styles.bar, tight && styles.barTight]}
+          >
             <Reanimated.View
               key={`send:${sendEntry.key}`}
               testID="home-slot"
@@ -789,8 +832,10 @@ const styles = StyleSheet.create({
     width: '100%',
     alignSelf: 'center',
   },
-  // The balance and its vessel, centred in what the action row leaves.
+  // The balance and its vessel, with the tile of a channel on hold under them,
+  // centred in what the action row leaves.
   middle: { flex: 1, justifyContent: 'center', gap: HOME.gap },
+  middleTight: { gap: TIGHT_HOME.gap },
   // Scaled from its top edge, so the mini strip hangs from where it rises to.
   hero: {
     transformOrigin: 'top',
@@ -798,6 +843,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   balance: { alignItems: 'center', paddingVertical: HOME.heroPad },
+  balanceTight: { paddingVertical: 0 },
   // What can be spent, drawn where the total is, the two centred alike.
   over: {
     ...StyleSheet.absoluteFill,
@@ -810,6 +856,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-evenly',
     paddingBottom: HOME.rowBottom,
+  },
+  barTight: {
+    paddingTop: TIGHT_HOME.rowTop,
+    paddingBottom: TIGHT_HOME.rowBottom,
   },
   slot: {
     height: ROW_HEIGHT,

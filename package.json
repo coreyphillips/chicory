@@ -1,6 +1,6 @@
 {
   "name": "chicory",
-  "version": "0.7.31",
+  "version": "0.7.32",
   "private": true,
   "license": "MIT",
   "scripts": {
@@ -14,8 +14,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@beignet/portable-engine": "github:coreyphillips/beignet-portable-engine#5e9bbfac9ba7a055ef04c2b5bbc72b55e898e1e0",
-    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#6bcad7576cd36c9b8fd0ac5f11484dd3a6b11302",
+    "@beignet/portable-engine": "github:coreyphillips/beignet-portable-engine#284e32c283240bf672df27d763944a02cee48dba",
+    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#169406b2a2a98afcd7215a6cf81678972f2bd5c9",
     "@op-engineering/op-sqlite": "^18.2.0",
     "@react-native-clipboard/clipboard": "^1.16.3",
     "@react-native/new-app-screen": "0.88.1",
