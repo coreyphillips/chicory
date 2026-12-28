@@ -4,17 +4,23 @@
  * Delegates every module to Metro's default transformer except the pre-built
  * CommonJS portable engine bundle (`@beignet/portable-engine/dist/portable.cjs`).
  *
- * That bundle is already compiled by esbuild to self-contained ES2020 CommonJS
- * (zero React Native runtime dependencies and zero worklets). Passing its ~10.8 MB
- * / ~290k-line source through Babel AST parsing and codegen eats >4 GB of RAM in
- * Metro and OOMs 8 GB Linux reproducible builders (Docker Desktop and F-Droid).
- * Wrapping it directly with Metro's own JsFileWrapping.wrapModuleString keeps
- * Metro under ~500 MB and preserves identical runtime behavior under Hermes.
+ * That bundle is compiled by esbuild to ES2020 CommonJS with zero external
+ * runtime dependencies and zero worklets, but Hermes still needs React Native's
+ * syntax downleveling (for example block scoping for `for (let ... of ...)`
+ * closures and async-to-generator). Running Metro's full pipeline (worklets
+ * plugin + AST retention + source maps + Terser re-parse) on ~10.8 MB of
+ * esbuild output peaks above 4.4 GB RSS and OOMs 8 GB Linux reproducible
+ * builders. Transforming portable.cjs with `@react-native/babel-preset`
+ * directly (no worklets, no source maps, no Terser pass since hermesc compiles
+ * it to bytecode) and wrapping with `JsFileWrapping.wrapModuleString` keeps
+ * peak RSS under ~2 GB while preserving full Hermes runtime semantics.
  */
+const babel = require('@babel/core');
 const metroTransformWorker = require('metro-transform-worker');
 const JsFileWrapping = require('metro/private/ModuleGraph/worker/JsFileWrapping');
 const { vlqMapFromTuples } = require('metro-source-map');
 const { getCacheKey: getFilesCacheKey } = require('metro-cache-key');
+const rnBabelPreset = require.resolve('@react-native/babel-preset');
 
 const PREBUILT_ENGINE_RE =
   /(?:^|[\\/])node_modules[\\/]@beignet[\\/]portable-engine[\\/]dist[\\/]portable\.cjs$/;
@@ -32,7 +38,29 @@ function countLines(code) {
 
 async function transform(config, projectRoot, filename, data, options) {
   if (options.type === 'module' && PREBUILT_ENGINE_RE.test(filename)) {
-    const sourceCode = data.toString('utf8');
+    const rawCode = data.toString('utf8');
+    const transformed = babel.transformSync(rawCode, {
+      filename,
+      configFile: false,
+      babelrc: false,
+      compact: true,
+      comments: false,
+      sourceMaps: false,
+      ast: false,
+      presets: [
+        [
+          rnBabelPreset,
+          {
+            unstable_transformProfile:
+              options.unstable_transformProfile || 'hermes-stable',
+            dev: false,
+            disableImportExportTransform: true,
+            enableBabelRuntime: false,
+          },
+        ],
+      ],
+    });
+    const sourceCode = transformed?.code ?? rawCode;
     const code =
       config.unstable_disableModuleWrapping === true
         ? sourceCode
