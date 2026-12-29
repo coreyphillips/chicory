@@ -240,6 +240,21 @@ const STARTS_ENGINE =
  */
 const ADDS_PRIMARY = /^\/wallets\/[^/]+\/api\/primaries\/add$/;
 
+/**
+ * Lightning route-finding requests. On mainnet cold start, the engine restores
+ * its cached SQLite graph first and then applies a fresh Rapid Gossip Sync
+ * snapshot in memory. Waiting for that boot sync avoids pricing and sending on
+ * a stale or half-applied graph.
+ */
+const ROUTE_FINDING =
+  /^\/wallets\/([^/]+)\/api\/(?:payment\/estimate|invoice\/pay-(?:safe|all(?:\/quote)?))$/;
+
+/** How long route-finding waits for boot RGS after graph restore finishes. */
+const BOOT_RGS_AFTER_RESTORE_MS = 12000;
+
+/** Upper bound on waiting for boot RGS from engine creation. */
+const BOOT_RGS_MAX_WAIT_MS = 25000;
+
 /** The host an add names: a clearnet or onion `host`, else the host of its `uri`. */
 function addedHost(body: unknown): string {
   const named = body as { host?: unknown; uri?: unknown } | undefined;
@@ -309,6 +324,7 @@ export async function openDeviceWallet(
       >
     | undefined;
   let lifecycle: { remove: () => void } | undefined;
+  let finishBootRgs = () => {};
   let committed = false;
   try {
     const registryBytes = storage.volume.read('/wallet/registry.json');
@@ -413,12 +429,79 @@ export async function openDeviceWallet(
       | { redialPrimaries: () => void }
       | undefined;
     let disconnectRedial: ReturnType<typeof setTimeout> | undefined;
+    let bootRgs: {
+      promise: Promise<void>;
+      done: boolean;
+      resolve: () => void;
+      timer?: ReturnType<typeof setTimeout>;
+      restored: boolean;
+    } | null = null;
+    finishBootRgs = () => {
+      if (!bootRgs || bootRgs.done) return;
+      bootRgs.done = true;
+      if (bootRgs.timer) {
+        clearTimeout(bootRgs.timer);
+        bootRgs.timer = undefined;
+      }
+      bootRgs.resolve();
+    };
+    const armBootRgs = () => {
+      if (settings.network !== 'mainnet') return;
+      finishBootRgs();
+      let resolve!: () => void;
+      const promise = new Promise<void>(done => {
+        resolve = done;
+      });
+      const current = {
+        promise,
+        done: false,
+        resolve,
+        timer: undefined as ReturnType<typeof setTimeout> | undefined,
+        restored: false,
+      };
+      current.timer = setTimeout(() => {
+        if (bootRgs === current && !current.done) {
+          onDiagnostic?.({
+            phase: 'gossip',
+            message:
+              'boot rapid gossip sync did not finish in time, routing on restored graph',
+          });
+          finishBootRgs();
+        }
+      }, BOOT_RGS_MAX_WAIT_MS);
+      bootRgs = current;
+    };
+    const noteGraphRestored = () => {
+      if (!bootRgs || bootRgs.done || bootRgs.restored) return;
+      bootRgs.restored = true;
+      if (bootRgs.timer) clearTimeout(bootRgs.timer);
+      const current = bootRgs;
+      current.timer = setTimeout(() => {
+        if (bootRgs === current && !current.done) {
+          onDiagnostic?.({
+            phase: 'gossip',
+            message:
+              'boot rapid gossip sync did not finish after graph restore, routing on restored graph',
+          });
+          finishBootRgs();
+        }
+      }, BOOT_RGS_AFTER_RESTORE_MS);
+    };
     const diagnostic = (event: {
       phase: string;
       message: string;
       stack?: string;
     }) => {
       onDiagnostic?.(event);
+      if (event.phase === 'engine-perf') {
+        if (event.message.startsWith('create ')) {
+          armBootRgs();
+        } else if (event.message.startsWith('restore-graph')) {
+          noteGraphRestored();
+        } else if (event.message.startsWith('gossip-synced')) {
+          finishBootRgs();
+        }
+      }
       // A peer that drops while the app is in front (including right after a
       // resume reveals a dead socket) should redial promptly instead of
       // waiting up to REDIAL_MS for the next interval.
@@ -560,6 +643,26 @@ export async function openDeviceWallet(
               ensureTorReady().catch(() => {});
             }
           }
+          const routeMatch =
+            request.method === 'POST' ? ROUTE_FINDING.exec(request.path) : null;
+          if (routeMatch && bootRgs && !bootRgs.done) {
+            const pending = bootRgs;
+            const graph = (await runtime
+              .request({
+                method: 'GET',
+                path: `/wallets/${routeMatch[1]}/api/graph/info`,
+              })
+              .catch(() => null)) as { lastSyncAt?: number | null } | null;
+            if (graph?.lastSyncAt != null) {
+              if (bootRgs === pending) finishBootRgs();
+            } else {
+              await pending.promise;
+            }
+            if (closing)
+              throw new Error(
+                'The wallet closed before the payment could be prepared.',
+              );
+          }
           return runtime.request(request);
         },
         // Every stage runs, whatever the one before it did. Releasing the
@@ -569,6 +672,7 @@ export async function openDeviceWallet(
         // the app was killed. The first failure is still reported.
         close: async () => {
           closing = true;
+          finishBootRgs();
           const failures: unknown[] = [];
           try {
             lifecycle?.remove();
@@ -617,6 +721,7 @@ export async function openDeviceWallet(
     }, REDIAL_MS);
     lifecycle = {
       remove: () => {
+        finishBootRgs();
         clearTimeout(disconnectRedial);
         disconnectRedial = undefined;
         clearInterval(redial);
@@ -1093,6 +1198,7 @@ export async function openDeviceWallet(
     // claim. Neither may outlive a failure: an orphaned realm makes every
     // later runtime throw, for the life of the process.
     if (!committed) {
+      finishBootRgs();
       try {
         lifecycle?.remove();
       } catch {
