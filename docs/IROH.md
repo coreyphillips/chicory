@@ -10,6 +10,12 @@ Android cuts an app's network five seconds after it leaves the screen, and the e
 
 A primary that is not connected is dialed as the app comes back to the front, and every 12 seconds while it stays there (`redialPrimaries` in the engine). Left to itself the engine looks once a minute, and its own retries wait twice as long after each failure, up to five minutes. This holds for every kind of primary, not only Iroh.
 
+## Direct channel funding
+
+With the Iroh primary connected, create an online Bitcoin and Lightning request. The third symbol under the QR means direct funding is included. Hold the symbols to hear the available payment methods. Share the full Bitcoin URI or QR so Beignet gets the signed `bgnq` field. Copying only the Lightning invoice leaves it behind.
+
+Keep Chicory open and choose **Pay as direct funding** in Beignet. A primary can use the phone's Iroh connection without a Tor fallback. Another payer needs access to that primary through an existing connection or a trusted Iroh link. The public mainnet primary may include its endpoint and relay in the request. Private pairing links stay private. Offline and Lightning-only requests do not offer direct funding.
+
 ## Native dependencies
 
 Both platforms pin the maintained Iroh FFI binding to 1.1.0. Android uses `computer.iroh:iroh-android`; iOS uses the `IrohLib` Swift package. Rebuild the native app after installing the updated JavaScript packages. The Swift package requires **iOS 17.5 or newer**, so this change raises the app's previous iOS 15.1 minimum. Android's minimum remains unchanged. The portable bundle injects these adapters and does not load the Node binding.
