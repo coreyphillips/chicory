@@ -75,6 +75,8 @@ import {
   alreadySubmitted,
   amountTone,
   amountWords,
+  awaitingChannels,
+  channelsWaiting,
   failureTone,
   chainStage,
   errorCode,
@@ -86,7 +88,6 @@ import {
   isRatedReview,
   lookupFailure,
   previewReview,
-  primaryAway,
   rateRefusal,
   resultVisual,
   requestRail,
@@ -322,6 +323,7 @@ export function SendScreen({
   test = false,
   network = 'mainnet',
   leaving = false,
+  single = false,
   ref,
 }: {
   client: WalletAdapter;
@@ -379,6 +381,13 @@ export function SendScreen({
    * nothing is felt, flashed or said for it over the screen that came next.
    */
   leaving?: boolean;
+  /**
+   * This Send is for `initialRequest` alone, as the payment sheet is
+   * (docs/PAYMENT-SHEET.md): there is no pasting, scanning or typing another.
+   * A request that names its amount then leaves nothing to enter, so its
+   * review is asked for at once. The review still waits for the hold.
+   */
+  single?: boolean;
   ref?: Ref<SendHandle>;
 }) {
   const live = usePaneActive();
@@ -564,6 +573,8 @@ export function SendScreen({
       }
     : null;
   const held = known?.status === 'completed' ? known : seen ?? known;
+  // Whether a review has anything to go back and change.
+  const editable = !single || fixedSats === null;
   const canChooseMax =
     collapsed &&
     fixedSats === null &&
@@ -800,8 +811,12 @@ export function SendScreen({
     const pending = queuedFor.current;
     queuedFor.current = null;
     if (pending?.payment !== payment) return;
-    if (disabled) onRefresh();
-    else prepare(pending.max);
+    if (disabled) {
+      if (single) straight.current = true;
+      onRefresh();
+    } else {
+      prepare(pending.max);
+    }
     // Runs as the wallet opens, with that render's prepare and gate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, opening]);
@@ -822,6 +837,17 @@ export function SendScreen({
     if (armed.reviewRequested || !collapsed || review || result) return;
     if (composeBusy || failure || waitingFor.current) return;
     armed.reviewRequested = true;
+    prepare();
+  });
+
+  // A Send for one request asks for its review itself, once, when there is
+  // no amount to enter first. It only prepares: paying is the hold's.
+  const straight = useRef(single);
+  useEffect(() => {
+    if (!straight.current || !live || disabled || leaving) return;
+    if (!collapsed || composeBusy || waitingFor.current) return;
+    straight.current = false;
+    if (fixedSats === null || failure || review || result || held) return;
     prepare();
   });
 
@@ -853,6 +879,32 @@ export function SendScreen({
     };
   });
   const availableSats = balance?.availableSats ?? 0;
+  // Once channels finish reestablishing and spendable balance rises, clear a
+  // shortfall refusal that no longer applies and wake a parked review at once
+  // instead of waiting for the next retry beat.
+  const previousAvailable = useRef(availableSats);
+  useEffect(() => {
+    const before = previousAvailable.current;
+    previousAvailable.current = availableSats;
+    if (!(availableSats > before)) return;
+    const shownSats = fixedSats ?? (Number(amount) || 0);
+    if (
+      failure?.code === 'INSUFFICIENT_FUNDS' &&
+      failure.target === 'amount' &&
+      shownSats > 0 &&
+      availableSats >= shownSats
+    ) {
+      setFailure(null);
+    }
+    if (parked && !waitingFor.current && parkedFor.current) {
+      if (askAgain.current) {
+        clearTimeout(askAgain.current);
+        graces.current.delete(askAgain.current);
+        askAgain.current = null;
+      }
+      askNow.current();
+    }
+  }, [availableSats, amount, failure, fixedSats, parked]);
   useLayoutEffect(() => {
     const armed = autoFor.current;
     if (armed === null || !review || spent) return;
@@ -1607,13 +1659,22 @@ export function SendScreen({
   }
 
   /**
-   * Whether a refusal waits rather than shows: the primary is away, it is
-   * expected back (`primaryExpected`), and this request has not waited
+   * Whether a refusal waits rather than shows: the primary or its channels
+   * are still coming back (`primaryExpected`), and this request has not waited
    * PRIMARY_WAIT_MS for it already. A quote refreshed from its review does
    * not wait: its refusal lands beside the hold it would have renewed.
    */
-  function awaitsPrimary(error: unknown, fromReview: boolean): boolean {
-    if (!primaryAway(error) || !primaryExpected || fromReview) return false;
+  function awaitsPrimary(
+    error: unknown,
+    fromReview: boolean,
+    requestedSats: number | null,
+  ): boolean {
+    if (
+      !primaryExpected ||
+      fromReview ||
+      !awaitingChannels(error, requestedSats, balance, hold)
+    )
+      return false;
     const waiting = parkedFor.current;
     const since = waiting?.payment === payment ? waiting.since : Date.now();
     return Date.now() - since < PRIMARY_WAIT_MS;
@@ -1766,8 +1827,8 @@ export function SendScreen({
         toHeld();
       } else if (!current()) {
         return;
-      } else if (awaitsPrimary(e, fromReview)) {
-        // The primary is on its way back: the review waits for it.
+      } else if (awaitsPrimary(e, fromReview, requestedSats)) {
+        // The primary or its channels are on their way back: the review waits.
         park(max);
       } else {
         unpark();
@@ -2002,11 +2063,11 @@ export function SendScreen({
     back: () => {
       // Sent but not yet rendered as busy counts too: the stage refuses it.
       if (busy || waitingFor.current) return false;
-      if (review) {
+      if (review && editable) {
         edit();
         return true;
       }
-      if (status === 'failed') {
+      if (status === 'failed' && !single) {
         retry();
         return true;
       }
@@ -2309,12 +2370,14 @@ export function SendScreen({
         </View>
         <View style={styles.controls}>
           <View style={[styles.side, styles.start]}>
-            <GlyphButton
-              glyph="pencil"
-              accessibilityLabel={copy.send.edit}
-              onPress={live && !busy ? edit : undefined}
-              disabled={busy}
-            />
+            {editable ? (
+              <GlyphButton
+                glyph="pencil"
+                accessibilityLabel={copy.send.edit}
+                onPress={live && !busy ? edit : undefined}
+                disabled={busy}
+              />
+            ) : null}
           </View>
           {/* A hold that has sent is taken over by the result's mark in the
               same frame, which grows out of it (REDESIGN.md 7, T7): drawn
@@ -2363,17 +2426,29 @@ export function SendScreen({
         : maxSelected && currentMaximum
         ? String(currentMaximum.amountSats)
         : amount;
+    const shownSats = Number(shownAmount) || 0;
+    const settling =
+      !!balance &&
+      shownSats > 0 &&
+      shownSats <= balance.totalSats &&
+      (opening ||
+        (primaryExpected &&
+          (!primaryConnected || channelsWaiting(balance, hold))));
     const tone: AmountTone = maxSelected
       ? 'plain'
       : amountFailure
       ? failureTone(amountFailure)
-      : amountTone(Number(shownAmount) || 0, balance, hold);
+      : settling
+      ? 'plain'
+      : amountTone(shownSats, balance, hold);
     // What the review waits for, if anything: a request, one that can be
     // paid, and an amount. Until then it is drawn and told as disabled.
     const waiting = looking
       ? copy.send.pubkyWaits
-      : unresolved
-      ? copy.send.reviewRefused
+      : unresolved || (single && failure?.target === 'request')
+      ? single
+        ? copy.send.refusedHere
+        : copy.send.reviewRefused
       : reviewWaiting(
           request,
           failure?.target === 'request',
@@ -2495,9 +2570,11 @@ export function SendScreen({
             accessibilityLabel={copy.send.request}
             value={request}
             rail={railHint}
-            onChangeText={composing && live ? typed : undefined}
+            onChangeText={composing && live && !single ? typed : undefined}
             collapsed={!composing || collapsed}
-            onExpand={composeBusy ? undefined : review ? edit : reopen}
+            onExpand={
+              composeBusy || single ? undefined : review ? edit : reopen
+            }
             onCollapse={collapse}
             fixed={fixedSats !== null}
             refused={
@@ -2511,8 +2588,8 @@ export function SendScreen({
                 : undefined
             }
             looking={looking && unresolved}
-            onPaste={composing ? paste : undefined}
-            onScan={composing ? scan : undefined}
+            onPaste={composing && !single ? paste : undefined}
+            onScan={composing && !single ? scan : undefined}
           />
         )}
         {/* The step slides, rather than jumps, as the request above it opens

@@ -8,8 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
-import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
-import com.facebook.react.defaults.DefaultReactActivityDelegate
+import java.lang.ref.WeakReference
 
 class MainActivity : ReactActivity() {
 
@@ -32,6 +31,7 @@ class MainActivity : ReactActivity() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       setRecentsScreenshotEnabled(false)
     }
+    current = WeakReference(this)
   }
 
   /**
@@ -68,10 +68,14 @@ class MainActivity : ReactActivity() {
    */
   override fun getMainComponentName(): String = "chicory"
 
-  /**
-   * Returns the instance of the [ReactActivityDelegate]. We use [DefaultReactActivityDelegate]
-   * which allows you to enable New Architecture with a single boolean flags [fabricEnabled]
-   */
+  /** One that shares React Native with the payment sheet's activity ([WalletActivityDelegate]). */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
-      DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
+      WalletActivityDelegate(this, mainComponentName)
+
+  companion object {
+    private var current: WeakReference<MainActivity>? = null
+
+    /** The wallet's own activity, for as long as Android keeps one. */
+    fun open(): MainActivity? = current?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+  }
 }

@@ -132,7 +132,7 @@ class PaymentWindowModule(private val context: ReactApplicationContext) : ReactC
     @ReactMethod fun open(title: String, body: String) {
         UiThreadUtil.runOnUiThread {
             forget()
-            val activity = context.currentActivity
+            val activity = context.currentActivity ?: MainActivity.open()
             val owner = activity as? LifecycleOwner ?: return@runOnUiThread
             when {
                 // Back in front before the request got here.
@@ -191,8 +191,9 @@ class PaymentWindowModule(private val context: ReactApplicationContext) : ReactC
     }
 
     private fun start(activity: Activity, title: String, body: String) {
-        // An activity on its way out takes the wallet with it.
-        if (activity.isFinishing) return
+        // An activity on its way out takes the wallet with it, unless it is the payment sheet
+        // leaving a wallet that is open behind it.
+        if (activity.isFinishing && MainActivity.open() == null) return
         try {
             // A plain start, which Android allows for a moment after the app leaves the screen. It
             // carries no promise to be in the foreground by a deadline, so a window that turns out

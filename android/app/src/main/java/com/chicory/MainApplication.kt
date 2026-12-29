@@ -24,6 +24,7 @@ class MainApplication : Application(), ReactApplication {
           add(NfcPresenterPackage())
           add(BackupFilePackage())
           add(PaymentWindowPackage())
+          add(PaymentSheetPackage())
         },
     )
   }

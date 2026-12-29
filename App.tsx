@@ -23,6 +23,7 @@ import { useAppLock } from './src/services/useAppLock';
 import { usePaymentWindow } from './src/services/paymentWindow';
 import { PaymentLaunchContext, usePaymentLinks } from './src/services/links';
 import { derivePhase, phaseInput } from './src/stage/phase';
+import { PaneActive } from './src/stage/panes/Pane';
 import { tabOf } from './src/stage/scene';
 import { Stage } from './src/stage/Stage';
 import {
@@ -36,6 +37,13 @@ import type { PairedRow } from './src/components/WalletLocationContext';
 import { WalletLocationGate } from './src/scenes/settings/WalletLocation';
 import { ControllerWallet } from './src/screens/ControllerWallet';
 import { WalletLocationContext } from './src/components/WalletLocationContext';
+import {
+  BehindSheet,
+  useEndTurn,
+  useShareSession,
+  useSheetUp,
+  useWalletTurn,
+} from './src/sheet/share';
 
 function WalletApp({
   choose,
@@ -67,13 +75,18 @@ function WalletApp({
     [dispatch],
   );
   // A locked app does not restore: no engine is started and no balance is read
-  // until whoever is holding the phone has authenticated.
+  // until whoever is holding the phone has authenticated. Nor does one opened
+  // while a payment sheet still has the wallet, which it is about to close.
+  const turn = useWalletTurn();
   const session = useWalletSession({
     tab: tabOf(stage.state),
     onTab,
     onCloseSheet,
-    paused: lock.checking || lock.locked,
+    paused: lock.checking || lock.locked || !turn.mine,
   });
+  useEndTurn(turn.token);
+  // A payment sheet over another app pays from this wallet.
+  useShareSession(session);
 
   // A payment on its way, or a request waiting to be paid, keeps the wallet
   // connected for a few minutes after the app is left.
@@ -163,6 +176,7 @@ function renderController(
 
 export default function App() {
   const launch = useRef(false);
+  const behind = useSheetUp();
   return (
     <GestureHandlerRootView style={styles.root}>
       {/* Without the window's insets to start from, nothing under this is
@@ -170,12 +184,16 @@ export default function App() {
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <ToastProvider>
           <Root>
-            <PaymentLaunchContext.Provider value={launch}>
-              <WalletLocationGate
-                phone={renderPhone}
-                umbrel={renderController}
-              />
-            </PaymentLaunchContext.Provider>
+            <BehindSheet.Provider value={behind}>
+              <PaneActive.Provider value={!behind}>
+                <PaymentLaunchContext.Provider value={launch}>
+                  <WalletLocationGate
+                    phone={renderPhone}
+                    umbrel={renderController}
+                  />
+                </PaymentLaunchContext.Provider>
+              </PaneActive.Provider>
+            </BehindSheet.Provider>
           </Root>
         </ToastProvider>
       </SafeAreaProvider>

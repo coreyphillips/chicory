@@ -409,6 +409,33 @@ export async function openDeviceWallet(
       );
     };
     let closing = false;
+    let activeRuntime:
+      | { redialPrimaries: () => void }
+      | undefined;
+    let disconnectRedial: ReturnType<typeof setTimeout> | undefined;
+    const diagnostic = (event: {
+      phase: string;
+      message: string;
+      stack?: string;
+    }) => {
+      onDiagnostic?.(event);
+      // A peer that drops while the app is in front (including right after a
+      // resume reveals a dead socket) should redial promptly instead of
+      // waiting up to REDIAL_MS for the next interval.
+      if (
+        event.phase === 'peer:disconnect' &&
+        !closing &&
+        AppState.currentState === 'active'
+      ) {
+        clearTimeout(disconnectRedial);
+        disconnectRedial = setTimeout(() => {
+          disconnectRedial = undefined;
+          if (!closing && AppState.currentState === 'active') {
+            activeRuntime?.redialPrimaries();
+          }
+        }, 500);
+      }
+    };
     const { openPaymentNotes, ...runtimeStorage } = storage;
     engine = await createPortableRuntime({
       ...runtimeStorage,
@@ -424,7 +451,7 @@ export async function openDeviceWallet(
           }
         : {}),
       electrum: settings.electrum,
-      onDiagnostic,
+      onDiagnostic: diagnostic,
     });
     markBoot('runtime-created');
     const runtime = withDeviceSeedSource(
@@ -432,6 +459,7 @@ export async function openDeviceWallet(
       storage,
       storageNamespace(settings.network, preferences.legacyNetwork),
     );
+    activeRuntime = runtime;
     const pendingCreateRecovery: {
       recoveryMode?: RecoveryMode;
       recoveryGuardians?: Array<
@@ -589,6 +617,8 @@ export async function openDeviceWallet(
     }, REDIAL_MS);
     lifecycle = {
       remove: () => {
+        clearTimeout(disconnectRedial);
+        disconnectRedial = undefined;
         clearInterval(redial);
         unsubscribe();
         subscription.remove();

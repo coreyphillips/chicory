@@ -421,6 +421,29 @@ describe('reads after a connection', () => {
     await act(async () => tree.unmount());
   });
 
+  test('follows up quickly when the first live read after start still has channels reestablishing', async () => {
+    const client = device();
+    client.snapshot = jest.fn(async () =>
+      reading({
+        balance: {
+          ...reading().balance,
+          totalSats: 100_000,
+          availableSats: 0,
+          pendingSats: 0,
+        },
+      }),
+    );
+    const { tree } = await open(client);
+    const opened = reads(client);
+    await act(async () => jest.advanceTimersByTime(600));
+    expect(reads(client)).toBe(opened + 1);
+    await act(async () => jest.advanceTimersByTime(1400));
+    expect(reads(client)).toBe(opened + 2);
+    await act(async () => jest.advanceTimersByTime(4000));
+    expect(reads(client)).toBe(opened + 3);
+    await act(async () => tree.unmount());
+  });
+
   test('the engine’s timings are logged and read nothing', async () => {
     const client = device();
     const { tree, report } = await open(client);
