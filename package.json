@@ -14,8 +14,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@beignet/portable-engine": "github:coreyphillips/beignet-portable-engine#284e32c283240bf672df27d763944a02cee48dba",
-    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#169406b2a2a98afcd7215a6cf81678972f2bd5c9",
+    "@beignet/portable-engine": "github:coreyphillips/beignet-portable-engine#e31fa9aa68325d90efb9819203a90c574c0c8b2c",
+    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#a896f8cdc43d3169f4f95ca2a09ed3c00b60e94c",
     "@op-engineering/op-sqlite": "^18.2.0",
     "@react-native-clipboard/clipboard": "^1.16.3",
     "@react-native/new-app-screen": "0.88.1",
