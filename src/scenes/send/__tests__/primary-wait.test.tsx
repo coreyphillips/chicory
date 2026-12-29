@@ -10,6 +10,7 @@ import { forgetPendingHaptics } from '../../../design/haptics';
 import { forgetSafety } from '../../../motion/speech';
 import { SendScreen } from '../../../screens/Send';
 import type { SendHandle } from '../../../screens/Send';
+import { AmountReadout } from '../../keypad/AmountReadout';
 import {
   AUTO_PAY_OFF,
   setAutoPayPreference,
@@ -283,6 +284,121 @@ describe('a review asked for while the primary is on its way back', () => {
     expect(wallet.prepareSend).toHaveBeenCalledTimes(2);
     expect(meaning(tree)).toContain(AWAY);
     expect(busy(tree)).toBe(false);
+    await act(async () => tree.unmount());
+  });
+
+  test('waits without turning red while channels reestablish, and wakes as spendable funds arrive', async () => {
+    const waitingBalance = {
+      ...balance,
+      totalSats: 100_000,
+      availableSats: 0,
+      pendingSats: 0,
+    };
+    const prepareSend = jest
+      .fn()
+      .mockRejectedValueOnce(
+        coded(
+          'INSUFFICIENT_FUNDS',
+          'You can send up to 0 sats over Lightning right now, which is not enough for this payment and its fee.',
+        ),
+      )
+      .mockResolvedValue(quote);
+    const wallet = {
+      prepareSend,
+      send: jest.fn(),
+      quoteMax: jest.fn().mockRejectedValue(new Error('No max here.')),
+    };
+    const tree = await draw(wallet, {
+      balance: waitingBalance,
+      primaryConnected: true,
+      primaryExpected: true,
+    });
+    expect(tree.root.findByType(AmountReadout).props.tone).toBe('plain');
+    await press(tree, copy.send.review);
+    expect(busy(tree)).toBe(true);
+    expect(tree.root.findByType(AmountReadout).props.tone).toBe('plain');
+    await act(async () =>
+      tree.update(
+        screen(wallet, {
+          balance,
+          primaryConnected: true,
+          primaryExpected: true,
+        }),
+      ),
+    );
+    expect(prepareSend).toHaveBeenCalledTimes(2);
+    expect(holds(tree, HOLD)).toHaveLength(1);
+    await act(async () => tree.unmount());
+  });
+
+  test('still turns red and refuses at once for an amount past total balance', async () => {
+    const smallBalance = {
+      ...balance,
+      totalSats: 10_000,
+      availableSats: 0,
+      pendingSats: 0,
+    };
+    const prepareSend = jest
+      .fn()
+      .mockRejectedValue(
+        coded(
+          'INSUFFICIENT_FUNDS',
+          'You can send up to 0 sats over Lightning right now, which is not enough for this payment and its fee.',
+        ),
+      );
+    const wallet = {
+      prepareSend,
+      send: jest.fn(),
+      quoteMax: jest.fn().mockRejectedValue(new Error('No max here.')),
+    };
+    const tree = await draw(wallet, {
+      balance: smallBalance,
+      primaryConnected: true,
+      primaryExpected: true,
+    });
+    expect(tree.root.findByType(AmountReadout).props.tone).toBe('over-total');
+    await press(tree, copy.send.review);
+    expect(busy(tree)).toBe(false);
+    expect(prepareSend).toHaveBeenCalledTimes(1);
+    await act(async () => tree.unmount());
+  });
+
+  test('clears a shortfall refusal once available balance rises to cover the amount', async () => {
+    const emptyBalance = {
+      ...balance,
+      totalSats: 10_000,
+      availableSats: 0,
+      pendingSats: 0,
+    };
+    const wallet = {
+      prepareSend: jest
+        .fn()
+        .mockRejectedValueOnce(
+          coded(
+            'INSUFFICIENT_FUNDS',
+            'You can send up to 0 sats over Lightning right now, which is not enough for this payment and its fee.',
+          ),
+        ),
+      send: jest.fn(),
+      quoteMax: jest.fn().mockRejectedValue(new Error('No max here.')),
+    };
+    const tree = await draw(wallet, {
+      balance: emptyBalance,
+      primaryConnected: true,
+      primaryExpected: false,
+    });
+    await press(tree, copy.send.review);
+    expect(tree.root.findByType(AmountReadout).props.tone).toBe('over-total');
+    await act(async () =>
+      tree.update(
+        screen(wallet, {
+          balance,
+          primaryConnected: true,
+          primaryExpected: false,
+        }),
+      ),
+    );
+    expect(tree.root.findByType(AmountReadout).props.tone).toBe('plain');
     await act(async () => tree.unmount());
   });
 

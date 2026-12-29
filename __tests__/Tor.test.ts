@@ -582,6 +582,43 @@ describe('opening a device wallet', () => {
     },
   );
 
+  test('a peer disconnect while in front redials promptly instead of waiting for the interval', async () => {
+    jest.useFakeTimers();
+    const { AppState } = require('react-native');
+    const originalState = AppState.currentState;
+    AppState.currentState = 'active';
+    mockRuntime.redialPrimaries.mockClear();
+    const { createPortableRuntime } = require('@beignet/portable-engine');
+    const seen = jest.fn();
+    let engineDiagnostic:
+      | ((event: { phase: string; message: string }) => void)
+      | undefined;
+    jest
+      .mocked(createPortableRuntime)
+      .mockImplementationOnce(async (opts: { onDiagnostic?: typeof engineDiagnostic }) => {
+        engineDiagnostic = opts.onDiagnostic;
+        return mockRuntime;
+      });
+    try {
+      const client = await openDeviceWallet(
+        profile({ host: '127.0.0.1', port: 60001, tls: false }),
+        seen,
+      );
+      engineDiagnostic?.({
+        phase: 'peer:disconnect',
+        message: '02'.repeat(33) + ' closed by us: Pong timeout',
+      });
+      expect(seen).toHaveBeenCalledTimes(1);
+      expect(mockRuntime.redialPrimaries).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(500);
+      expect(mockRuntime.redialPrimaries).toHaveBeenCalledTimes(1);
+      await client.close();
+    } finally {
+      AppState.currentState = originalState;
+      jest.useRealTimers();
+    }
+  });
+
   test('an onion Electrum server waits for Tor before the chain check runs', async () => {
     await openDeviceWallet(profile({ host: ONION, port: 50001, tls: false }));
     expect(RnTor.startTorIfNotRunning).toHaveBeenCalledTimes(1);

@@ -831,3 +831,46 @@ export const PRIMARY_RETRY_MS = 2_000;
 /** Whether the engine refused because no primary is connected. */
 export const primaryAway = (error: unknown) =>
   errorCode(error) === 'PRIMARY_DOWN';
+
+/**
+ * Whether the wallet holds channel funds that are not spendable yet: the
+ * total exceeds pending and held funds while nothing can be sent yet, as
+ * while the primary is connecting or channels are still reestablishing.
+ */
+export function channelsWaiting(
+  balance?: Balance,
+  hold?: FundingHold,
+): boolean {
+  if (!balance) return false;
+  const onHold = onHoldSats({ balance, fundingHold: hold });
+  return (
+    balance.availableSats === 0 &&
+    !hold?.staysOnChain &&
+    balance.totalSats > balance.pendingSats + onHold
+  );
+}
+
+/**
+ * Whether the engine refused a review because the primary or its channels
+ * are still coming back after a start or reconnect: no primary connected, or
+ * zero spendable balance while the wallet holds channel funds that could
+ * cover the request.
+ */
+export function awaitingChannels(
+  error: unknown,
+  requestedSats: number | null,
+  balance?: Balance,
+  hold?: FundingHold,
+): boolean {
+  if (primaryAway(error)) return true;
+  if (!balance || hold?.staysOnChain) return false;
+  const onHold = onHoldSats({ balance, fundingHold: hold });
+  if (!(balance.totalSats > balance.pendingSats + onHold)) return false;
+  if (requestedSats !== null && requestedSats > balance.totalSats) return false;
+  const code = errorCode(error);
+  if (code === 'NO_CHANNEL') return channelsWaiting(balance, hold);
+  if (code !== 'INSUFFICIENT_FUNDS') return false;
+  if (channelsWaiting(balance, hold)) return true;
+  const message = error instanceof Error ? error.message : '';
+  return /\bup to 0 sats\b|\bno available balance\b/i.test(message);
+}

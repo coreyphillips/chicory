@@ -30,6 +30,7 @@ import { useOpening, usePrimaryExpected } from '../scenes/home/signals';
 import { LockScreen } from '../scenes/phases/Locked';
 import { Opening } from '../scenes/phases/Opening';
 import { GlyphButton } from '../scenes/send/GlyphButton';
+import { channelsWaiting } from '../scenes/send/model';
 import { SendScreen } from '../screens/Send';
 import type { SendHandle } from '../screens/Send';
 import type { WalletLocation } from '../services/controllerSelection';
@@ -428,12 +429,17 @@ function Pay({
 }) {
   const insets = useSafeAreaInsets();
   const view = useCanvasView();
-  // As the canvas reads them for its own Send (`stage/Canvas.tsx`).
+  // As the canvas reads them for its own Send (`stage/Canvas.tsx`), except
+  // that while the wallet is still starting (`session.connecting`), the sheet
+  // always holds the review until `startWallet` and its first live read have
+  // settled, even if the cached snapshot is less than 45 seconds old.
   const stale = useStale(snapshot.updatedAt);
   const coming = session.connecting || !!session.resuming;
-  const opening = useOpening(stale, coming);
+  const opening = useOpening(stale, coming) || session.connecting;
   const primary = anyPrimaryConnected(snapshot);
-  const primaryExpected = usePrimaryExpected(primary, coming);
+  const channelsReady =
+    primary && !channelsWaiting(snapshot.balance, snapshot.fundingHold);
+  const primaryExpected = usePrimaryExpected(channelsReady, coming);
   const showWallet = useCallback(() => openWallet(), []);
   // The sheet stands on the bottom of the screen, so where it starts, which
   // the keyboard is measured from, is the screen less its height.
@@ -457,6 +463,7 @@ function Pay({
             primaryExpected={primaryExpected}
             quoteRevision={snapshot.updatedAt}
             balance={snapshot.balance}
+            hold={snapshot.fundingHold}
             activity={snapshot.activity}
             onActivity={showWallet}
             onRefresh={session.refresh}

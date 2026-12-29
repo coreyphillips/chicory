@@ -15,6 +15,7 @@ import {
 import type { DeviceSettings } from '../embedded/client';
 import { recordDiagnostic } from './diagnosticLog';
 import { primariesConnected, primaryPubkeys } from '../scenes/home/visual';
+import { channelsWaiting } from '../scenes/send/model';
 import { mergeSnapshot } from './activityMerge';
 import { settlesPayment, signalPayment } from './paymentSignal';
 import { walletAwake } from './paymentWindow';
@@ -226,10 +227,19 @@ export function useWalletSession(view: WalletSessionView) {
     ReturnType<typeof setTimeout> | undefined
   >(undefined);
   const connectRefreshTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const connectWhileStarting = useRef(false);
   const clearConnectRefresh = () => {
     for (const timer of connectRefreshTimers.current) clearTimeout(timer);
     connectRefreshTimers.current = [];
   };
+  const scheduleConnectRefresh = useCallback((delays = [1500, 6000]) => {
+    clearConnectRefresh();
+    connectRefreshTimers.current = delays.map(ms =>
+      setTimeout(() => {
+        refreshRef.current().catch(() => {});
+      }, ms),
+    );
+  }, []);
   const onDeviceDiagnostic = useCallback(
     (event: { phase: string; message: string; code?: string }) => {
       recordDiagnostic(event);
@@ -275,17 +285,13 @@ export function useWalletSession(view: WalletSessionView) {
         (event.phase === 'primary-redial' && event.message === 'reconnected');
       if (!connected) return;
       markBoot('primary-connected');
+      if (runtimeStarting.current) connectWhileStarting.current = true;
       // The handshake is done but the channel only counts as spendable once
       // reestablishment finishes a moment later, so read soon and once more
       // a few seconds on, instead of waiting for the next 12 second poll.
-      clearConnectRefresh();
-      connectRefreshTimers.current = [1500, 6000].map(ms =>
-        setTimeout(() => {
-          refreshRef.current().catch(() => {});
-        }, ms),
-      );
+      scheduleConnectRefresh();
     },
-    [],
+    [scheduleConnectRefresh],
   );
   const closingInFlight = useRef(false);
   const [closing, setClosing] = useState(false);
@@ -986,11 +992,14 @@ export function useWalletSession(view: WalletSessionView) {
             selected.id === options?.walletId ? preloadedSnapshot : undefined,
           );
           markBoot('page-hydrated', cached ? undefined : 'nothing cached');
+          connectWhileStarting.current = false;
+          let firstLive: WalletSnapshot | null = null;
           try {
             await next.startWallet();
             markBoot('engine-started');
             const value = await timeRead(next.snapshot(), readsOut);
             if (generation.current === current) {
+              firstLive = value;
               land(selected.id, value);
               markBoot('first-live-read');
             }
@@ -999,6 +1008,16 @@ export function useWalletSession(view: WalletSessionView) {
           } finally {
             if (runtimeStarting.current === token)
               runtimeStarting.current = null;
+          }
+          if (generation.current === current && firstLive) {
+            const waiting = channelsWaiting(
+              firstLive.balance,
+              firstLive.fundingHold,
+            );
+            const connectedEarly = connectWhileStarting.current;
+            connectWhileStarting.current = false;
+            if (waiting) scheduleConnectRefresh([600, 2000, 6000]);
+            else if (connectedEarly) scheduleConnectRefresh();
           }
         }
       } catch (e) {
@@ -1018,7 +1037,7 @@ export function useWalletSession(view: WalletSessionView) {
         if (generation.current === current) setConnecting(false);
       }
     },
-    [onTab, hydrate, land, onDeviceDiagnostic],
+    [onTab, hydrate, land, onDeviceDiagnostic, scheduleConnectRefresh],
   );
 
   // The owned runtime must be closed when the app goes away, whether or not a

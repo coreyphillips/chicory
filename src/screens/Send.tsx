@@ -75,6 +75,8 @@ import {
   alreadySubmitted,
   amountTone,
   amountWords,
+  awaitingChannels,
+  channelsWaiting,
   failureTone,
   chainStage,
   errorCode,
@@ -86,7 +88,6 @@ import {
   isRatedReview,
   lookupFailure,
   previewReview,
-  primaryAway,
   rateRefusal,
   resultVisual,
   requestRail,
@@ -810,8 +811,12 @@ export function SendScreen({
     const pending = queuedFor.current;
     queuedFor.current = null;
     if (pending?.payment !== payment) return;
-    if (disabled) onRefresh();
-    else prepare(pending.max);
+    if (disabled) {
+      if (single) straight.current = true;
+      onRefresh();
+    } else {
+      prepare(pending.max);
+    }
     // Runs as the wallet opens, with that render's prepare and gate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, opening]);
@@ -874,6 +879,32 @@ export function SendScreen({
     };
   });
   const availableSats = balance?.availableSats ?? 0;
+  // Once channels finish reestablishing and spendable balance rises, clear a
+  // shortfall refusal that no longer applies and wake a parked review at once
+  // instead of waiting for the next retry beat.
+  const previousAvailable = useRef(availableSats);
+  useEffect(() => {
+    const before = previousAvailable.current;
+    previousAvailable.current = availableSats;
+    if (!(availableSats > before)) return;
+    const shownSats = fixedSats ?? (Number(amount) || 0);
+    if (
+      failure?.code === 'INSUFFICIENT_FUNDS' &&
+      failure.target === 'amount' &&
+      shownSats > 0 &&
+      availableSats >= shownSats
+    ) {
+      setFailure(null);
+    }
+    if (parked && !waitingFor.current && parkedFor.current) {
+      if (askAgain.current) {
+        clearTimeout(askAgain.current);
+        graces.current.delete(askAgain.current);
+        askAgain.current = null;
+      }
+      askNow.current();
+    }
+  }, [availableSats, amount, failure, fixedSats, parked]);
   useLayoutEffect(() => {
     const armed = autoFor.current;
     if (armed === null || !review || spent) return;
@@ -1628,13 +1659,22 @@ export function SendScreen({
   }
 
   /**
-   * Whether a refusal waits rather than shows: the primary is away, it is
-   * expected back (`primaryExpected`), and this request has not waited
+   * Whether a refusal waits rather than shows: the primary or its channels
+   * are still coming back (`primaryExpected`), and this request has not waited
    * PRIMARY_WAIT_MS for it already. A quote refreshed from its review does
    * not wait: its refusal lands beside the hold it would have renewed.
    */
-  function awaitsPrimary(error: unknown, fromReview: boolean): boolean {
-    if (!primaryAway(error) || !primaryExpected || fromReview) return false;
+  function awaitsPrimary(
+    error: unknown,
+    fromReview: boolean,
+    requestedSats: number | null,
+  ): boolean {
+    if (
+      !primaryExpected ||
+      fromReview ||
+      !awaitingChannels(error, requestedSats, balance, hold)
+    )
+      return false;
     const waiting = parkedFor.current;
     const since = waiting?.payment === payment ? waiting.since : Date.now();
     return Date.now() - since < PRIMARY_WAIT_MS;
@@ -1787,8 +1827,8 @@ export function SendScreen({
         toHeld();
       } else if (!current()) {
         return;
-      } else if (awaitsPrimary(e, fromReview)) {
-        // The primary is on its way back: the review waits for it.
+      } else if (awaitsPrimary(e, fromReview, requestedSats)) {
+        // The primary or its channels are on their way back: the review waits.
         park(max);
       } else {
         unpark();
@@ -2386,11 +2426,21 @@ export function SendScreen({
         : maxSelected && currentMaximum
         ? String(currentMaximum.amountSats)
         : amount;
+    const shownSats = Number(shownAmount) || 0;
+    const settling =
+      !!balance &&
+      shownSats > 0 &&
+      shownSats <= balance.totalSats &&
+      (opening ||
+        (primaryExpected &&
+          (!primaryConnected || channelsWaiting(balance, hold))));
     const tone: AmountTone = maxSelected
       ? 'plain'
       : amountFailure
       ? failureTone(amountFailure)
-      : amountTone(Number(shownAmount) || 0, balance, hold);
+      : settling
+      ? 'plain'
+      : amountTone(shownSats, balance, hold);
     // What the review waits for, if anything: a request, one that can be
     // paid, and an amount. Until then it is drawn and told as disabled.
     const waiting = looking

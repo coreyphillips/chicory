@@ -14,6 +14,7 @@ import App from '../../../App';
 import { copy } from '../../design/copy';
 import * as DeviceWallet from '../../embedded/client';
 import { LockScreen } from '../../scenes/phases/Locked';
+import { AmountReadout } from '../../scenes/keypad/AmountReadout';
 import { Commit } from '../../scenes/send/Commit';
 import { SendScreen } from '../../screens/Send';
 import { defaultPreferences } from '../../services/networks';
@@ -36,6 +37,7 @@ const LINK = `lightning:${INVOICE}`;
 const ADDRESS = 'bitcoin:bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
 
 const SESSION = 'com.beignet.wallet.last-session';
+const SNAPSHOT = 'com.beignet.wallet.last-snapshot';
 const LOCK = 'com.beignet.wallet.lock';
 const GUARD = 'com.beignet.wallet.lock-guard';
 
@@ -198,6 +200,79 @@ describe('with the app closed', () => {
     await settle();
     expect(opened).toHaveBeenCalledTimes(1);
     expect(sends(tree)).toHaveLength(1);
+  });
+
+  test('waits for startWallet to finish even with a recent cached snapshot', async () => {
+    const { client } = deviceClient();
+    const cached = await client.snapshot();
+    records.set(
+      `${SNAPSHOT}.saved`,
+      JSON.stringify({
+        version: 1,
+        walletId: 'saved',
+        snapshot: { ...cached, updatedAt: Date.now() - 5_000 },
+      }),
+    );
+    let started!: () => void;
+    client.startWallet = jest.fn(
+      () =>
+        new Promise<void>(resolve => {
+          started = resolve;
+        }),
+    );
+    opened.mockResolvedValue(client);
+    const tree = await draw(<PaymentSheet request={LINK} />);
+    expect(sends(tree)).toHaveLength(1);
+    expect(client.prepareSend).not.toHaveBeenCalled();
+    await act(async () => started());
+    await settle();
+    expect(client.prepareSend).toHaveBeenCalledTimes(1);
+    expect(hold(tree)).toBeDefined();
+    await commit(tree);
+    expect(client.send).toHaveBeenCalledTimes(1);
+  });
+
+  test('waits without turning red while channels reestablish after startWallet, then reviews and pays', async () => {
+    jest.useFakeTimers();
+    const { client } = deviceClient();
+    const base = await client.snapshot();
+    let reestablished = false;
+    client.snapshot = jest.fn(async () => ({
+      ...base,
+      updatedAt: Date.now(),
+      primary: { ...base.primary, connected: true },
+      balance: {
+        ...base.balance,
+        totalSats: 100_000,
+        availableSats: reestablished ? 100_000 : 0,
+        pendingSats: 0,
+      },
+    }));
+    client.prepareSend = jest.fn(async () => {
+      if (!reestablished) {
+        throw Object.assign(
+          new Error(
+            'You can send up to 0 sats over Lightning right now, which is not enough for this payment and its fee.',
+          ),
+          { code: 'INSUFFICIENT_FUNDS' },
+        );
+      }
+      return review();
+    });
+    opened.mockResolvedValue(client);
+    const tree = await draw(<PaymentSheet request={LINK} />);
+    expect(client.prepareSend).toHaveBeenCalledTimes(1);
+    expect(hold(tree)).toBeUndefined();
+    expect(tree.root.findByType(AmountReadout).props.tone).toBe('plain');
+    reestablished = true;
+    await act(async () => {
+      jest.advanceTimersByTime(600);
+    });
+    await settle();
+    expect(client.prepareSend).toHaveBeenCalledTimes(2);
+    expect(hold(tree)).toBeDefined();
+    await commit(tree);
+    expect(client.send).toHaveBeenCalledTimes(1);
   });
 
   test('with no wallet yet the app takes the link, and none is made here', async () => {
