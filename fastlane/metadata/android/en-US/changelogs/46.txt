@@ -1,0 +1,4 @@
+Chicory 0.7.33
+* Receive on-chain sats straight into a Lightning channel over Iroh without a Tor fallback. Share the full Bitcoin QR or link and keep Chicory open.
+* A third symbol below the QR shows when direct funding is available.
+* Open a payment link from the browser. The payment sheet waits for the wallet to be ready before checking the payment.
