@@ -5,7 +5,9 @@ import type {
   ReceiveRequest,
   WalletSnapshot,
 } from '@beignet/wallet-core';
+import { isKnown, sumsOf } from '../amount';
 import { copy } from '../design/copy';
+import { amountsOf } from '../scenes/activity/visual';
 import { callingOut } from '../stage/heldRequests';
 import { arrivals, seenIn } from '../stage/useIncoming';
 import type { Seen } from '../stage/useIncoming';
@@ -224,9 +226,10 @@ export function waitingFor(
 
 /**
  * Says what has arrived since the app was left, for someone who is looking at
- * another app: one notification, which each arrival brings up to date. The
- * amount is left out where the wallet would not show it either: while the
- * balance is hidden, or the app asks to be unlocked, or may.
+ * another app: one notification, which each arrival brings up to date, with a
+ * sum for each unit that came in. The amount is left out where the wallet would
+ * not show it either: while the balance is hidden, or the app asks to be
+ * unlocked, or may. So is one of which nobody knows how much it is.
  */
 async function announceArrival(paid: Activity[]) {
   const bridge = native();
@@ -235,12 +238,12 @@ async function announceArrival(paid: Activity[]) {
   const face = await loadFacePreference();
   // Back in front meanwhile, where the wallet says it itself.
   if (AppState.currentState === 'active') return;
-  const sats = paid.reduce((sum, item) => sum + item.amountSats, 0);
+  const sums = sumsOf(paid.map(item => amountsOf(item).amount));
   bridge.received(
     copy.home.notice.received(paid.length),
-    hidden
+    hidden || !sums.every(isKnown)
       ? copy.home.notice.receivedHidden
-      : amountText(sats, face.unit, face.symbol),
+      : sums.map(sum => amountText(sum, face.unit, face.symbol)).join(', '),
   );
 }
 

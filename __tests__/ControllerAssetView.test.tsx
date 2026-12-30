@@ -304,11 +304,16 @@ describe('a phone that opens on it', () => {
     });
 
   test('shows the units, and no bitcoin, while the Umbrel is out of reach', async () => {
-    await keep(inUnits());
+    const paid = activityOf('received', 'completed', {
+      amountSats: 4_321,
+      asset: { unit: usdt, units: '1250' },
+    });
+    await keep(inUnits({ activity: [paid] }));
     const page = await open();
     const said = allText(page);
     expect(said).toContain('Total balance 1,745.80 USDT');
-    expect(said).not.toMatch(/\bsats\b|\bBTC\b|261,500/);
+    expect(said).toContain('Payment received, 12.50 USDT, Completed');
+    expect(said).not.toMatch(/\bsats\b|\bBTC\b|261,500|4,?321/);
   });
 
   test('holds a link until the wallet answers, a moment at most, then says why', async () => {

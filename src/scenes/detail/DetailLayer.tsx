@@ -4,6 +4,7 @@ import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Activity } from '@beignet/wallet-core';
 import { copy } from '../../design/copy';
+import { canStillBePaid } from '../../holding';
 import { DetailScreen } from '../../screens/wallet/Detail';
 import type { RegionProps } from '../../stage/Canvas';
 import { DetailCard, DetailReturn } from '../../stage/layers/DetailCard';
@@ -88,6 +89,7 @@ export function DetailLayer({
               onRefresh={session.refresh}
               onBusy={actions.setBusy}
               test={isTestNetwork(snapshot.wallet.network)}
+              record={!canStillBePaid(item, snapshot)}
             />
             {/* The canvas runs under the system bars; the end of the detail
                 stays clear of them. */}

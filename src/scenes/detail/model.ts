@@ -1,13 +1,18 @@
 import type { Activity } from '@beignet/wallet-core';
+import { isPositive } from '../../amount';
+import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import { activityStatus } from '../activity/model';
 import { ringFlags, ringVisual } from '../activity/visual';
 
 /**
  * The sentence a payment's outcome gets, the one its detail used to show in a
- * notice and its ring now carries for a screen reader and a Whisper.
+ * notice and its ring now carries for a screen reader and a Whisper. A switch
+ * between bitcoin and an asset has its own, from wallet-core.
  */
 export function statusSentence(item: Activity): string {
+  if (item.asset?.lost) return copy.detail.takenBack;
+  if (item.conversion?.message) return item.conversion.message;
   switch (item.status) {
     case 'completed':
       return copy.detail.completed;
@@ -35,7 +40,8 @@ export function statusSentence(item: Activity): string {
  * not be read says the result shown is the last one known.
  *
  * `safety` marks the states a screen reader must hear at once: an unknown
- * outcome, which must never be paid again, and a reused address.
+ * outcome, which must never be paid again, a switch that waits for somebody,
+ * and a reused address.
  */
 export function ringWords(item: Activity): {
   label: string;
@@ -44,7 +50,9 @@ export function ringWords(item: Activity): {
 } {
   const visual = ringVisual(item);
   const receipt =
-    !!item.receiveStatus && item.receiveStatus.phase !== 'waiting';
+    !!item.receiveStatus &&
+    item.receiveStatus.phase !== 'waiting' &&
+    !item.asset?.lost;
   const flags = ringFlags(visual).filter(
     flag => flag !== copy.activity.unavailable,
   );
@@ -62,18 +70,35 @@ export function ringWords(item: Activity): {
   return {
     label,
     value: copy.detail.status(activityStatus(item)),
-    safety: visual.pattern === 'held' || visual.glyph === 'twin',
+    safety:
+      visual.pattern === 'held' ||
+      visual.glyph === 'twin' ||
+      visual.glyph === 'alert',
   };
+}
+
+type Costs = Pick<
+  Activity,
+  'kind' | 'feeSats' | 'feeKnown' | 'asset' | 'conversion' | 'status'
+>;
+
+/** What a payment cost, in what it was made in, or null when nobody knows. */
+export function feeOf({ asset, feeSats, feeKnown }: Costs): Amount | null {
+  if (!asset) return feeKnown === false ? null : feeSats;
+  return asset.feeUnits === undefined
+    ? null
+    : { unit: asset.unit, units: asset.feeUnits };
 }
 
 /**
  * Whether a payment's detail has a fee line. Money sent or moved always
  * does, known or not. Money that came in only does when the engine says it
- * cost something, as a channel made for it just in time does.
+ * cost something, as a channel made for it just in time does. A switch that was
+ * not made has none: its fee was a price, and nobody paid it.
  */
-export function feeShown(
-  item: Pick<Activity, 'kind' | 'feeSats' | 'feeKnown'>,
-): boolean {
+export function feeShown(item: Costs): boolean {
+  if (item.conversion && item.status === 'failed') return false;
   if (item.kind === 'sent' || item.kind === 'transfer') return true;
-  return item.feeKnown !== false && item.feeSats > 0;
+  const fee = feeOf(item);
+  return fee !== null && isPositive(fee);
 }

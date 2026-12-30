@@ -1,10 +1,12 @@
 import type { WalletSnapshot } from '@beignet/wallet-core';
 import { isKnown } from '../src/amount';
-import { closedBy, holdingOf, isStopped } from '../src/holding';
+import type { AssetAmount } from '../src/amount';
+import { canStillBePaid, closedBy, holdingOf, isStopped } from '../src/holding';
 import {
   assetBalanceOf,
   assetUnitOf,
   conversionOf,
+  hex,
   snapshotOf,
 } from '../test-support/fixtures';
 
@@ -110,6 +112,26 @@ describe('whether it can pay and be paid', () => {
     ];
     expect(words({ activity })).toBeNull();
   });
+});
+
+test('an old request can be paid only in what the wallet holds, while it can be paid at all', () => {
+  const euro = assetUnitOf({ assetId: hex(702), ticker: 'EURT' });
+  const row = (unit?: AssetAmount['unit']) =>
+    unit ? { asset: { unit, units: '1250' } } : {};
+  const holds = (
+    assets: NonNullable<Parameters<typeof snapshotOf>[0]>['assets'],
+  ) => snapshotOf({ assets });
+  expect(canStillBePaid(row(), snapshotOf())).toBe(true);
+  expect(canStillBePaid(row(), holds({ unit: null }))).toBe(true);
+  for (const unit of [usdt, euro, 'unknown'] as const) {
+    expect(canStillBePaid(row(unit), snapshotOf())).toBe(false);
+    // Nothing can be received by a wallet in an asset yet.
+    expect(canStillBePaid(row(unit), holds({ unit: usdt }))).toBe(false);
+  }
+  expect(canStillBePaid(row(), holds({ unit: usdt }))).toBe(false);
+  expect(
+    canStillBePaid(row(), holds({ conversion: conversionOf('confirming') })),
+  ).toBe(false);
 });
 
 test('a switch that does not go on by itself is told from one that does', () => {

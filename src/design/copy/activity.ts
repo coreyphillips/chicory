@@ -29,6 +29,8 @@ export const activity = {
   reusedAddress: 'Address reused',
   legacy: 'Older request',
   unavailable: 'Status unavailable',
+  /** Units that came in and that the payer's node then took back. */
+  takenBack: 'Taken back on chain',
   refreshFailed: (error: string) =>
     `Could not refresh. Showing the last known state. ${error}`,
   retry: 'Tries the refresh again.',

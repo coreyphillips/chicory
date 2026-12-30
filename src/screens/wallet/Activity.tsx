@@ -34,6 +34,7 @@ import {
   sectionLayout,
 } from '../../scenes/activity/model';
 import type { ActivitySection } from '../../scenes/activity/model';
+import { amountsOf } from '../../scenes/activity/visual';
 import { usePaneActive } from '../../stage/panes/Pane';
 import type { Rect } from '../../stage/scene';
 import { useWalletNotes } from '../../scenes/activity/WalletNotes';
@@ -166,6 +167,7 @@ export function ActivityScreen({
       ) : (
         <ActivityRow
           item={row.item}
+          {...amountsOf(row.item)}
           privateNote={row.privateNote}
           band={row.band}
           hidden={hidden}

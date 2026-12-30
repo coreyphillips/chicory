@@ -15,9 +15,11 @@ import { Canvas, useCanvasView } from '../src/stage/Canvas';
 import { StageProvider, useStageStore } from '../src/stage/StageContext';
 import type { StageStore } from '../src/stage/StageContext';
 import {
+  activityOf,
   assetUnitOf,
   conversionOf,
   inAssetOf,
+  requestOf,
   snapshotOf,
 } from '../test-support/fixtures';
 import { mount } from '../test-support/guard';
@@ -168,6 +170,31 @@ describe('the way into Send and Receive', () => {
     expect(stage.state.closed).toBe(false);
     await act(async () => stage.actions.openSend());
     expect(stage.state.scene.name).toBe('send');
+    await leave(tree);
+  });
+
+  test('leaves of an old request the record, while nothing can pay it', async () => {
+    const request = activityOf('request', 'pending', {
+      receiveRequest: requestOf({ expiresAt: Date.now() + 60_000 }),
+    });
+    const activity = [request];
+    const tree = await mount(<OnCanvas read={bitcoin({ activity })} />);
+    await act(async () => stage.actions.openDetail(request));
+    const share = () => allText(tree).includes(copy.receive.shareOriginal);
+    expect(share()).toBe(true);
+    await show(
+      tree,
+      bitcoin({
+        activity,
+        assets: { conversion: conversionOf('confirming') },
+      }),
+    );
+    expect(stage.state.scene.name).toBe('detail');
+    expect(share()).toBe(false);
+    await show(tree, inUsdt({ activity }));
+    expect(share()).toBe(false);
+    await show(tree, bitcoin({ activity }));
+    expect(share()).toBe(true);
     await leave(tree);
   });
 

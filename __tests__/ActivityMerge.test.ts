@@ -4,7 +4,7 @@ import {
   mergeSnapshot,
   settledLightning,
 } from '../src/services/activityMerge';
-import { activityOf, receiptOf } from '../test-support/fixtures';
+import { activityOf, assetUnitOf, receiptOf } from '../test-support/fixtures';
 import { drainReviewOf } from '../native-tests/gallery/fakes';
 
 /**
@@ -197,6 +197,42 @@ describe('real changes a read brings', () => {
     const again = { ...send1, feeSats: 99 };
     const merged = mergeActivity(kept, [receive1, again]);
     expect(merged.find(row => row.id === send1.id)).toEqual(again);
+  });
+});
+
+describe('units that came in and were taken back on chain', () => {
+  const asset = { unit: assetUnitOf(), units: '1250' };
+  const came = activityOf('received', 'completed', { seed: 15, asset });
+  const taken: Activity = {
+    ...came,
+    status: 'failed',
+    asset: { ...asset, lost: true },
+  };
+
+  test('are gone as soon as a read says so, though a settled payment does not reverse', () => {
+    expect(mergeActivity([came], [taken])).toEqual([taken]);
+    // A read that only shows less of it still is a read that lost it.
+    expect(mergeActivity([came], [{ ...came, status: 'failed' }])).toEqual([
+      came,
+    ]);
+  });
+
+  test('stay gone, whatever a later read says of them or leaves out', () => {
+    const request = { ...came, kind: 'request' as const };
+    for (const read of [
+      came,
+      { ...request, status: 'pending' as const },
+      { ...request, status: 'expired' as const },
+      { ...came, status: 'failed' as const },
+    ]) {
+      expect(mergeActivity([taken], [read])).toEqual([taken]);
+    }
+    expect(mergeActivity([taken], [send1])).toEqual(
+      [send1, taken].sort((a, b) => b.timestamp - a.timestamp),
+    );
+    // What a read adds to one that it still calls taken back is the read's.
+    const noted = { ...taken, description: 'Tea' };
+    expect(mergeActivity([taken], [noted])).toEqual([noted]);
   });
 });
 

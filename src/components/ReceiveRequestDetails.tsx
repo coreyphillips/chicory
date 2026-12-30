@@ -37,8 +37,9 @@ import type { WalletAdapter } from '../services/wallet';
  * (REDESIGN.md 6, Detail). While it can still be paid its code blooms, it
  * can be shared, and its string is a chip that copies it; once it is paid,
  * expired or its address reused, the code and share go, and the chip only
- * keeps the string as the record. How it can be paid is a line of glyphs
- * whose label says it.
+ * keeps the string as the record. So it is while the wallet can receive
+ * nothing, or no longer holds what the request asks for (`record`). How it can
+ * be paid is a line of glyphs whose label says it.
  *
  * Its lines are the detail's own: they start at the detail's edge, each led
  * by a glyph in the same 20pt column as the reference and address chips
@@ -56,6 +57,7 @@ export function ReceiveRequestDetails({
   onRefresh,
   onBusy,
   test = false,
+  record = false,
 }: {
   item: Activity;
   client?: WalletAdapter;
@@ -63,6 +65,8 @@ export function ReceiveRequestDetails({
   onBusy?: (busy: boolean) => void;
   /** A wallet on a test network, where slate stands in for bloom. */
   test?: boolean;
+  /** It can no longer be paid into this wallet, and is only kept. */
+  record?: boolean;
 }) {
   const live = usePaneActive();
   const [original, setOriginal] = useState('');
@@ -93,7 +97,8 @@ export function ReceiveRequestDetails({
   if (!request) return null;
   const legacy = 'legacy' in request && !!request.legacy;
   const face = detailFace(item, request, now);
-  const { shareable } = face;
+  const qr = record ? null : face.qr;
+  const shareable = face.shareable && !record;
   const reused = request.bitcoinTracking === 'ambiguous';
   const rails = requestRails({ ...request, legacy });
   const how = legacy
@@ -160,12 +165,12 @@ export function ReceiveRequestDetails({
   return (
     <TestNetwork.Provider value={test}>
       <View style={styles.card}>
-        {face.qr ? (
+        {qr ? (
           <View style={styles.qr}>
             <QrBloom
               value={request.uri}
               size={Math.min(244, Math.max(174, width - 136))}
-              state={face.qr}
+              state={qr}
               accessibilityLabel={
                 legacy ? copy.receive.legacyQr : copy.receive.originalQr
               }

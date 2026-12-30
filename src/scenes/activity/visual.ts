@@ -1,8 +1,9 @@
 import type { Activity, ConversionSide } from '@beignet/wallet-core';
-import { isAsset } from '../../amount';
+import { isAsset, isKnown } from '../../amount';
 import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import type { GlyphName } from '../../design/glyphs';
+import { isStopped } from '../../holding';
 import { MASK, affixesOf, amountIn } from '../../theme';
 import type { Unit } from '../../theme';
 
@@ -43,6 +44,16 @@ const share = (part: number, whole: number) =>
   whole > 0 ? Math.min(1, Math.max(0, part / whole)) : 0;
 
 /**
+ * A switch between bitcoin and an asset that is still under way and waits for
+ * somebody. One that is over waits for nobody, whatever its channel does since.
+ */
+export const isWaitingSwitch = ({
+  status,
+  conversion,
+}: Pick<Activity, 'status' | 'conversion'>): boolean =>
+  isStopped(conversion) && (status === 'pending' || status === 'uncertain');
+
+/**
  * The ring for one payment, most urgent state first. An unknown outcome
  * outranks everything, because it is the one state that must never be read
  * as done: a payment someone might make again. Failure and expiry come next,
@@ -60,10 +71,16 @@ export function ringVisual(item: Activity): RingVisual {
     return ring({ tone: 'honey', pattern: 'held', glyph: 'pause' });
   }
   if (item.status === 'failed') {
-    return ring({ tone: 'radish', pattern: 'full', glyph: 'cross' });
+    // Units that came in and were then taken back on chain: it did arrive.
+    const glyph = item.asset?.lost ? 'rewind' : 'cross';
+    return ring({ tone: 'radish', pattern: 'full', glyph });
   }
   if (item.status === 'expired') {
     return ring({ tone: 'dust', pattern: 'expired', glyph: kind });
+  }
+  // A switch that does not go on by itself, so nothing on its ring moves.
+  if (isWaitingSwitch(item)) {
+    return ring({ tone: 'honey', pattern: 'full', glyph: 'alert' });
   }
   if (status?.phase === 'partial') {
     return ring({
@@ -143,8 +160,9 @@ export const RAIL_GLYPH: Record<Rail, GlyphName> = {
 /**
  * How a row sets its amount (REDESIGN.md 6, amount styles). Money in is sage
  * and heavier with a plus, money out cream with a minus, a request steam, and
- * an amount that never moved is dust and struck through. `open` is a request
- * whose payer chooses the amount, drawn as infinity instead of a number.
+ * an amount that never moved is dust and struck through, as one that was taken
+ * back is. `open` is a request whose payer chooses the amount, drawn as
+ * infinity instead of a number, which a request in units never is.
  *
  * An unknown outcome keeps its sign but never the sage of money that arrived
  * (REDESIGN.md rule 4): the held ring beside it is what it says.
@@ -161,6 +179,7 @@ export function amountVisual(item: Activity): AmountVisual {
   const sign = item.kind === 'received' ? '+' : item.kind === 'sent' ? '−' : '';
   const open =
     item.kind === 'request' &&
+    !item.asset &&
     !!item.receiveRequest &&
     item.receiveRequest.amountSats === null;
   if (item.status === 'failed' || item.status === 'expired') {
@@ -200,6 +219,18 @@ export function amountsOf(item: Activity): { amount: Amount; gave?: Amount } {
     ? { amount: sideOf(gets), gave: sideOf(gives) }
     : { amount: sideOf(gets ?? gives) };
 }
+
+/**
+ * What a switch `gave`, where a row draws it under what it got: nothing while
+ * amounts are hidden, nor what nobody knows, nor for a switch that was not
+ * made, whose amount is `struck`, since nothing went.
+ */
+export const wentUnder = (
+  gave: Amount | undefined,
+  { struck }: Pick<AmountVisual, 'struck'>,
+  hidden: boolean,
+): Amount | undefined =>
+  hidden || struck || gave === undefined || !isKnown(gave) ? undefined : gave;
 
 /** A BTC amount's decimals, all of them, as the hero draws it. */
 const BTC_DECIMALS = 8;
