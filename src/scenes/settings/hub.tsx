@@ -34,6 +34,7 @@ import { Glyph } from '../../design/glyphs';
 import type { GlyphName } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { mixHex, palette } from '../../design/palette';
+import { spokenValue } from '../../design/spoken';
 import { useFocus } from '../../motion/focus';
 import { dropOut, riseIn, smooth, stagger } from '../../motion/presets';
 import { steady } from '../../motion/steady';
@@ -538,7 +539,7 @@ export const DisclosureRow = memo(function DisclosureRowView({
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel ?? label}
         accessibilityHint={accessibilityHint}
-        accessibilityValue={value ? { text: said ?? value } : undefined}
+        accessibilityValue={spokenValue(value && (said ?? value))}
         accessibilityState={{ expanded: open, disabled }}
         disabled={disabled}
         onPressIn={usable ? press.down : undefined}

@@ -548,7 +548,7 @@ describe('a tag that cannot be paid', () => {
     expect(error).not.toHaveBeenCalled();
     expect(said).not.toHaveBeenCalled();
     const [mark] = labelled(tree, copy.scan.tapReady);
-    expect(mark.props.accessibilityValue).toBeUndefined();
+    expect(mark.props.accessibilityValue.text).toBe('');
     expect(reader.reading()).toBe(true);
     await act(async () => tree.unmount());
   });

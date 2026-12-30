@@ -19,6 +19,7 @@ import { Glyph } from '../../design/glyphs';
 import type { GlyphName } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
+import { spokenValue } from '../../design/spoken';
 import { CopiedGlyph } from '../../glyphs/CopyChip';
 import { Whisper } from '../../glyphs/Whisper';
 import { useOnce, useShake } from '../../motion/effects';
@@ -240,7 +241,7 @@ export function GlyphButton({
             accessibilityLabel={label}
             accessibilityHint={hint}
             accessibilityState={{ disabled: quiet, busy, expanded }}
-            accessibilityValue={value ? { text: value } : undefined}
+            accessibilityValue={spokenValue(value)}
             disabled={disabled || busy}
             onPressIn={live ? () => to(0.94) : undefined}
             onPressOut={live ? () => to(1) : undefined}

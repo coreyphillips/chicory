@@ -7,6 +7,7 @@ import type { AssetAmount } from '../../amount';
 import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import { palette } from '../../design/palette';
+import { spokenValue } from '../../design/spoken';
 import { fitUnits } from '../../glyphs/fitUnits';
 import { Whisper } from '../../glyphs/Whisper';
 import { riseIn, sceneOut } from '../../motion/presets';
@@ -130,7 +131,7 @@ export function AmountCue({
             accessible
             accessibilityLabel={label}
             accessibilityHint={hint}
-            accessibilityValue={message ? { text: message } : undefined}
+            accessibilityValue={spokenValue(message)}
             style={styles.face}
           >
             {face}

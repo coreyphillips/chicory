@@ -645,11 +645,15 @@ export function ReceiveScreen({
     <TestNetwork.Provider value={test}>
       <View style={styles.root}>
         {/* Under a lifted code, the step it covers is out of a screen
-            reader's reach, as it is out of a finger's. */}
+            reader's reach, as it is out of a finger's. The step fills its
+            slot, as Send's does: a size that comes while it is about to
+            enter can be lost on Android, and what is drawn past the old one
+            takes no touch. */}
         <Reanimated.View
           key={step}
           entering={sceneIn()}
           exiting={sceneOut()}
+          style={styles.step}
           accessibilityElementsHidden={showLift}
           importantForAccessibility={showLift ? 'no-hide-descendants' : 'auto'}
         >
@@ -830,4 +834,5 @@ function useWarning(on: boolean, say: () => (() => void) | void) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  step: { flexGrow: 1 },
 });

@@ -398,9 +398,9 @@ describe('the rows the page offers', () => {
     expect(host(tree, 'mainnet')).toBeDefined();
     await press(tree, s.wallet.editServers);
     expect(host(tree, 'mainnet')).toBeUndefined();
-    expect(host(tree, s.wallet.editServers).props.accessibilityState).toEqual({
-      expanded: true,
-    });
+    expect(
+      host(tree, s.wallet.editServers).props.accessibilityState,
+    ).toMatchObject({ expanded: true });
   });
 
   test('the node changes under Primary node only, never in Edit servers', async () => {

@@ -44,6 +44,7 @@ import { Glyph } from '../design/glyphs';
 import type { GlyphName } from '../design/glyphs';
 import { haptics } from '../design/haptics';
 import { mixHex, palette } from '../design/palette';
+import { spokenValue } from '../design/spoken';
 import { Whisper } from '../glyphs/Whisper';
 import { riseIn, sceneOut } from '../motion/presets';
 import { steady } from '../motion/steady';
@@ -720,9 +721,9 @@ const Reticle = memo(function ReticleMarks({
       accessibilityRole="image"
       accessibilityLabel={copy.scan.aim}
       accessibilityHint={words.privacy}
-      accessibilityValue={
-        mode === 'checking' ? { text: copy.scan.starting } : undefined
-      }
+      accessibilityValue={spokenValue(
+        mode === 'checking' && copy.scan.starting,
+      )}
       accessibilityState={{ busy: mode === 'checking' }}
       exiting={exiting}
       style={[{ width: side, height: side }, group]}
@@ -827,9 +828,7 @@ function GlyphButton({
         ref={buttonRef}
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityValue={
-          refused?.reason ? { text: refused.reason } : undefined
-        }
+        accessibilityValue={spokenValue(refused?.reason)}
         hitSlop={HIT_SLOP}
         onPressIn={() => to(0.94)}
         onPressOut={() => to(1)}
@@ -912,9 +911,7 @@ export function TapMark({
             accessible
             accessibilityRole="image"
             accessibilityLabel={label}
-            accessibilityValue={
-              refused.reason ? { text: refused.reason } : undefined
-            }
+            accessibilityValue={spokenValue(refused.reason)}
             style={styles.tapMark}
           >
             {drawn}

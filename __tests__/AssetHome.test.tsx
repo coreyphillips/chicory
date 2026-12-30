@@ -561,6 +561,67 @@ describe('the balance', () => {
   });
 });
 
+describe('bitcoin on chain beside the one channel', () => {
+  /** What is heard at the bar, its label and then its value. */
+  const bar = (tree: ReactTestRenderer) => {
+    const said = tree.root.findAll(
+      node =>
+        typeof node.type === 'string' &&
+        / ready to send/.test(node.props.accessibilityLabel ?? ''),
+    )[0].props;
+    return [said.accessibilityLabel, said.accessibilityValue?.text];
+  };
+  /** The preview of a wallet that can hold assets, with wallet-core's words. */
+  const preview = async () => {
+    const read = await new DemoWalletClient({ unit: null }).snapshot();
+    expect(read.balance.pending?.confirmedSats).toBe(50_000);
+    return read;
+  };
+
+  test('is not called arriving, and is told in the words of wallet-core', async () => {
+    const read = await preview();
+    const tree = await mount(<OnCanvas read={read} />);
+    const ready = copy.amount.spoken(read.balance.availableSats);
+    expect(bar(tree)).toEqual([
+      `${ready} ready to send, 50,000 sats on chain`,
+      '50,000 sats are on chain, not in your channel. You cannot pay with them.',
+    ]);
+    // A kept view comes without the words, and claims nothing in their place.
+    await show(tree, { ...read, notes: [] });
+    expect(bar(tree)).toEqual([
+      `${ready} ready to send, 50,000 sats on chain`,
+      undefined,
+    ]);
+    await leave(tree);
+  });
+
+  test('is told apart from what does come back, as from a channel that closes', async () => {
+    const read = await preview();
+    const had = read.balance;
+    const closing = {
+      ...had,
+      totalSats: 250_000,
+      availableSats: 0,
+      pendingSats: 250_000,
+      pending: { ...had.pending!, closingSats: 200_000 },
+    };
+    const tree = await mount(<OnCanvas read={{ ...read, balance: closing }} />);
+    expect(bar(tree)[0]).toBe(
+      '0 sats ready to send, 50,000 sats on chain, 200,000 sats arriving',
+    );
+    await leave(tree);
+  });
+
+  test('still arrives in a wallet that moves it into its channel', async () => {
+    const tree = await mount(<OnCanvas read={bitcoin()} />);
+    expect(bar(tree)).toEqual([
+      '250,000 sats ready to send, 11,500 sats arriving',
+      expect.any(String),
+    ]);
+    await leave(tree);
+  });
+});
+
 describe('the circles for what cannot be done now', () => {
   const NAMES = [copy.home.send, copy.home.scan, copy.home.receive];
   const TIMEOUT = assetMessage('ASSETS_TIMEOUT');

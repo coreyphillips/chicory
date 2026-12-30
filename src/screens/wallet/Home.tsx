@@ -34,6 +34,7 @@ import type { Activity, WalletSnapshot } from '@beignet/wallet-core';
 import { isAsset, isKnown } from '../../amount';
 import { copy } from '../../design/copy';
 import { haptics } from '../../design/haptics';
+import { spokenValue } from '../../design/spoken';
 import { Odometer } from '../../glyphs/Odometer';
 import { Vessel } from '../../glyphs/Vessel';
 import { closedBy, holdingOf } from '../../holding';
@@ -62,6 +63,7 @@ import {
 import type { HeroFrame, Launch } from '../../scenes/home/motion';
 import { SwitchVessel } from '../../scenes/home/SwitchVessel';
 import {
+  apartVisual,
   holdVisual,
   isTestNetwork,
   onHoldSats,
@@ -576,7 +578,7 @@ export function HomeScreen({
                 accessibilityRole={inAsset ? 'text' : 'button'}
                 accessibilityLabel={label}
                 accessibilityHint={inAsset ? undefined : copy.home.unitHint}
-                accessibilityValue={doubt ? { text: doubt } : undefined}
+                accessibilityValue={spokenValue(doubt)}
                 accessibilityActions={heroActions}
                 onAccessibilityAction={onHeroAction}
                 onPress={switchUnit}
@@ -653,6 +655,7 @@ export function HomeScreen({
                     totalSats={total}
                     heldSats={onHoldSats(snapshot)}
                     hold={hold}
+                    apart={apartVisual(snapshot)}
                     lfbw={snapshot.wallet.lfbw}
                     connected={snapshot.primary.connected}
                     unit={unit}

@@ -412,13 +412,14 @@ export function amountWords(
   if (tone === 'over-spendable') return copy.amount.overSpendable;
   if (tone === 'plain' || tone === 'under') return null;
   if (!balance || sats > balance.totalSats) return copy.amount.overTotal;
+  const stays = !!hold?.staysOnChain;
   return `${copy.home.split(
     balance.availableSats,
-    balance.pendingSats,
+    stays ? 0 : balance.pendingSats,
     0,
     onHoldSats({ balance, fundingHold: hold }),
     hold?.state === 'checking',
-    !!hold?.staysOnChain,
+    stays ? balance.pendingSats : 0,
   )}.`;
 }
 

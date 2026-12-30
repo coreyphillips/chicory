@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Platform,
   Pressable,
   Switch,
   Text,
@@ -11,7 +12,12 @@ import Reanimated from 'react-native-reanimated';
 import { act } from 'react-test-renderer';
 import { Button, Chip, IconButton } from '../src/components/ui';
 import { AmountField } from '../src/components/AmountField';
-import { a11yProblems, vanishingRoles } from '../test-support/a11y';
+import { spokenValue } from '../src/design/spoken';
+import {
+  a11yProblems,
+  vanishingRoles,
+  vanishingWords,
+} from '../test-support/a11y';
 import { mount } from '../test-support/guard';
 import { appSources } from '../test-support/worklets';
 
@@ -183,5 +189,55 @@ const g = { role: undefined, accessibilityRole: 'text' };`;
       '3',
       '4',
     ]);
+  });
+});
+
+/**
+ * React Native on Android keeps the words it had when a control's value or
+ * state is taken away, so "The switch is waiting" was heard at Send long
+ * after the switch was done.
+ */
+describe('words that come and go', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test('no value or state in the app can be taken away while its element stays', () => {
+    const { files, read, name } = appSources();
+    const found = files.flatMap(file =>
+      vanishingWords(read(file) ?? '').map(hit => `${name(file)}:${hit}`),
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('the scan catches a whole value, a text alone and a state, and passes the helper', () => {
+    const source = `const a = <View accessibilityValue={why ? { text: why } : undefined} />;
+const b = <View accessibilityValue={why && { text: why }} />;
+const c = <View accessibilityValue={{ now: 1, text: why ? why : undefined }} />;
+const d = <View accessibilityValue={{ now: 1, ...(why ? { text: why } : {}) }} />;
+const e = <View accessibilityState={busy ? { busy } : undefined} />;
+const f = <View accessibilityValue={spokenValue(why)} accessibilityState={{ busy }} />;
+const g = <View accessibilityValue={{ now: 1, ...spokenValue(why) }} />;
+const h = <View accessibilityValue={{ text: why ?? 'Ready' }} />;`;
+    expect(vanishingWords(source).map(hit => hit.split(':')[0])).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+    ]);
+  });
+
+  test('words that go away leave an empty text on Android, and no value on iOS', () => {
+    for (const [os, nothing] of [
+      ['ios', undefined],
+      ['android', { text: '' }],
+    ] as const) {
+      jest.replaceProperty(Platform, 'OS', os);
+      expect(spokenValue('Your primary node is away.')).toEqual({
+        text: 'Your primary node is away.',
+      });
+      for (const none of [undefined, null, false, ''] as const) {
+        expect(spokenValue(none)).toEqual(nothing);
+      }
+    }
   });
 });

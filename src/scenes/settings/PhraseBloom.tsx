@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { copy } from '../../design/copy';
 import { haptics } from '../../design/haptics';
+import { spokenValue } from '../../design/spoken';
 import { Bloom } from '../../glyphs/Bloom';
 import type { BloomEvent } from '../../glyphs/Bloom';
 import { RING, phraseBloom } from './motion';
@@ -81,11 +82,10 @@ export function PhraseBloom({
         min: 0,
         max: 2 * RING,
         now: count,
-        ...(count
-          ? {
-              text: ready ? words.wordsReady(count) : words.wordCount(count),
-            }
-          : {}),
+        ...spokenValue(
+          count > 0 &&
+            (ready ? words.wordsReady(count) : words.wordCount(count)),
+        ),
       }}
       style={styles.bloom}
     >

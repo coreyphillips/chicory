@@ -11,7 +11,9 @@ import { Linking, Platform } from 'react-native';
  *
  * Links that arrive before a wallet is open are dropped rather than queued.
  * Holding one across an unlock would mean acting on an intent from a moment the
- * user may not remember, and the sender can simply tap it again.
+ * user may not remember, and the sender can simply tap it again. A paired wallet
+ * keeps the newest (`usePaymentLinks`): it has no lock, and a link always finds
+ * it still to be read again.
  */
 const PAYMENT_SCHEME = /^(bitcoin|lightning):/i;
 const ANDROID_NFC_PREFIX = 'chicory-nfc:';
@@ -72,31 +74,58 @@ function echoesTap(request: string): boolean {
   return tapped.request === request.toLowerCase();
 }
 
+/** What a link asks to be paid, if anything, and whether a terminal sent it. */
+function readLink(url: string | null | undefined) {
+  const fromTerminal =
+    Platform.OS === 'android' && !!url?.startsWith(ANDROID_NFC_PREFIX);
+  const request = normalizePaymentLink(
+    fromTerminal ? url!.slice(ANDROID_NFC_PREFIX.length) : url,
+  );
+  return { request: echoesTap(request) ? '' : request, fromTerminal };
+}
+
+/**
+ * Hands the payment links that reach the app to `onRequest` while the wallet
+ * is `ready` for them, the one the app was launched with among them.
+ *
+ * With `keep`, the newest that comes while it is not ready is handed over once
+ * it is, for as long as this wallet is the one on the screen. It is then a link
+ * like any other, also when a terminal sent it: a tap may pay without a hold,
+ * and this one may be from a while ago.
+ */
 export function usePaymentLinks(
   ready: boolean,
   onRequest: (value: string, source?: 'tap') => void,
+  keep = false,
 ) {
   const ownMount = useRef(false);
   const activity = useContext(PaymentLaunchContext) ?? ownMount;
+  const kept = useRef('');
+  useEffect(() => {
+    if (ready || !keep) return;
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      kept.current = readLink(url).request || kept.current;
+    });
+    return () => subscription.remove();
+  }, [ready, keep]);
   useEffect(() => {
     if (!ready) return;
     let active = true;
     const handle = (url: string | null | undefined) => {
-      if (!active || !url) return;
-      const fromTerminal =
-        Platform.OS === 'android' && url.startsWith(ANDROID_NFC_PREFIX);
-      const request = normalizePaymentLink(
-        fromTerminal ? url.slice(ANDROID_NFC_PREFIX.length) : url,
-      );
-      if (!request || echoesTap(request)) return;
+      if (!active) return;
+      const { request, fromTerminal } = readLink(url);
+      if (!request) return;
       if (fromTerminal) onRequest(request, 'tap');
       else onRequest(request);
     };
     const consumed =
       activity.current || (Platform.OS !== 'android' && initialConsumed);
+    const waited = kept.current;
+    kept.current = '';
+    if (waited) onRequest(waited);
     // A new intent can arrive while Android is still returning the launch
     // URL. It takes precedence, even if both carry the same terminal tap.
-    let receivedLive = false;
+    let receivedLive = !!waited;
     const subscription = Linking.addEventListener('url', ({ url }) => {
       receivedLive = true;
       handle(url);

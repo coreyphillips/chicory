@@ -327,16 +327,14 @@ describe('a phone that opens on it', () => {
     await keep(inASwitch());
     await open();
     // Not taken yet: what the view says may have passed.
-    expect(heard.size).toBe(0);
+    await tapLink();
     await act(async () => {
       await jest.advanceTimersByTimeAsync(LINK_WAIT_MS - 1);
     });
-    expect(heard.size).toBe(0);
+    expect(scene()).toMatchObject({ name: 'home' });
     await act(async () => {
       await jest.advanceTimersByTimeAsync(1);
     });
-    expect(heard.size).toBe(1);
-    await tapLink();
     expect(scene()).toMatchObject({
       name: 'settings',
       row: 'unit',
@@ -360,10 +358,9 @@ describe('a phone that opens on it', () => {
               reply = resolve;
             });
       await open();
-      expect(heard.size).toBe(0);
-      await act(async () => reply({ ...now(), updatedAt: Date.now() }));
-      expect(heard.size).toBe(1);
       await tapLink();
+      expect(scene()).toMatchObject({ name: 'home' });
+      await act(async () => reply({ ...now(), updatedAt: Date.now() }));
       expect(scene()).toMatchObject({ name: 'send', prefill: 'lnbcrt1late' });
     },
   );
@@ -371,7 +368,6 @@ describe('a phone that opens on it', () => {
   test('says why at once on a phone that may only look', async () => {
     answer = serving(inASwitch(), false);
     await open();
-    expect(heard.size).toBe(1);
     await tapLink();
     expect(scene()).toMatchObject({
       name: 'settings',
@@ -388,17 +384,63 @@ describe('a phone that opens on it', () => {
     async (_name, holds) => {
       answer = serving(holds(), false);
       await open();
-      expect(heard.size).toBe(0);
+      await tapLink();
+      expect(scene()).toMatchObject({ name: 'home' });
       await act(async () => tree?.unmount());
 
       jest.useFakeTimers();
       answer = never;
       await keep(holds());
       await open();
+      await tapLink();
       await act(async () => {
         await jest.advanceTimersByTimeAsync(3 * LINK_WAIT_MS);
       });
-      expect(heard.size).toBe(0);
+      expect(scene()).toMatchObject({ name: 'home' });
+    },
+  );
+
+  const fails = (code: string, said: string) => () => {
+    throw Object.assign(new Error(said), { code });
+  };
+  const away = fails('CONTROLLER_OFFLINE', 'Cannot reach this Umbrel.');
+  const strange = fails('DEVICE_NOT_PAIRED', 'This phone is not paired.');
+  const says = () => visibleText(tree!).join(' ');
+  const nextRead = () =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+
+  test('says that it is not paired until the wallet answers well again', async () => {
+    jest.useFakeTimers();
+    answer = strange;
+    await open();
+    expect(says()).toContain('not paired');
+    // An Umbrel whose last phone is gone does not listen any more.
+    answer = away;
+    await nextRead();
+    expect(says()).toContain('not paired');
+    expect(says()).not.toContain('Cannot reach');
+    answer = serving(read(), true);
+    await nextRead();
+    expect(says()).not.toContain('not paired');
+    answer = away;
+    await nextRead();
+    expect(allText(tree!)).toContain('Umbrel offline');
+    expect(says()).not.toContain('not paired');
+  });
+
+  test.each([
+    ['is out of reach', away, 'Cannot reach'],
+    ['does not know this phone', strange, 'not paired'],
+  ])(
+    'gives the reason in Settings where the wallet %s, not that it checks',
+    async (_name, reply, reason) => {
+      answer = reply;
+      const page = await open();
+      await press(page, 'Settings');
+      expect(says()).toContain(reason);
+      expect(says()).not.toContain('Checking');
     },
   );
 
