@@ -59,6 +59,41 @@ it('accepts a pinned invitation, rejects payments, ambiguous invitations and exp
   }
   expect(() => parseControllerInvitation(qr, 2000)).toThrow('expired');
 });
+it('takes a code for a phone that knows units, and no version after it', () => {
+  const later = qr.replace('v=1', 'v=2');
+  expect(parseControllerInvitation(later, 1000)).toEqual(
+    parseControllerInvitation(qr, 1000),
+  );
+  expect(() => parseControllerInvitation(later, 2000)).toThrow('expired');
+  for (const version of ['', 'v=&', 'v=0&', 'v=02&', 'v=3&', 'v=1&v=2&']) {
+    expect(() =>
+      parseControllerInvitation(qr.replace('v=1&', version), 1000),
+    ).toThrow('Scan the pairing QR');
+  }
+});
+it('says in every request that it knows units', async () => {
+  const asked = [
+    { op: 'claim', invite: 'x', label: 'Phone' },
+    { op: 'status', walletId: 'pocket', network: 'regtest' },
+    { op: 'wallet', walletId: 'pocket', action: 'snapshot', args: [] },
+    { op: 'wallet', walletId: 'pocket', action: 'send', args: [{ id: 'r' }] },
+    { op: 'notifications', subscription: null },
+    { op: 'forget' },
+    // Not for a caller to say otherwise.
+    { op: 'status', units: 0 },
+  ];
+  for (const payload of asked) {
+    const native = peer({ ok: true, result: {} });
+    const session = createControllerTransport(target, native);
+    await session.request(payload);
+    const raw = Buffer.from(native.write.mock.calls[0][1], 'base64');
+    expect(JSON.parse(raw.slice(4).toString())).toEqual({
+      ...payload,
+      units: 1,
+    });
+    await session.close();
+  }
+});
 it('handles fragmented native reads and sends a single framed wallet command', async () => {
   const native = peer({ ok: true, result: { name: 'Wallet' } });
   const session = createControllerTransport(target, native);
@@ -66,7 +101,7 @@ it('handles fragmented native reads and sends a single framed wallet command', a
   await expect(session.request(req)).resolves.toEqual({ name: 'Wallet' });
   const raw = Buffer.from(native.write.mock.calls[0][1], 'base64');
   expect(raw.readUInt32BE(0)).toBe(raw.length - 4);
-  expect(JSON.parse(raw.slice(4).toString())).toEqual(req);
+  expect(JSON.parse(raw.slice(4).toString())).toEqual({ ...req, units: 1 });
   expect(native.connectController).toHaveBeenCalledTimes(1);
   expect(native.closeConnection).toHaveBeenCalledTimes(1);
   await session.close();
