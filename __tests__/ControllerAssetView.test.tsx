@@ -400,6 +400,50 @@ describe('a phone that opens on it', () => {
     },
   );
 
+  const fails = (code: string, said: string) => () => {
+    throw Object.assign(new Error(said), { code });
+  };
+  const away = fails('CONTROLLER_OFFLINE', 'Cannot reach this Umbrel.');
+  const strange = fails('DEVICE_NOT_PAIRED', 'This phone is not paired.');
+  const says = () => visibleText(tree!).join(' ');
+  const nextRead = () =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+
+  test('says that it is not paired until the wallet answers well again', async () => {
+    jest.useFakeTimers();
+    answer = strange;
+    await open();
+    expect(says()).toContain('not paired');
+    // An Umbrel whose last phone is gone does not listen any more.
+    answer = away;
+    await nextRead();
+    expect(says()).toContain('not paired');
+    expect(says()).not.toContain('Cannot reach');
+    answer = serving(read(), true);
+    await nextRead();
+    expect(says()).not.toContain('not paired');
+    answer = away;
+    await nextRead();
+    expect(allText(tree!)).toContain('Umbrel offline');
+    expect(says()).not.toContain('not paired');
+  });
+
+  test.each([
+    ['is out of reach', away, 'Cannot reach'],
+    ['does not know this phone', strange, 'not paired'],
+  ])(
+    'gives the reason in Settings where the wallet %s, not that it checks',
+    async (_name, reply, reason) => {
+      answer = reply;
+      const page = await open();
+      await press(page, 'Settings');
+      expect(says()).toContain(reason);
+      expect(says()).not.toContain('Checking');
+    },
+  );
+
   test.each<[string, () => WalletSnapshot, boolean, string]>([
     [
       'an asset, without the right to spend',

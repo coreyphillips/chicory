@@ -136,6 +136,8 @@ function RemoteCanvas({
   const [resuming, setResuming] = useState(true);
   const stale = useStale(lastRead);
   const cacheBlocked = useRef(false);
+  /** The wallet said that it does not know this phone, and nothing since. */
+  const refused = useRef(false);
   const restored = useRef(false);
   const removing = useRef(false);
   const live =
@@ -210,6 +212,7 @@ function RemoteCanvas({
           );
         if (!grant.permissions?.spend) spend.current = false;
         setStatus(grant);
+        refused.current = false;
         // Measure the live request on the phone so host clock skew cannot disable it.
         const requestedAt = Date.now();
         const next = await client.snapshot(abort.signal);
@@ -222,20 +225,22 @@ function RemoteCanvas({
       } catch (e) {
         if (!current || removing.current) return;
         spend.current = false;
-        if (
-          [
-            'DEVICE_NOT_PAIRED',
-            'WALLET_SCOPE_MISMATCH',
-            'SCOPE_MISMATCH',
-          ].includes((e as { code?: string })?.code || '')
-        ) {
+        const refusal = [
+          'DEVICE_NOT_PAIRED',
+          'WALLET_SCOPE_MISMATCH',
+          'SCOPE_MISMATCH',
+        ].includes((e as { code?: string })?.code || '');
+        if (refusal) {
+          refused.current = true;
           cacheBlocked.current = true;
           clearControllerSnapshot(profile).catch(() => {});
           setLastRead(undefined);
           setStatus(undefined);
           setSnapshot(undefined);
         }
-        setError(problem(e));
+        // An Umbrel stops listening when its last phone is gone, so the reason
+        // it gave stands over one that it cannot be reached.
+        if (refusal || !refused.current) setError(problem(e));
       } finally {
         if (current) {
           setRefreshing(false);
@@ -417,6 +422,7 @@ function RemoteCanvas({
       }
       switching={switching}
       canSpend={status?.permissions?.spend}
+      problem={status ? undefined : error}
       available={status?.state === 'approved' ? !!available : undefined}
       supportsDetails={status?.notifications?.receiptDetails === true}
       alerts={alerts}

@@ -66,6 +66,7 @@ export function ControllerPreferences({
   wallet,
   switching,
   canSpend,
+  problem,
   available,
   supportsDetails,
   alerts,
@@ -78,6 +79,8 @@ export function ControllerPreferences({
   /** Its switch between bitcoin and an asset, where it can hold one. */
   switching?: Switching;
   canSpend?: boolean;
+  /** Why the wallet has not said what this phone may do, once that is known. */
+  problem?: string;
   available?: boolean;
   supportsDetails: boolean;
   alerts: ReturnType<typeof useControllerReceiptAlerts>;
@@ -97,7 +100,7 @@ export function ControllerPreferences({
             label="Phone access"
             value={
               canSpend === undefined
-                ? 'Checking access…'
+                ? problem || 'Checking access…'
                 : canSpend
                 ? 'Send and receive'
                 : wallet && isShut(wallet.snapshot)
@@ -138,7 +141,7 @@ export function ControllerPreferences({
         ) : (
           <Note>
             {available === undefined
-              ? 'Checking notification support on Umbrel…'
+              ? problem || 'Checking notification support on Umbrel…'
               : android
               ? 'In Chicory on Umbrel, open Settings, then Paired phones to set up Android payment notifications.'
               : 'Configure an iPhone notification provider on Umbrel to receive payment alerts.'}
