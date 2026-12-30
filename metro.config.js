@@ -14,10 +14,25 @@ const siblings = [
     .filter(Boolean),
 ].filter(dir => fs.existsSync(dir));
 
+const prebuiltEngine = path.resolve(
+  __dirname,
+  'node_modules/@beignet/portable-engine/dist/portable.cjs',
+);
+
 const config = {
   watchFolders: siblings,
+  transformerPath: require.resolve('./scripts/metro-transformer.cjs'),
   resolver: {
     nodeModulesPaths: [path.resolve(__dirname, 'node_modules')],
+    resolveRequest: (context, moduleName, platform) => {
+      // Load the pre-built CommonJS bundle directly when installed from
+      // node_modules so scripts/metro-transformer.cjs can wrap it without
+      // running Babel AST transforms over 10.8 MB of esbuild output.
+      if (moduleName === '@beignet/portable-engine' && fs.existsSync(prebuiltEngine)) {
+        return { filePath: prebuiltEngine, type: 'sourceFile' };
+      }
+      return context.resolveRequest(context, moduleName, platform);
+    },
   },
 };
 module.exports = mergeConfig(getDefaultConfig(__dirname), config);

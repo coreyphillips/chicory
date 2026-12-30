@@ -29,7 +29,7 @@ The window ends when the first of these happens:
 - 165 seconds have passed. Android allows a short service about three minutes. The native half stops at 170 seconds in case JavaScript did not;
 - the wallet is closed, or the app is swiped away.
 
-Leaving with the back button opens a window too, when Chicory was opened from its icon. Opened by another app through a payment link, back closes the app, and no window opens; Home and the app switcher work either way.
+Leaving with the back button opens a window too, when Chicory was opened from its icon. The [payment sheet](PAYMENT-SHEET.md) a link opens over another app gets one too, if it is left with a payment on its way.
 
 It is never restarted by itself. Coming back to the app and leaving again opens a new one if there is still something to wait for.
 

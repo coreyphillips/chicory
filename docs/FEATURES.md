@@ -11,7 +11,7 @@ What Chicory does, in detail. The [README](../README.md) has the short version.
   - It pays the first endpoint it can use, a `btc-lightning-bolt11` invoice or else an address for the wallet's network, through the usual review and hold.
   - Payment Lists are not signed, so the payee's homeserver decides what is listed, and the review says so.
   - A lookup shows your IP address and the pubky to the PKARR relays and that homeserver. It only reads public data and writes nothing.
-- **Payment links.** Tapping a `bitcoin:` or `lightning:` link in another app opens Send with the request filled in. A link can only fill in the form, never prepare or send a payment, and a link that arrives with no wallet open is dropped.
+- **Payment links.** On Android, tapping a `bitcoin:` or `lightning:` link in a browser or another app slides Chicory up over it to review and pay, then returns you to it. On an iPhone, which lets no app draw over another, it opens Send with the request filled in. A link never sends a payment: that waits for your hold. [The payment sheet](PAYMENT-SHEET.md) has the details.
 - **Tap a payment terminal.** A terminal's tap opens Send for your review and hold.
   - To let Auto-pay cover taps too, turn on **Settings > This phone > Auto-pay > Include tap-to-pay**.
   - On Android an unlocked phone takes a tap from any screen, and the open payment scanner listens for one, with or without a camera, marked by a `contactless` glyph above its controls.

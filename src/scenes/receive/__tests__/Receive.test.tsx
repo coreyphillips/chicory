@@ -1144,6 +1144,19 @@ describe('the request', () => {
     await act(async () => soon.unmount());
   });
 
+  test('shows direct funding only for a request that carries the extension', async () => {
+    const request = requestOf({ uri: 'bitcoin:bc1qtest?amount=0.001&bgnq=abc_123-xyz' });
+    const tree = await screen(
+      clientOf({ receive: jest.fn().mockResolvedValue(request) }),
+    );
+    await toRequest(tree);
+    expect(
+      tree.root.findAllByProps({ accessibilityLabel: copy.receive.withFunding })
+        .length,
+    ).toBeGreaterThan(0);
+    await act(async () => tree.unmount());
+  });
+
   test('holds how it can be paid in a place a finger can hold, as text', async () => {
     // It was a 48 by 18 element, under the 48pt target (P10, 39-c3-request).
     const tree = await screen(clientOf());

@@ -14,6 +14,7 @@ A Bitcoin wallet for Android and iOS that puts Lightning first. Chicory opens yo
 There is one balance, with Send, Receive and Activity. Scan a code, see the amount and the most it can cost, then hold to send. Receive shows what receiving will cost first, then one code that takes both Lightning and on-chain payments.
 
 - **Pay anything you can scan or paste.** Lightning invoices, Bitcoin addresses and BIP 21 requests, from the camera, a screenshot, the clipboard, or a `bitcoin:` or `lightning:` link.
+- **Pay without leaving the browser.** On Android, a payment link slides Chicory up over the page to review and pay. See [The payment sheet](docs/PAYMENT-SHEET.md).
 - **Pay a pubky**, by looking up its owner's public payment list.
 - **Tap to pay.** Take a payment terminal's tap, and on Android present your own request over NFC for another phone to read. See [Tap to pay](docs/TAP-TO-PAY.md).
 - **Auto-pay**, if you turn it on, for invoices scanned with the camera, up to a limit you set. Everything else waits for your review and hold.
@@ -113,7 +114,7 @@ Checks: `npm run typecheck`, `npm run lint` and `npm test -- --runInBand`. A rel
 - [Features](docs/FEATURES.md): everything the app does, in detail.
 - [Architecture](docs/ARCHITECTURE.md): the engine on the phone, networks and servers, storage, wallet setup and primary nodes.
 - [Development](docs/DEVELOPMENT.md): building, signing, testing, the state gallery and the reproducible build.
-- [Payments while the app is away](docs/BACKGROUND-PAYMENTS.md), [Tap to pay](docs/TAP-TO-PAY.md), [Iroh links](docs/IROH.md), [Porch links](docs/PORCH.md) and [Offline receiving](docs/OFFLINE-RECEIVE.md).
+- [Payments while the app is away](docs/BACKGROUND-PAYMENTS.md), [The payment sheet](docs/PAYMENT-SHEET.md), [Tap to pay](docs/TAP-TO-PAY.md), [Iroh links](docs/IROH.md), [Porch links](docs/PORCH.md) and [Offline receiving](docs/OFFLINE-RECEIVE.md).
 - [REDESIGN.md](REDESIGN.md): the product rules and the design, from layout to motion.
 - Validation records: [send max](docs/SEND-MAX-VALIDATION.md), [offline receiving](docs/FFOR-VALIDATION.md), and [earlier releases](docs/VERIFICATION-HISTORY.md).
 

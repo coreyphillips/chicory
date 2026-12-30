@@ -17,6 +17,7 @@ sh scripts/build-tor-android.sh arm64-v8a
 # Desktop's default 8 GB, where the JavaScript bundle's workers and the native
 # compiles otherwise run out of memory together. None of this changes the APK.
 cpus="${CHICORY_GRADLE_CPUS:-2}"
+export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
 cd android
 taskset -c "0-$((cpus - 1))" ./gradlew --no-daemon --no-build-cache \
   --no-watch-fs --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process \

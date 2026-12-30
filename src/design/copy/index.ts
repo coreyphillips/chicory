@@ -7,6 +7,7 @@ import { scan } from './scan';
 import { keypad, send } from './send';
 import { settings } from './settings';
 import { amount, notice, scene } from './shared';
+import { sheet } from './sheet';
 
 /**
  * Every word the app says without showing it (REDESIGN.md 9).
@@ -39,5 +40,6 @@ export const copy = {
   scan,
   phase,
   settings,
+  sheet,
   notice,
 };

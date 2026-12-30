@@ -1,5 +1,6 @@
 import type {
   Activity,
+  FundingHold,
   ReceiveRequest,
   ReceiveRequestDetails,
   ReceiveStatus,
@@ -89,9 +90,9 @@ export function feeGlyph({
   return 'bolt';
 }
 
-/** How a request can be paid: over Lightning, and on chain unless not. */
+/** Only show direct funding when the shared URI carries the offer. */
 export function requestRails(
-  request: Pick<ReceiveRequestDetails, 'address' | 'bitcoinTracking'> & {
+  request: Pick<ReceiveRequestDetails, 'address' | 'bitcoinTracking' | 'uri'> & {
     legacy?: boolean;
   },
 ): GlyphName[] {
@@ -99,7 +100,17 @@ export function requestRails(
     !request.legacy &&
     !!request.address &&
     request.bitcoinTracking !== 'lightning-only';
-  return chain ? ['bolt', 'chain'] : ['bolt'];
+  if (!chain) return ['bolt'];
+  return /[?&]bgnq=[A-Za-z0-9_-]+(?:&|$)/i.test(request.uri)
+    ? ['bolt', 'chain', 'fund']
+    : ['bolt', 'chain'];
+}
+
+export function requestRailLabel(rails: GlyphName[]): string {
+  if (rails.includes('fund')) return copy.receive.withFunding;
+  return rails.includes('chain')
+    ? copy.receive.unified
+    : copy.receive.lightningOnly;
 }
 
 /** When a request made at `createdAt` starts to count as running out. */
@@ -197,6 +208,8 @@ export interface Refused {
   code?: string;
   /** The amount was refused: it turns radish, and the way on waits for another. */
   amount?: boolean;
+  /** What a channel was at the time, on hold or being checked (`refusalLook`). */
+  hold?: FundingHold['state'];
 }
 
 /** The provider's cap on one receive, in the engine's words. */
@@ -231,18 +244,29 @@ export function receiveRefusal(
 /**
  * How Receive shows a refusal (REDESIGN.md 6, Engine errors). The primary
  * node away is a honey unplug, felt as a warning and never shaken: nothing
- * asked for was wrong, and it passes once the node is back. Anything
- * unmapped is a radish bang, felt as an error, and shakes the control that
- * asked.
+ * asked for was wrong, and it passes once the node is back. So is a request
+ * that nobody could pay while a channel is on hold or being checked (`hold`),
+ * with the glyph Home shows that with. Anything unmapped is a radish bang,
+ * felt as an error, and shakes the control that asked.
  */
 export interface RefusalLook {
   tone: 'honey' | 'radish';
-  glyph: 'unplug' | 'bang';
+  glyph: 'unplug' | 'onHold' | 'checking' | 'bang';
   haptic: 'warning' | 'error';
   shake: boolean;
 }
 
-export function refusalLook(code: string | undefined): RefusalLook {
+export function refusalLook(
+  code: string | undefined,
+  hold?: FundingHold['state'],
+): RefusalLook {
+  if (code === 'RECEIVE_UNAVAILABLE' && hold)
+    return {
+      tone: 'honey',
+      glyph: hold === 'checking' ? 'checking' : 'onHold',
+      haptic: 'warning',
+      shake: false,
+    };
   // Every primary away, or none able to take the receive, is the same
   // passing state as the one primary away.
   return code === 'PRIMARY_DOWN' || code === 'NO_PRIMARY_AVAILABLE'

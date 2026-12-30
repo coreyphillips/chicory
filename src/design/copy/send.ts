@@ -26,6 +26,8 @@ export const send = {
   // cannot be paid, or there is no amount yet.
   reviewWaits: 'Paste or scan a payment request first.',
   reviewRefused: 'This request cannot be paid. Paste or scan another.',
+  /** In the payment sheet, which has nowhere to paste or scan another. */
+  refusedHere: 'This request cannot be paid.',
   amountWaits: 'Enter an amount first.',
   // A pubky entered in place of a request: its public Payment List is
   // looked up, and one endpoint from it is paid. The list is not signed, so

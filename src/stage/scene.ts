@@ -43,8 +43,8 @@ export type Scene =
   | { name: 'receive'; key: number }
   | {
       name: 'settings';
-      /** The row it opens on, for whoever is led there to read about it. */
-      row?: 'unit';
+      /** The row it opens on, for whoever is led to one. */
+      row?: 'channelRecovery' | 'unit';
       /** It is shown in place of a payment that cannot be made (`closed`). */
       refused?: true;
       key: number;

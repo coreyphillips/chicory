@@ -46,6 +46,7 @@ import { rowBack } from '../scenes/home/motion';
 import { StatusRow } from '../scenes/home/StatusRow';
 import { anyPrimaryConnected, isTestNetwork } from '../scenes/home/visual';
 import { ReceiveScene } from '../scenes/receive/ReceiveScene';
+import { channelsWaiting } from '../scenes/send/model';
 import { SendScene } from '../scenes/send/SendScene';
 import { SettingsLayer } from '../scenes/settings/SettingsLayer';
 import { markBoot } from '../services/perf';
@@ -327,10 +328,14 @@ export function Canvas({
   // old while the app was away waits for its first read the same way.
   const coming = session.connecting || !!session.resuming;
   const opening = useOpening(stale, coming);
+  // A wallet that holds an asset, or that switches, can neither send nor
+  // receive (`closedBy`), and no channel of it is waited for.
+  const closed = closedBy(snapshot) !== null;
   // Counted here too, for as long as the wallet is drawn, so a Send opened
   // now knows a primary that has been away a while from one just gone.
   const primaryExpected = usePrimaryExpected(
-    anyPrimaryConnected(snapshot),
+    anyPrimaryConnected(snapshot) &&
+      (closed || !channelsWaiting(snapshot.balance, snapshot.fundingHold)),
     coming,
   );
   const region: RegionProps = {
@@ -345,10 +350,8 @@ export function Canvas({
     arrived,
   };
 
-  // A wallet that holds an asset, or that switches, can neither send nor
-  // receive (`closedBy`). The stage hears of it before anything else acts on
-  // this read, a payment link that waited for it among them.
-  const closed = closedBy(snapshot) !== null;
+  // The stage hears that the wallet is closed for payments before anything else
+  // acts on this read, a payment link that waited for it among them.
   useLayoutEffect(() => {
     if (state.closed !== closed) dispatch({ type: 'close', closed });
   }, [state.closed, closed, dispatch]);
@@ -379,7 +382,7 @@ export function Canvas({
     () => canvasLayout({ scene, stack, overlay }),
     [scene, stack, overlay],
   );
-  const { panes, blocking } = usePaneMotion(height, layout);
+  const { panes, blocking } = usePaneMotion(height, layout, !!snapshot.fundingHold);
 
   // The hand-over from the action circle that opens Send or Receive to the
   // scene's own control (REDESIGN.md 7, T1 and T2; `panes/Launch`): the
@@ -776,7 +779,11 @@ export function Canvas({
                         primaries={settingsLeaving ? nowhere : primaries}
                         scene="settings"
                       >
-                        <SettingsLayer {...region} at={drawnSettings} />
+                        <SettingsLayer
+                          {...region}
+                          row={drawnSettings.row}
+                          refused={drawnSettings.refused}
+                        />
                       </PrimaryFor>
                     </EdgeBack>
                     <Reanimated.View

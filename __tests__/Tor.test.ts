@@ -582,6 +582,269 @@ describe('opening a device wallet', () => {
     },
   );
 
+  test('a peer disconnect while in front redials promptly instead of waiting for the interval', async () => {
+    jest.useFakeTimers();
+    const { AppState } = require('react-native');
+    const originalState = AppState.currentState;
+    AppState.currentState = 'active';
+    mockRuntime.redialPrimaries.mockClear();
+    const { createPortableRuntime } = require('@beignet/portable-engine');
+    const seen = jest.fn();
+    let engineDiagnostic:
+      | ((event: { phase: string; message: string }) => void)
+      | undefined;
+    jest
+      .mocked(createPortableRuntime)
+      .mockImplementationOnce(async (opts: { onDiagnostic?: typeof engineDiagnostic }) => {
+        engineDiagnostic = opts.onDiagnostic;
+        return mockRuntime;
+      });
+    try {
+      const client = await openDeviceWallet(
+        profile({ host: '127.0.0.1', port: 60001, tls: false }),
+        seen,
+      );
+      engineDiagnostic?.({
+        phase: 'peer:disconnect',
+        message: '02'.repeat(33) + ' closed by us: Pong timeout',
+      });
+      expect(seen).toHaveBeenCalledTimes(1);
+      expect(mockRuntime.redialPrimaries).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(500);
+      expect(mockRuntime.redialPrimaries).toHaveBeenCalledTimes(1);
+      await client.close();
+    } finally {
+      AppState.currentState = originalState;
+      jest.useRealTimers();
+    }
+  });
+
+  describe('waiting for boot rapid gossip sync on mainnet', () => {
+    const mainnetProfile = () => ({
+      ...profile({ host: '127.0.0.1', port: 50002, tls: true }),
+      network: 'mainnet' as const,
+    });
+    const ESTIMATE = '/wallets/w1/api/payment/estimate';
+    const GRAPH_INFO = '/wallets/w1/api/graph/info';
+
+    test('mainnet route-finding waits for gossip-synced before pricing', async () => {
+      jest.useFakeTimers();
+      const { createPortableRuntime } = require('@beignet/portable-engine');
+      let engineDiagnostic:
+        | ((event: { phase: string; message: string }) => void)
+        | undefined;
+      jest
+        .mocked(createPortableRuntime)
+        .mockImplementationOnce(
+          async (opts: { onDiagnostic?: typeof engineDiagnostic }) => {
+            engineDiagnostic = opts.onDiagnostic;
+            return mockRuntime;
+          },
+        );
+      mockRuntime.request.mockImplementation(async (req: { path: string }) => {
+        if (req.path === GRAPH_INFO) return { nodeCount: 100, channelCount: 200 };
+        if (req.path === ESTIMATE) return { estimatedFeeSats: 5 };
+        return {};
+      });
+      try {
+        const client = await openDeviceWallet(mainnetProfile());
+        opened.push(client);
+        engineDiagnostic?.({ phase: 'engine-perf', message: 'create 900ms' });
+        engineDiagnostic?.({
+          phase: 'engine-perf',
+          message: 'restore-graph 5000ms channels 7838 nodes 4814',
+        });
+
+        let resolved = false;
+        const estimate = (client as any)._runtime
+          .request({
+            method: 'POST',
+            path: ESTIMATE,
+            body: { bolt11: 'lnbc100n1test' },
+          })
+          .then((value: unknown) => {
+            resolved = true;
+            return value;
+          });
+
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(resolved).toBe(false);
+        expect(
+          mockRuntime.request.mock.calls.map(([req]) => req.path),
+        ).not.toContain(ESTIMATE);
+
+        engineDiagnostic?.({
+          phase: 'engine-perf',
+          message:
+            'gossip-synced download 500ms apply 3200ms busy 650ms slices 78 channels 21151',
+        });
+        expect(await estimate).toEqual({ estimatedFeeSats: 5 });
+        expect(resolved).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('mainnet route-finding does not wait when graph info already has lastSyncAt', async () => {
+      jest.useFakeTimers();
+      const { createPortableRuntime } = require('@beignet/portable-engine');
+      let engineDiagnostic:
+        | ((event: { phase: string; message: string }) => void)
+        | undefined;
+      jest
+        .mocked(createPortableRuntime)
+        .mockImplementationOnce(
+          async (opts: { onDiagnostic?: typeof engineDiagnostic }) => {
+            engineDiagnostic = opts.onDiagnostic;
+            return mockRuntime;
+          },
+        );
+      mockRuntime.request.mockImplementation(async (req: { path: string }) => {
+        if (req.path === GRAPH_INFO)
+          return { nodeCount: 9000, channelCount: 21151, lastSyncAt: Date.now() };
+        if (req.path === ESTIMATE) return { estimatedFeeSats: 3 };
+        return {};
+      });
+      try {
+        const client = await openDeviceWallet(mainnetProfile());
+        opened.push(client);
+        engineDiagnostic?.({ phase: 'engine-perf', message: 'create 900ms' });
+
+        const result = await (client as any)._runtime.request({
+          method: 'POST',
+          path: ESTIMATE,
+          body: { bolt11: 'lnbc100n1test' },
+        });
+        expect(result).toEqual({ estimatedFeeSats: 3 });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('mainnet route-finding falls back after the post-restore deadline if RGS never finishes', async () => {
+      jest.useFakeTimers();
+      const { createPortableRuntime } = require('@beignet/portable-engine');
+      const seen = jest.fn();
+      let engineDiagnostic:
+        | ((event: { phase: string; message: string }) => void)
+        | undefined;
+      jest
+        .mocked(createPortableRuntime)
+        .mockImplementationOnce(
+          async (opts: { onDiagnostic?: typeof engineDiagnostic }) => {
+            engineDiagnostic = opts.onDiagnostic;
+            return mockRuntime;
+          },
+        );
+      mockRuntime.request.mockImplementation(async (req: { path: string }) => {
+        if (req.path === GRAPH_INFO) return { nodeCount: 100, channelCount: 200 };
+        if (req.path === ESTIMATE) return { estimatedFeeSats: 9 };
+        return {};
+      });
+      try {
+        const client = await openDeviceWallet(mainnetProfile(), seen);
+        opened.push(client);
+        engineDiagnostic?.({ phase: 'engine-perf', message: 'create 900ms' });
+        engineDiagnostic?.({
+          phase: 'engine-perf',
+          message: 'restore-graph 5000ms channels 7838 nodes 4814',
+        });
+
+        const estimate = (client as any)._runtime.request({
+          method: 'POST',
+          path: ESTIMATE,
+          body: { bolt11: 'lnbc100n1test' },
+        });
+        await jest.advanceTimersByTimeAsync(11999);
+        expect(
+          mockRuntime.request.mock.calls.map(([req]) => req.path),
+        ).not.toContain(ESTIMATE);
+
+        await jest.advanceTimersByTimeAsync(1);
+        expect(await estimate).toEqual({ estimatedFeeSats: 9 });
+        expect(seen).toHaveBeenCalledWith(
+          expect.objectContaining({ phase: 'gossip' }),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('closing while waiting for boot RGS rejects without sending to the engine', async () => {
+      jest.useFakeTimers();
+      const { createPortableRuntime } = require('@beignet/portable-engine');
+      let engineDiagnostic:
+        | ((event: { phase: string; message: string }) => void)
+        | undefined;
+      jest
+        .mocked(createPortableRuntime)
+        .mockImplementationOnce(
+          async (opts: { onDiagnostic?: typeof engineDiagnostic }) => {
+            engineDiagnostic = opts.onDiagnostic;
+            return mockRuntime;
+          },
+        );
+      mockRuntime.request.mockImplementation(async (req: { path: string }) => {
+        if (req.path === GRAPH_INFO) return { nodeCount: 100, channelCount: 200 };
+        return {};
+      });
+      try {
+        const client = await openDeviceWallet(mainnetProfile());
+        engineDiagnostic?.({ phase: 'engine-perf', message: 'create 900ms' });
+        const pending = (client as any)._runtime
+          .request({
+            method: 'POST',
+            path: ESTIMATE,
+            body: { bolt11: 'lnbc100n1test' },
+          })
+          .then(
+            () => 'ok',
+            (error: Error) => error.message,
+          );
+        await jest.advanceTimersByTimeAsync(10);
+        await client.close();
+        expect(await pending).toBe(
+          'The wallet closed before the payment could be prepared.',
+        );
+        expect(
+          mockRuntime.request.mock.calls.map(([req]) => req.path),
+        ).not.toContain(ESTIMATE);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('non-mainnet networks do not wait for boot RGS', async () => {
+      const { createPortableRuntime } = require('@beignet/portable-engine');
+      let engineDiagnostic:
+        | ((event: { phase: string; message: string }) => void)
+        | undefined;
+      jest
+        .mocked(createPortableRuntime)
+        .mockImplementationOnce(
+          async (opts: { onDiagnostic?: typeof engineDiagnostic }) => {
+            engineDiagnostic = opts.onDiagnostic;
+            return mockRuntime;
+          },
+        );
+      mockRuntime.request.mockResolvedValue({ estimatedFeeSats: 2 });
+      const client = await openDeviceWallet(
+        profile({ host: '127.0.0.1', port: 60001, tls: false }),
+      );
+      opened.push(client);
+      engineDiagnostic?.({ phase: 'engine-perf', message: 'create 900ms' });
+      const result = await (client as any)._runtime.request({
+        method: 'POST',
+        path: ESTIMATE,
+        body: { bolt11: 'lnbcrt100n1test' },
+      });
+      expect(result).toEqual({ estimatedFeeSats: 2 });
+      expect(
+        mockRuntime.request.mock.calls.map(([req]) => req.path),
+      ).toEqual([ESTIMATE]);
+    });
+  });
+
   test('an onion Electrum server waits for Tor before the chain check runs', async () => {
     await openDeviceWallet(profile({ host: ONION, port: 50001, tls: false }));
     expect(RnTor.startTorIfNotRunning).toHaveBeenCalledTimes(1);

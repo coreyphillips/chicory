@@ -8,4 +8,14 @@
         <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/brandBackground</item>
     </style>
 
+    <!-- The payment sheet: nothing of its own behind the panel, so the app the link was tapped in
+         shows, and no movement but the panel's (PaymentSheetView). -->
+    <style name="PaymentSheetTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
 </resources>

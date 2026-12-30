@@ -116,6 +116,8 @@ export interface OdometerProps {
    * of an asset in any variant.
    */
   room?: number;
+  /** Cap on the hero font size when Home contracts for a short window. */
+  maxHeroSize?: number;
   /**
    * How long a roll takes, in place of `rollDuration` of the change: for a
    * count whose length is set by what it belongs to, as the received
@@ -1218,6 +1220,7 @@ export function Odometer({
   color = palette.cream,
   sign = null,
   room,
+  maxHeroSize,
   duration,
   countUp,
   scaled,
@@ -1391,14 +1394,19 @@ export function Odometer({
     (signed ? 1 : 0) +
     prefix.length * SYMBOL_SCALE;
   const measured = room !== undefined;
-  const fitted = heroSize(figures, marks, suffix, page, scale);
+  const cap =
+    variant === 'hero' && maxHeroSize
+      ? steppedTo(variant, Math.min(own.fontSize ?? maxHeroSize, maxHeroSize))
+      : own;
+  const rawFitted = heroSize(figures, marks, suffix, page, scale);
+  const fitted = maxHeroSize ? Math.min(rawFitted, maxHeroSize) : rawFitted;
   // An asset's steps down in every variant, and its name with it.
   const fit = asset
     ? fitUnits(
         dots ? MASK : `${signed ?? ''}${span || UNKNOWN}`,
         dots ? null : asset.unit,
         {
-          figure: own.fontSize ?? 0,
+          figure: cap.fontSize ?? 0,
           unit: UNIT_SIZE,
           room: page,
           scale,
@@ -1522,7 +1530,7 @@ export function Odometer({
   // an asset's amount in any variant.
   const box =
     variant === 'hero' || asset
-      ? { minHeight: cellHeight(own.lineHeight ?? 0, scale, PixelRatio.get()) }
+      ? { minHeight: cellHeight(cap.lineHeight ?? 0, scale, PixelRatio.get()) }
       : null;
   return (
     <View

@@ -53,6 +53,8 @@ export interface StageActions {
   openDetail: (item: Activity, rect?: Rect) => void;
   openActivity: (fling?: Fling) => void;
   openSettings: () => void;
+  /** Settings with Channel recovery open, where a channel on hold is dealt with. */
+  openHold: () => void;
   /** Settings on the row that says what the wallet holds, and what it cannot do. */
   openUnit: () => void;
   openCreate: (restoring: boolean) => void;
@@ -331,6 +333,11 @@ export function useStageStore(): StageStore {
       openActivity: fling =>
         tap({ type: 'open', scene: { name: 'activity' } }, speed(fling)),
       openSettings: () => tap({ type: 'open', scene: { name: 'settings' } }),
+      openHold: () =>
+        tap({
+          type: 'open',
+          scene: { name: 'settings', row: 'channelRecovery' },
+        }),
       openUnit: () =>
         tap({ type: 'open', scene: { name: 'settings', row: 'unit' } }),
       openCreate: restoring =>

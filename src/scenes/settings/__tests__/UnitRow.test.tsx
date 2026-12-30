@@ -11,7 +11,6 @@ import type { WalletAdapter } from '../../../services/wallet';
 import type { CanvasSession, CanvasView } from '../../../stage/Canvas';
 import { PrimaryFor } from '../../../stage/panes/Primary';
 import type { Primaries } from '../../../stage/panes/Primary';
-import type { Scene } from '../../../stage/scene';
 import { StageProvider, useStageStore } from '../../../stage/StageContext';
 import {
   assetUnitOf,
@@ -87,11 +86,14 @@ function OnStage({ children }: PropsWithChildren) {
   );
 }
 
-type Asked = Extract<Scene, { name: 'settings' }>;
+type Asked = Pick<
+  React.ComponentProps<typeof SettingsLayer>,
+  'row' | 'refused'
+>;
 
 const settings = (
   snapshot: WalletSnapshot,
-  { hidden = false, at }: { hidden?: boolean; at?: Asked } = {},
+  { hidden = false, ...asked }: { hidden?: boolean } & Asked = {},
   primaries: Primaries = new Map(),
 ) =>
   mount(
@@ -105,7 +107,7 @@ const settings = (
           stale={false}
           backup={null}
           arrived={0}
-          at={at}
+          {...asked}
         />
       </PrimaryFor>
     </OnStage>,
@@ -319,12 +321,6 @@ test('for an asset wallet the page reads no sats, and offers no more than it can
 });
 
 describe('being led to it', () => {
-  const at = (over: Partial<Asked> = {}): Asked => ({
-    name: 'settings',
-    row: 'unit',
-    key: 4,
-    ...over,
-  });
   const landing = (primaries: Primaries) =>
     primaries.get('settings')!.current as unknown as ReactTestInstance;
 
@@ -332,7 +328,7 @@ describe('being led to it', () => {
     const primaries: Primaries = new Map();
     const warned = jest.spyOn(haptics, 'warning');
     warned.mockClear();
-    const refused = { at: at({ refused: true }) };
+    const refused: Asked = { row: 'unit', refused: true };
     const tree = await settings(inAssetOf(), refused, primaries);
     expect(find(tree, words.heading)!.props.accessibilityState).toMatchObject({
       expanded: true,
@@ -347,7 +343,7 @@ describe('being led to it', () => {
   test('is no refusal when it was asked for', async () => {
     const warned = jest.spyOn(haptics, 'warning');
     warned.mockClear();
-    const tree = await settings(switching('confirming'), { at: at() });
+    const tree = await settings(switching('confirming'), { row: 'unit' });
     expect(visibleText(tree)).toContain(words.gives);
     expect(warned).not.toHaveBeenCalled();
     await leave(tree);

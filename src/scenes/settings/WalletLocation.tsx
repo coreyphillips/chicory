@@ -60,6 +60,7 @@ import type { ControllerProfile } from '../../services/controllerSelection';
 import type { PairedRow } from '../../components/WalletLocationContext';
 import { pairingLabels, pairingNames } from './pairingLabels';
 import { useAppLock } from '../../services/useAppLock';
+import { useShareGate } from '../../sheet/share';
 import { colors, space, type } from '../../theme';
 
 export const problem = (error: unknown) =>
@@ -348,6 +349,7 @@ export function WalletLocationGate({
   const [reload, setReload] = useState(0);
   const saving = useRef(false);
   const blocked = lock.checking || lock.locked;
+  useShareGate(lock, saved?.mode ?? null);
   useDiscardControllerReceiptTaps(
     (saved?.pairings ?? []).filter(p => p !== saved?.open).map(controllerScope),
   );

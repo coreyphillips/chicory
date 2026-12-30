@@ -303,7 +303,7 @@ function Well({
           spellCheck={false}
           multiline
           autoFocus={focus}
-          editable={live}
+          editable={live && !!onChangeText}
           selectionColor={bloom.tone}
           maxFontSizeMultiplier={REQUEST_SCALE}
           style={[styles.input, folded && styles.behind]}

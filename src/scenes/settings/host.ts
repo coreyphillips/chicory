@@ -12,8 +12,7 @@ import type { Revealable } from './reveal';
  * Outside the scene, as when a suite renders `SettingsScreen` alone, back is
  * never asked, so it does nothing, and there is no overlay to ask: a field
  * draws the scanner in its own place instead (`useFieldScan`). Nor is there
- * a page to scroll, so a row that opens stays where it is, nor anybody who
- * was led to one.
+ * a page to scroll, so a row that opens stays where it is.
  */
 export interface SettingsHost {
   /**
@@ -28,7 +27,10 @@ export interface SettingsHost {
    * grows (`useReveal`).
    */
   reveal?: (node: Revealable | null) => void;
-  /** The row the scene was opened for, which is open as the page arrives. */
+  /**
+   * The row the scene was opened on (`Scene`). `SettingsScreen` is told it by
+   * itself; the page of a paired wallet is made elsewhere, and reads it here.
+   */
   asked?: HubRow;
 }
 
