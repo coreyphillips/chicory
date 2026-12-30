@@ -327,16 +327,14 @@ describe('a phone that opens on it', () => {
     await keep(inASwitch());
     await open();
     // Not taken yet: what the view says may have passed.
-    expect(heard.size).toBe(0);
+    await tapLink();
     await act(async () => {
       await jest.advanceTimersByTimeAsync(LINK_WAIT_MS - 1);
     });
-    expect(heard.size).toBe(0);
+    expect(scene()).toMatchObject({ name: 'home' });
     await act(async () => {
       await jest.advanceTimersByTimeAsync(1);
     });
-    expect(heard.size).toBe(1);
-    await tapLink();
     expect(scene()).toMatchObject({
       name: 'settings',
       row: 'unit',
@@ -360,10 +358,9 @@ describe('a phone that opens on it', () => {
               reply = resolve;
             });
       await open();
-      expect(heard.size).toBe(0);
-      await act(async () => reply({ ...now(), updatedAt: Date.now() }));
-      expect(heard.size).toBe(1);
       await tapLink();
+      expect(scene()).toMatchObject({ name: 'home' });
+      await act(async () => reply({ ...now(), updatedAt: Date.now() }));
       expect(scene()).toMatchObject({ name: 'send', prefill: 'lnbcrt1late' });
     },
   );
@@ -371,7 +368,6 @@ describe('a phone that opens on it', () => {
   test('says why at once on a phone that may only look', async () => {
     answer = serving(inASwitch(), false);
     await open();
-    expect(heard.size).toBe(1);
     await tapLink();
     expect(scene()).toMatchObject({
       name: 'settings',
@@ -388,17 +384,19 @@ describe('a phone that opens on it', () => {
     async (_name, holds) => {
       answer = serving(holds(), false);
       await open();
-      expect(heard.size).toBe(0);
+      await tapLink();
+      expect(scene()).toMatchObject({ name: 'home' });
       await act(async () => tree?.unmount());
 
       jest.useFakeTimers();
       answer = never;
       await keep(holds());
       await open();
+      await tapLink();
       await act(async () => {
         await jest.advanceTimersByTimeAsync(3 * LINK_WAIT_MS);
       });
-      expect(heard.size).toBe(0);
+      expect(scene()).toMatchObject({ name: 'home' });
     },
   );
 

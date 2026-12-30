@@ -260,6 +260,96 @@ describe('the launch link of an app that outlives its activity', () => {
   );
 });
 
+describe('a link that finds a paired wallet not ready', () => {
+  // A link brings the app to the front, where a paired wallet is read again
+  // before it takes one. Each of them was lost there.
+  let heard: Set<(event: { url: string }) => void>;
+  beforeEach(() => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    heard = new Set();
+    jest.spyOn(Linking, 'addEventListener').mockImplementation(((
+      _type: string,
+      listener: (event: { url: string }) => void,
+    ) => {
+      heard.add(listener);
+      return { remove: () => heard.delete(listener) };
+    }) as never);
+    jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(null);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const arrive = (url: string) =>
+    act(async () => {
+      for (const listener of [...heard]) listener({ url });
+    });
+  const Paired = (props: { ready: boolean; to: jest.Mock; keep: boolean }) => {
+    usePaymentLinks(props.ready, props.to, props.keep);
+    return null;
+  };
+  /** A wallet that is not ready, and what makes it ready or not. */
+  const wallet = async (to: jest.Mock, keep = true) => {
+    const view = (ready: boolean) =>
+      React.createElement(Paired, { ready, to, keep });
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      tree = create(view(false));
+    });
+    return {
+      turn: (ready: boolean) => act(async () => tree.update(view(ready))),
+      close: () => act(async () => tree.unmount()),
+    };
+  };
+
+  test('waits for it, the newest alone, and is handed over once', async () => {
+    jest.mocked(Linking.getInitialURL).mockResolvedValue('lightning:LNBC-OLD');
+    const to = jest.fn();
+    const { turn, close } = await wallet(to);
+    await arrive('lightning:LNBC-FIRST');
+    await arrive('lightning:LNBC-SECOND');
+    await arrive('https://example.test');
+    expect(to).not.toHaveBeenCalled();
+    await turn(true);
+    expect(to.mock.calls).toEqual([['LNBC-SECOND']]);
+    await turn(false);
+    await turn(true);
+    expect(to).toHaveBeenCalledTimes(1);
+    await arrive('lightning:LNBC-THIRD');
+    expect(to).toHaveBeenLastCalledWith('LNBC-THIRD');
+    await close();
+  });
+
+  test('is no tap any more, which could pay it without a hold', async () => {
+    const to = jest.fn();
+    const { turn, close } = await wallet(to);
+    await arrive('chicory-nfc:lightning:LNBC-TERMINAL');
+    await turn(true);
+    expect(to.mock.calls).toEqual([['LNBC-TERMINAL']]);
+    await arrive('chicory-nfc:lightning:LNBC-NOW');
+    expect(to).toHaveBeenLastCalledWith('LNBC-NOW', 'tap');
+    await close();
+  });
+
+  test('goes with the wallet it came to', async () => {
+    const to = jest.fn();
+    const first = await wallet(to);
+    await arrive('lightning:LNBC-FIRST');
+    await first.close();
+    const second = await wallet(to);
+    await second.turn(true);
+    expect(to).not.toHaveBeenCalled();
+    await second.close();
+  });
+
+  test('is dropped by the wallet of the phone, which may be locked', async () => {
+    const to = jest.fn();
+    const { turn, close } = await wallet(to, false);
+    await arrive('lightning:LNBC-LOCKED');
+    await turn(true);
+    expect(to).not.toHaveBeenCalled();
+    await close();
+  });
+});
+
 describe('a request read from an NFC tag', () => {
   // Android hands a tapped tag's URI record to Linking as it hands a link
   // (docs/TAP-TO-PAY.md), with the scheme in lower case whatever the tag

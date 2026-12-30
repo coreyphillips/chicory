@@ -296,7 +296,12 @@ function RemoteCanvas({
   const closed = !!snapshot && closedBy(snapshot, 'send') !== null;
   const late = useOverdue(active && closed && !live, LINK_WAIT_MS);
   const pays = live && !!status?.permissions?.spend;
-  usePaymentLinks(!pairingOpen && (pays || late || (live && closed)), link);
+  // One that brings the app to the front finds the wallet still to be read.
+  usePaymentLinks(
+    !pairingOpen && (pays || late || (live && closed)),
+    link,
+    !pairingOpen,
+  );
   const available =
     Platform.OS === 'ios'
       ? status?.notifications?.apns
