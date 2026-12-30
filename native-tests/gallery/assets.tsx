@@ -81,25 +81,25 @@ const switchRow = (
     conversion: conversionOf(phase),
     ...over,
   });
-const units = (count: string, over: Partial<Activity['asset']> = {}) => ({
+const inUsdt = (count: string, over: Partial<Activity['asset']> = {}) => ({
   asset: { unit: USDT, units: count, ...over },
   feeKnown: false,
 });
 const ROWS = {
   received: activityOf('received', 'completed', {
-    ...units('125050'),
+    ...inUsdt('125050'),
     description: 'Lunch with Sam',
   }),
   sent: activityOf('sent', 'completed', {
-    ...units('900', { feeUnits: '5' }),
+    ...inUsdt('900', { feeUnits: '5' }),
     seed: 1,
   }),
   back: activityOf('received', 'failed', {
-    ...units('700', { lost: true }),
+    ...inUsdt('700', { lost: true }),
     seed: 2,
   }),
   request: activityOf('request', 'pending', {
-    ...units('4200'),
+    ...inUsdt('4200'),
     seed: 3,
     receiveRequest: requestOf({ unit: USDT, units: '4200' }),
   }),

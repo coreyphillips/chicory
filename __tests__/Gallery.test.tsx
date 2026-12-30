@@ -3,9 +3,12 @@ import { Pressable, View } from 'react-native';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import { open } from '@op-engineering/op-sqlite';
+import * as Keychain from 'react-native-keychain';
 import * as client from '../src/embedded/client';
 import { AMBIENT_REST_MS, useAmbientRest } from '../src/motion/ambient';
+import { loadBalanceHidden } from '../src/services/useBalanceVisibility';
 import { Gallery, SHOTS } from '../native-tests/Gallery';
+import { forgetFace } from '../native-tests/gallery/sealed';
 import {
   POLL_MS,
   Probe,
@@ -162,6 +165,15 @@ test('a step waits for its control and the step before it, and misses only after
   ]);
   expect(lines[0][1] - when.Next).toBeGreaterThanOrEqual(WAIT_MS);
   expect(done).toHaveBeenCalledTimes(1);
+});
+
+test('a state that hides the balance does not hide the next one', async () => {
+  await Keychain.setGenericPassword('balance-visibility', 'hidden', {
+    service: 'com.beignet.wallet.balance-visibility',
+  });
+  expect(await loadBalanceHidden()).toBe(true);
+  forgetFace();
+  expect(await loadBalanceHidden()).toBe(false);
 });
 
 test('draws every state once, then says so and starts again', async () => {
