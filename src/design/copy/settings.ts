@@ -76,7 +76,7 @@ export const settings = {
     onChain: 'On chain, outside your channel',
     /** For good, under the row of a paired wallet that can hold an asset. */
     atRisk:
-      "The money in this wallet's channel lives on your Umbrel's disk alone. If the disk is lost, or you uninstall Chicory there, restore Umbrel from a backup or move it, that money is lost. Take it out first, and keep small amounts here.",
+      "The money in this wallet's channel lives on your Umbrel's disk alone. If the disk is lost, or you uninstall Chicory there, restore Umbrel from a backup or move it, that money is lost: the recovery phrase does not bring it back. Take it out on your Umbrel first, and keep small amounts here.",
   },
 
   /**
@@ -112,6 +112,8 @@ export const settings = {
 
     gets: 'Gets about',
     fee: 'Network fee',
+    /** It is in what the wallet gives, where that of a payment comes on top. */
+    feeWithin: 'Network fee, already taken off',
     keeps: 'Stays as bitcoin',
     receives: 'Can receive after it',
     keepsNote:
@@ -129,8 +131,10 @@ export const settings = {
     hold: (unit: string) => `Switch to ${unit}`,
     holdHint: 'Hold to switch.',
     /** What the hold says it commits, before its warnings. */
-    said: (gives: string, gets: string, fee: string) =>
-      `Gives ${gives}. Gets about ${gets}. Network fee ${fee}.`,
+    said: (gives: string, gets: string, fee: string, within: boolean) =>
+      `Gives ${gives}. Gets about ${gets}. Network fee ${fee}${
+        within ? ', already taken off' : ''
+      }.`,
     lasts: (seconds: number) => `This price runs out in ${seconds}s.`,
     over: 'This price has run out. It was not used.',
     again: 'Ask for a new price',

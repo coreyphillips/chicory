@@ -122,6 +122,7 @@ function Price({
       copy.amount.spoken(gives),
       copy.amount.spoken(gets),
       copy.amount.spoken(feeSats),
+      own === 0,
     ),
     ...spoken,
   ].join(' ');
@@ -133,7 +134,7 @@ function Price({
     >
       {line(copy.settings.holds.gives, gives, true)}
       {line(words.gets, gets)}
-      {line(words.fee, feeSats)}
+      {line(own > 0 ? words.fee : words.feeWithin, feeSats)}
       {target && keepsSats ? line(words.keeps, keepsSats) : null}
       {target && receiveUnits !== undefined
         ? line(words.receives, { unit: target, units: receiveUnits })

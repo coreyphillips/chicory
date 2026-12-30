@@ -476,6 +476,8 @@ describe('the price', () => {
     for (const said of [
       '\u{20BF}50,000',
       '32.10 USDT',
+      // It is in what the wallet gives, not on top of it.
+      words.feeWithin,
       '\u{20BF}420',
       '\u{20BF}5,000',
       '900.00 USDT',
@@ -492,7 +494,9 @@ describe('the price', () => {
     expect(text).not.toContain('does not cover');
     // One who hears the screen commits the hold with all of it.
     const { text: heard } = holds(page, TO_USDT)[0].props.accessibilityValue;
-    expect(heard).toContain('Gives 50,000 sats. Gets about 32.10 USDT.');
+    expect(heard).toContain(
+      'Gives 50,000 sats. Gets about 32.10 USDT. Network fee 420 sats, already taken off.',
+    );
     expect(heard).toContain('Two are still unpaid.');
     expect(heard).toContain(words.lasts(120));
   });
@@ -501,6 +505,7 @@ describe('the price', () => {
     umbrel.wallet = inUsdt();
     await priced(SEE_BITCOIN);
     expect(umbrel.asked.slice(1)).toEqual([['quoteConversion', { to: null }]]);
+    expect(drawn()).toContain(words.feeWithin);
     expect(drawn()).toContain('1,745.80 USDT');
     expect(drawn()).toContain('\u{20BF}1,700,000');
     expect(drawn()).not.toContain('does not cover');
@@ -515,11 +520,13 @@ describe('the price', () => {
       });
     await press(page, SEE_BITCOIN);
     expect(drawn()).toContain(words.feeFromBalance('\u{20BF}300'));
+    expect(drawn()).not.toContain('already taken off');
     expect(drawn()).toContain(words.nothingBack);
     // There is no price in it, good or bad.
     expect(drawn()).not.toContain(words.setByPrimary);
     const { text: heard } = holds(page, TO_BITCOIN)[0].props.accessibilityValue;
     expect(heard).toContain(words.feeFromBalance('300 sats'));
+    expect(heard).not.toContain('already taken off');
     expect(heard).toContain(words.nothingBack);
   });
 
