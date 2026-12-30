@@ -16,6 +16,7 @@ import { StageProvider, useStageStore } from '../../src/stage/StageContext';
 import type { StageStore } from '../../src/stage/StageContext';
 import {
   activityOf,
+  assetBalanceOf,
   assetUnitOf,
   conversionOf,
   guardData,
@@ -206,19 +207,24 @@ const canvas = (
   {
     settings = false,
     receive = false,
+    send = false,
     tickers = TICKERS,
     ...drawn
   }: Drawn & {
     settings?: boolean;
     receive?: boolean;
+    send?: boolean;
     tickers?: string[];
   } = {},
 ): GuardedState => ({
-  name: `${settings ? 'settings' : receive ? 'receive' : 'home'}: ${name}`,
+  name: `${
+    settings ? 'settings' : receive ? 'receive' : send ? 'send' : 'home'
+  }: ${name}`,
   render: async () => {
     const tree = await mount(<OnCanvas read={read} {...drawn} />);
     if (settings) await act(async () => stage.actions.openUnit());
     if (receive) await act(async () => stage.actions.openReceive());
+    if (send) await act(async () => stage.actions.openSend());
     return tree;
   },
   data: dataOf([...read.activity]),
@@ -315,6 +321,7 @@ const GUARDED: GuardedState[] = [
   ),
   canvas('an asset whose primary is away', primaryAway),
   canvas('an asset', holding(), { receive: true }),
+  canvas('an asset', holding(), { send: true }),
   canvas('a switch under way', switching('confirming')),
   canvas('a switch under way, hidden', switching('confirming'), {
     hidden: true,
@@ -339,6 +346,14 @@ const GUARDED: GuardedState[] = [
   canvas('an asset', holding(), { settings: true }),
   canvas('an asset, hidden', holding(), { settings: true, hidden: true }),
   canvas('an asset whose primary is away', primaryAway, { settings: true }),
+  canvas(
+    'an asset without the bitcoin that a payment takes along',
+    shutFor('CHANNEL_BITCOIN_SHORT', {
+      wallet: MAINNET,
+      assets: { assetBalance: assetBalanceOf({ sendablePayments: 0 }) },
+    }),
+    { settings: true },
+  ),
   canvas('a switch under way', switching('confirming'), { settings: true }),
   canvas('a switch that waits for somebody', switching('stuck'), {
     settings: true,

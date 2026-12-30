@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
+import { parsePayment } from '@beignet/wallet-core';
 import { AmountField } from '../src/components/AmountField';
 import { copy } from '../src/design/copy';
+import { paymentHashOf } from '../src/stage/heldRequests';
 import type { Phase } from '../src/stage/phase';
 import { initialStage, stageReducer } from '../src/stage/scene';
 import type { Scene } from '../src/stage/scene';
@@ -18,6 +20,7 @@ import {
   requestOf,
   snapshotOf,
 } from '../test-support/fixtures';
+import { hashOf, invoiceOf } from '../test-support/invoice';
 import { amountValue, enterAmount } from '../test-support/keypad';
 import {
   a11yText,
@@ -365,6 +368,25 @@ describe('fixtures', () => {
       'Direct funding sent',
     );
     expect(requestOf({ amountSats: null }).uri).not.toContain('amount=');
+  });
+
+  test('an invoice reads as one, for what it asks and with a hash of its own', () => {
+    for (const network of ['mainnet', 'testnet', 'regtest'] as const) {
+      for (const [seed, sats] of [
+        [1, 5_012],
+        [2, undefined],
+      ] as const) {
+        const invoice = invoiceOf({ sats, seed, network });
+        expect(parsePayment(invoice)).toEqual({
+          kind: 'bolt11',
+          invoice,
+          network,
+          amountSats: sats ?? null,
+          warnings: [],
+        });
+        expect(paymentHashOf(invoice)).toBe(hashOf(seed));
+      }
+    }
   });
 
   test('a snapshot merges what it is given over the fixture wallet', () => {

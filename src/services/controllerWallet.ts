@@ -1,5 +1,6 @@
 import { assetMessage } from '@beignet/wallet-core';
 import type {
+  Activity,
   AssetUnit,
   Conversion,
   ConversionCheck,
@@ -7,8 +8,10 @@ import type {
   ReceiveQuote,
   ReceiveRequest,
   SendResult,
+  SendReview,
   WalletSnapshot,
 } from '@beignet/wallet-core';
+import { costOf } from '../amount';
 import type { WalletAdapter } from './wallet';
 import type { ControllerProfile } from './controllerSelection';
 import type { createControllerTransport } from './controllerTransport';
@@ -66,7 +69,10 @@ const hostOnly = async (): Promise<never> => {
   throw new Error('Open Chicory on Umbrel to manage this setting.');
 };
 
-/** What stands for a reply when nobody can say whether a switch began. */
+/**
+ * What stands for a reply when nobody can say whether a switch, or a payment in
+ * units, began.
+ */
 const NO_WORD = new Set(['RESULT_UNCERTAIN', 'UNAVAILABLE']);
 /**
  * How long a switch may still begin once its price has run out, as wallet-core
@@ -75,6 +81,70 @@ const NO_WORD = new Set(['RESULT_UNCERTAIN', 'UNAVAILABLE']);
  * the reply was given up.
  */
 export const MAY_BEGIN_MS = 60_000;
+
+const MAY_HAVE_SENT =
+  'Umbrel may have sent this payment. Check Activity before trying again.';
+
+/** What the wallet says of a payment that never began, and cannot any more. */
+const NEVER_BEGAN = new Set(['QUOTE_EXPIRED', 'INVALID_REVIEW']);
+/** How often it is asked for one payment. */
+const ASK_EVERY_MS = 60_000;
+/** By less this phone's clock is not called behind: a read takes its time. */
+const CLOCK_SLACK_MS = 10_000;
+
+/** A payment in units that went out, or may have, from this phone. */
+interface Sent {
+  /** Its review as the Umbrel gave it, which is how it went back. */
+  review: SendReview;
+  /** When it went out, by this phone's clock, as its request was held. */
+  at: number;
+  /** The Umbrel's clock before that. What is older is of an earlier try. */
+  since: number;
+  /** When it was answered, or given up, by this phone's clock. */
+  heard: number;
+  /** The payment as it was last told of. */
+  row: Activity;
+  /** When it was last asked for, by the Umbrel's clock. */
+  asked?: number;
+}
+
+/**
+ * The payments in units that went out from this phone, by wallet and payment
+ * hash, for as long as the app runs, as the requests they hold
+ * (stage/heldRequests).
+ */
+const sends = new Map<string, Sent>();
+
+/** `sent` as wallet-core's history would have it. */
+const rowOf = (
+  { review, at }: Pick<Sent, 'review' | 'at'>,
+  { status, asset }: Pick<SendResult, 'status' | 'asset'>,
+): Activity => ({
+  id: `payment:${review.paymentHash}`,
+  kind: 'sent',
+  title: 'Payment sent',
+  description: review.description,
+  amountSats: review.amountSats,
+  feeSats: 0,
+  feeKnown: false,
+  feeEstimated: false,
+  status,
+  timestamp: at,
+  reference: review.paymentHash!,
+  paymentHash: review.paymentHash,
+  asset: asset ?? costOf(review),
+});
+
+const isOver = ({ status }: Pick<Activity, 'status'>) =>
+  status === 'completed' || status === 'failed';
+
+/** `rows`, newest first, with `row` in place of any other of its payment. */
+function withRow(rows: Activity[], row: Activity): Activity[] {
+  const others = rows.filter(({ id }) => id !== row.id);
+  const older = others.findIndex(({ timestamp }) => timestamp < row.timestamp);
+  others.splice(older === -1 ? others.length : older, 0, row);
+  return others;
+}
 
 /** A switch that nobody has heard of, and that is too late to begin now. */
 export const neverBegan = (conversion: Conversion): Conversion => ({
@@ -108,17 +178,20 @@ export function controllerWallet(
       throw new Error('This phone needs spending permission on Umbrel.');
   }
   // By how much at least this phone's clock is ahead of the Umbrel's, as of the
-  // last read. A price ends here by it, and never later than there.
+  // last read, and what that one said. A price ends here by it, and never later
+  // than there.
   let ahead = 0;
+  let readAt = 0;
   // When each price ends by the Umbrel's clock, which takes it back only as it
   // gave it.
   const ends = new Map<string, number>();
+  type Price = ReceiveQuote | ConversionReview | SendReview;
   /** A price with its end by this phone's clock, and the same as it was given. */
-  function byThisClock<T extends ReceiveQuote | ConversionReview>(price: T): T {
+  function byThisClock<T extends Price>(price: T): T {
     ends.set(price.id, price.expiresAt);
     return { ...price, expiresAt: price.expiresAt + ahead };
   }
-  function asGiven<T extends ReceiveQuote | ConversionReview>(price: T): T {
+  function asGiven<T extends Price>(price: T): T {
     const expiresAt = ends.get(price.id);
     return expiresAt === undefined ? price : { ...price, expiresAt };
   }
@@ -149,6 +222,100 @@ export function controllerWallet(
     if (!start) return undefined;
     const conversion = unsure(start.review);
     return Date.now() < start.until ? conversion : neverBegan(conversion);
+  }
+  const scope = controllerScope(profile) + ':';
+  /**
+   * Pays a review in units, once for each hold. Where nobody can say whether it
+   * went out the answer is that, and an error says that it did not.
+   */
+  async function sendUnits(review: SendReview): Promise<SendResult> {
+    // A try before it from here began before that one was heard of, also where
+    // the wallet has not been read since.
+    const heard = sends.get(scope + review.paymentHash)?.heard;
+    const since = Math.max(readAt, heard === undefined ? 0 : heard - ahead);
+    const sent = { review, at: Date.now(), since };
+    let result: SendResult;
+    try {
+      result = await action('send', [review]);
+    } catch (error) {
+      if (!NO_WORD.has(codeOf(error) ?? '')) throw error;
+      result = {
+        id: review.id,
+        status: 'uncertain',
+        amountSats: review.amountSats,
+        feeSats: 0,
+        feeKnown: false,
+        paymentHash: review.paymentHash,
+        asset: costOf(review),
+        message: MAY_HAVE_SENT,
+      };
+    }
+    const row = rowOf(sent, result);
+    sends.set(scope + review.paymentHash, { ...sent, heard: Date.now(), row });
+    return result;
+  }
+  let asking = false;
+  /**
+   * Asks the wallet how `sent` stands, by handing it the same review again, to
+   * the byte. It has no question of its own for that.
+   *
+   * This cannot pay. The wallet begins no payment once its price has ended, and
+   * this waits until `now`, the wallet's own clock, is a minute past the end
+   * that the wallet gave the price. Without both times it never asks. Only the
+   * two refusals that say it never began make it failed, and all else that is
+   * not an end leaves it as it is.
+   */
+  async function askAfterEnd(sent: Sent, now: number) {
+    const { review, row } = sent;
+    const { expiresAt: end } = review;
+    if (![now, end].every(Number.isFinite) || now <= end + MAY_BEGIN_MS) return;
+    if (isOver(row) || asking || !canSpend()) return;
+    if (sent.asked !== undefined && now < sent.asked + ASK_EVERY_MS) return;
+    sent.asked = now;
+    asking = true;
+    let said: Pick<SendResult, 'status' | 'asset'> | null = null;
+    try {
+      said = await action<SendResult>('send', [review]);
+    } catch (error) {
+      if (NEVER_BEGAN.has(codeOf(error) ?? '')) said = { status: 'failed' };
+    } finally {
+      asking = false;
+    }
+    // What the history has said meanwhile counts before it.
+    if (said && isOver(said) && sent.row === row) sent.row = rowOf(sent, said);
+  }
+  /**
+   * The history with what this phone knows of the payments it sent in units:
+   * the history's own word on one, or the last there was. One that failed is
+   * dated as it went out from here, by this phone's clock, so that it lets the
+   * request go of its own try, and of no later one. So is any other that failed
+   * where this clock is behind: by the Umbrel's it would look like a later one.
+   */
+  function withSent({ activity, updatedAt, unit }: WalletSnapshot) {
+    let rows =
+      unit && ahead < -CLOCK_SLACK_MS
+        ? activity.map(row =>
+            row.kind === 'sent' && row.status === 'failed'
+              ? { ...row, timestamp: row.timestamp + ahead }
+              : row,
+          )
+        : activity;
+    for (const [key, sent] of sends) {
+      if (!key.startsWith(scope)) continue;
+      const { at, since, review } = sent;
+      const named = activity.find(
+        ({ kind, paymentHash, status, timestamp }) =>
+          kind === 'sent' &&
+          paymentHash === review.paymentHash &&
+          (status !== 'failed' || timestamp >= since),
+      );
+      if (named) {
+        sent.row =
+          named.status === 'failed' ? { ...named, timestamp: at } : named;
+      } else askAfterEnd(sent, updatedAt);
+      if (sent.row !== named) rows = withRow(rows, sent.row);
+    }
+    return rows;
   }
   return {
     demo: false,
@@ -185,9 +352,13 @@ export function controllerWallet(
         throw new Error('Umbrel returned an incomplete balance or history.');
       }
       ahead = asked - snapshot.updatedAt;
+      readAt = snapshot.updatedAt;
       const { conversion } = snapshot;
       if (conversion?.id) told(conversion.id, conversion);
-      return snapshot;
+      const activity = withSent(snapshot);
+      return activity === snapshot.activity
+        ? snapshot
+        : { ...snapshot, activity };
     },
     async quoteMax(input) {
       spend();
@@ -195,10 +366,12 @@ export function controllerWallet(
     },
     async prepareSend(input) {
       spend();
-      return action('prepareSend', [input]);
+      const review = await action<SendReview>('prepareSend', [input]);
+      return review.unit ? byThisClock(review) : review;
     },
     async send(review) {
       spend();
+      if (review.unit) return sendUnits(asGiven(review));
       try {
         return await action<SendResult>('send', [review]);
       } catch (error) {
@@ -210,8 +383,7 @@ export function controllerWallet(
           amountSats: review.amountSats,
           feeSats: review.feeSats,
           feeEstimated: true,
-          message:
-            'Umbrel may have sent this payment. Check Activity before trying again.',
+          message: MAY_HAVE_SENT,
         };
       }
     },

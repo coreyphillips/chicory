@@ -318,9 +318,13 @@ describe('a phone that opens on it', () => {
     expect(said).not.toMatch(/\bsats\b|\bBTC\b|261,500|4,?321/);
   });
 
+  /** One that can pay nothing for as long as it switches. */
+  const inASwitch = () =>
+    inUnits({ assets: { conversion: conversionOf('confirming') } });
+
   test('holds a link until the wallet answers, a moment at most, then says why', async () => {
     jest.useFakeTimers();
-    await keep(inUnits());
+    await keep(inASwitch());
     await open();
     // Not taken yet: what the view says may have passed.
     expect(heard.size).toBe(0);
@@ -340,25 +344,32 @@ describe('a phone that opens on it', () => {
     });
   });
 
-  test('opens the link in Send where the wallet turns out to be back in bitcoin', async () => {
-    await keep(inUnits());
-    let reply!: (value: unknown) => void;
-    answer = ({ op }) =>
-      op === 'status'
-        ? approved(true)
-        : new Promise(resolve => {
-            reply = resolve;
-          });
-    await open();
-    expect(heard.size).toBe(0);
-    await act(async () => reply({ ...read(), updatedAt: Date.now() }));
-    expect(heard.size).toBe(1);
-    await tapLink();
-    expect(scene()).toMatchObject({ name: 'send', prefill: 'lnbcrt1late' });
-  });
+  test.each([
+    ['back in bitcoin', read],
+    ['in an asset', inUnits],
+  ])(
+    'opens the link in Send where the wallet turns out to be %s',
+    async (_name, now) => {
+      // Its last view did not know which asset it holds.
+      await keep(inUnits({ assets: { unit: 'unknown', assetBalance: null } }));
+      let reply!: (value: unknown) => void;
+      answer = ({ op }) =>
+        op === 'status'
+          ? approved(true)
+          : new Promise(resolve => {
+              reply = resolve;
+            });
+      await open();
+      expect(heard.size).toBe(0);
+      await act(async () => reply({ ...now(), updatedAt: Date.now() }));
+      expect(heard.size).toBe(1);
+      await tapLink();
+      expect(scene()).toMatchObject({ name: 'send', prefill: 'lnbcrt1late' });
+    },
+  );
 
-  test('says why at once on a phone that may only look, and takes no link there for bitcoin, as before', async () => {
-    answer = serving(inUnits(), false);
+  test('says why at once on a phone that may only look', async () => {
+    answer = serving(inASwitch(), false);
     await open();
     expect(heard.size).toBe(1);
     await tapLink();
@@ -367,21 +378,29 @@ describe('a phone that opens on it', () => {
       row: 'unit',
       refused: true,
     });
-    await act(async () => tree?.unmount());
-    answer = serving(read(), false);
-    await open();
-    expect(heard.size).toBe(0);
   });
 
-  test('of a bitcoin wallet out of reach takes no link, as before', async () => {
-    jest.useFakeTimers();
-    await keep(read());
-    await open();
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(3 * LINK_WAIT_MS);
-    });
-    expect(heard.size).toBe(0);
-  });
+  test.each([
+    ['bitcoin', read],
+    ['an asset', inUnits],
+  ])(
+    'takes no link for a wallet of %s that may not spend, or is out of reach',
+    async (_name, holds) => {
+      answer = serving(holds(), false);
+      await open();
+      expect(heard.size).toBe(0);
+      await act(async () => tree?.unmount());
+
+      jest.useFakeTimers();
+      answer = never;
+      await keep(holds());
+      await open();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3 * LINK_WAIT_MS);
+      });
+      expect(heard.size).toBe(0);
+    },
+  );
 
   test.each<[string, () => WalletSnapshot, boolean, string]>([
     [
@@ -390,12 +409,7 @@ describe('a phone that opens on it', () => {
       false,
       'View and receive',
     ],
-    [
-      'a switch, without the right to spend',
-      () => inUnits({ assets: { conversion: conversionOf('confirming') } }),
-      false,
-      'View only',
-    ],
+    ['a switch, without the right to spend', inASwitch, false, 'View only'],
     ['bitcoin, without the right to spend', read, false, 'View and receive'],
     ['an asset, with it', inUnits, true, 'Umbrel'],
   ])('says what it may do with %s', async (_name, snapshot, spend, words) => {

@@ -19,8 +19,10 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { MAX_FEE_RATE } from '@beignet/wallet-core';
 import type { SendReview } from '@beignet/wallet-core';
+import { isAsset } from '../../amount';
 import { Glyph } from '../../design/glyphs';
 import { palette } from '../../design/palette';
+import { inlineAmount } from '../../glyphs/InlineAmount';
 import { Odometer } from '../../glyphs/Odometer';
 import { Whisper } from '../../glyphs/Whisper';
 import { curves, durations } from '../../motion/tokens';
@@ -50,6 +52,17 @@ export const WIDEST_RATE = rateText(MAX_FEE_RATE);
 
 /** The gap between an amount and the rate column after it. */
 export const RATE_GAP = space.sm;
+
+/** The rail's column. */
+const RAIL = 24;
+
+/**
+ * What stands before the amounts, in points at the largest text: the rail, the
+ * operators and their gaps. An asset's units step down to fit beside it, and
+ * err a little small.
+ */
+const BEFORE =
+  RAIL + 2 * space.sm + 1.5 * LINE_SCALE * typography.line.fontSize;
 
 /**
  * How much narrower than its room a sum with its rate column must be before
@@ -128,6 +141,11 @@ function Rate({
  * the rail's with the first, since the glyph is not a control of its own;
  * the odometer's cells and the rate are hidden from it, as the amount above
  * hides its own, and the slider says the rate.
+ *
+ * In units the column has the sats of the wallet's bitcoin that go along, in
+ * place of a rate, and the line's words say them. They are as wide as their
+ * column, so the fee line shows the text that holds it: a second one over it
+ * could be a hair too wide for it, and break in two.
  */
 function Figure({
   figure,
@@ -135,8 +153,10 @@ function Figure({
   symbol,
   rail,
   quick,
+  widest,
   column,
   below,
+  room,
   measure,
 }: {
   figure: ReviewFigure;
@@ -144,10 +164,14 @@ function Figure({
   symbol: boolean;
   rail?: ReturnType<typeof reviewRail>;
   quick: boolean;
+  /** The widest rate, or the sats that go along, as they are drawn. */
+  widest: ReactNode;
   /** The sum has a rate column, which this line holds open. */
   column: boolean;
   /** The sum's rate sits under its fee rather than beside it. */
   below: boolean;
+  /** How wide the amount may be, which an asset's is fitted to. */
+  room?: number;
   /** Told the ghost rate's width as it is laid out, on the line that measures it. */
   measure?: (width: number) => void;
 }) {
@@ -157,6 +181,7 @@ function Figure({
     (event: LayoutChangeEvent) => measure?.(event.nativeEvent.layout.width),
     [measure],
   );
+  const along = figure.along !== undefined;
   const line = (
     <View
       accessible
@@ -193,6 +218,7 @@ function Figure({
           unit={unit}
           symbol={symbol}
           variant="line"
+          room={isAsset(figure.sats) ? room : undefined}
           color={total ? palette.cream : palette.steam}
           duration={quick ? durations.crossfade : undefined}
         />
@@ -204,11 +230,11 @@ function Figure({
           importantForAccessibility="no-hide-descendants"
         >
           <Text
-            style={[styles.rateText, styles.ghost]}
+            style={along ? styles.rateText : [styles.rateText, styles.ghost]}
             maxFontSizeMultiplier={LINE_SCALE}
             onLayout={measure ? onGhost : undefined}
           >
-            {WIDEST_RATE}
+            {widest}
           </Text>
           {figure.rate !== undefined ? (
             <Rate
@@ -221,7 +247,7 @@ function Figure({
       ) : null}
     </View>
   );
-  if (!below || figure.rate === undefined) return line;
+  if (!below || (figure.rate === undefined && !along)) return line;
   return (
     <View style={styles.figure}>
       {line}
@@ -231,13 +257,19 @@ function Figure({
         importantForAccessibility="no-hide-descendants"
       >
         <Text
-          style={[styles.rateText, styles.ghost, styles.aside]}
+          style={
+            along
+              ? styles.rateText
+              : [styles.rateText, styles.ghost, styles.aside]
+          }
           maxFontSizeMultiplier={LINE_SCALE}
           onLayout={measure ? onGhost : undefined}
         >
-          {WIDEST_RATE}
+          {widest}
         </Text>
-        <Rate rate={figure.rate} quick={quick} style={styles.rateText} />
+        {figure.rate !== undefined ? (
+          <Rate rate={figure.rate} quick={quick} style={styles.rateText} />
+        ) : null}
       </View>
     </View>
   );
@@ -279,6 +311,9 @@ export const SPENT_OPACITY = 0.4;
  * slider on a Bitcoin review. Once the hold commits (`spent`) there is
  * nothing left to check, so the sum and what sits in it dim back and the
  * screen reads as money going out.
+ *
+ * A payment in units has its sum in them, whatever `unit` says, and beside the
+ * fee the sats of the wallet's own bitcoin that go along with it for good.
  */
 export function ReviewLines({
   review,
@@ -298,6 +333,12 @@ export function ReviewLines({
   const rail = reviewRail(review);
   const figures = reviewFigures(review);
   const rated = figures.some(figure => figure.rate !== undefined);
+  const along = figures.find(figure => figure.along !== undefined)?.along;
+  const widest = rated
+    ? WIDEST_RATE
+    : along === undefined
+    ? null
+    : inlineAmount(along, 'sats', symbol, typography.meta.fontSize);
   // The sum's room, its own width and its ghost rate's, as laid out. The
   // lines' width is read with the way they were laid out, so the sum's
   // width without the column is known either way.
@@ -312,7 +353,7 @@ export function ReviewLines({
   // is laid out the new way.
   const drops = rateBelow(below, room, rest, column);
   if (drops !== below) setBelow(drops);
-  const drawsColumn = rated && !drops;
+  const drawsColumn = widest !== null && !drops;
   useLayoutEffect(() => {
     withColumn.current = drawsColumn;
   });
@@ -351,8 +392,10 @@ export function ReviewLines({
             symbol={symbol}
             rail={index === 0 ? rail : undefined}
             quick={quick}
+            widest={widest}
             column={drawsColumn}
-            below={rated && drops}
+            below={widest !== null && drops}
+            room={room > BEFORE ? room - BEFORE : undefined}
             measure={index === 0 ? setGhost : undefined}
           />
         ))}
@@ -377,7 +420,7 @@ const styles = StyleSheet.create({
   // The operators and the rate stand on the figures' baseline; the rail and
   // the amount sit centred on the line.
   line: { flexDirection: 'row', alignItems: 'baseline', gap: space.sm },
-  rail: { width: 24, alignItems: 'center', alignSelf: 'center' },
+  rail: { width: RAIL, alignItems: 'center', alignSelf: 'center' },
   signs: { justifyContent: 'center' },
   sign: { ...typography.line, color: palette.steam },
   ghost: { opacity: 0 },

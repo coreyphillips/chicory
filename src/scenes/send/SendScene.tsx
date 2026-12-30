@@ -39,6 +39,11 @@ import type { Origin } from './RequestEntry';
  * Send lays no ground of its own: the canvas's backdrop shows through, with
  * the tints the screen asks for, honey while an outcome is unknown and a
  * radish flash as a payment fails (REDESIGN.md 3.2, G3).
+ *
+ * It is for one unit. Should the wallet come to hold another, it starts afresh,
+ * as Receive does. The sats of a wallet that holds an asset are what is under
+ * its units, so they are not read, and nothing waits for a primary that is
+ * away: a primary gives few prices, and each is asked for by a tap.
  */
 export function SendScene({
   prefill,
@@ -67,6 +72,11 @@ export function SendScene({
   // while it still holds, owes nothing more for it: it is felt once across
   // both. While the wallet is still opening the gate stays open and Send
   // waits for the live read instead, so nothing is felt then.
+  const { unit, assetSend: limit } = snapshot;
+  const asset = unit && unit !== 'unknown' ? unit : null;
+  // While something stops it for now, how much can be sent is not known, and
+  // whoever asks for a review is told why.
+  const sendableUnits = limit?.reason ? null : limit?.maxUnits;
   const readOnly = React.useContext(WalletLocationContext)?.readOnly;
   const gated = stale && !opening;
   const wallet = snapshot.wallet.id;
@@ -129,17 +139,22 @@ export function SendScene({
         <SceneSlot label={copy.scene.send} offset={STATUS_ROW + MINI_STRIP}>
           <View style={[styles.fill, { paddingBottom: insets.bottom }]}>
             <SendScreen
+              key={asset?.assetId ?? ''}
               ref={screen}
               client={client}
               initialRequest={prefill}
               source={source}
               disabled={gated || readOnly}
               opening={opening}
-              primaryConnected={anyPrimaryConnected(snapshot)}
-              primaryExpected={primaryExpected}
+              {...(asset
+                ? { asset, sendableUnits }
+                : {
+                    primaryConnected: anyPrimaryConnected(snapshot),
+                    primaryExpected,
+                    balance: snapshot.balance,
+                    hold: snapshot.fundingHold,
+                  })}
               quoteRevision={snapshot.updatedAt}
-              balance={snapshot.balance}
-              hold={snapshot.fundingHold}
               activity={snapshot.activity}
               onActivity={actions.openActivity}
               onRefresh={session.refresh}

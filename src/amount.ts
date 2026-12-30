@@ -1,5 +1,5 @@
 import { formatUnits } from '@beignet/wallet-core';
-import type { AssetUnit } from '@beignet/wallet-core';
+import type { AssetPart, AssetUnit, SendReview } from '@beignet/wallet-core';
 
 /**
  * One type for an amount. A wallet holds bitcoin or one asset, and its Activity
@@ -41,6 +41,14 @@ export function unitsText({ unit, units }: AssetAmount): string | null {
     return null;
   }
 }
+
+/** What `review` takes of an asset, as its payment has it. Nothing in bitcoin. */
+export const costOf = ({
+  unit,
+  units,
+  feeUnits,
+}: SendReview): AssetPart | undefined =>
+  unit && { unit, units: units ?? null, feeUnits };
 
 /** Whether anybody knows how much it is. Sats that are not known are NaN. */
 export const isKnown = (amount: Amount): boolean =>

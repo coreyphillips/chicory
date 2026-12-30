@@ -11,7 +11,7 @@ The sheet is Send, for the one request the link carried:
 - The close control, Back, a touch above the sheet, or a pull down on its top edge sends it away. Once a payment has gone out it stays for the answer, for as long as Send itself would.
 - The wallet control opens the whole app, on the same request unless it has been paid.
 
-The sheet hands the link to the app when it cannot pay from it: with no wallet on the phone yet, with a wallet you have closed or one that will not open, with an Umbrel wallet, or with one that cannot send because it holds an asset or is switching to or from one. The app says why there. It never creates a wallet. If the app is already in view, in split screen, the link opens Send there.
+The sheet hands the link to the app when it cannot pay from it: with no wallet on the phone yet, with a wallet you have closed or one that will not open, with an Umbrel wallet, or with one that holds an asset or is switching to or from one. The app takes it from there, or says why it cannot. It never creates a wallet. If the app is already in view, in split screen, the link opens Send there.
 
 ## iPhone
 

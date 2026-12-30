@@ -25,14 +25,15 @@ import {
   snapshotOf,
 } from '../test-support/fixtures';
 import { mount } from '../test-support/guard';
+import { invoiceOf } from '../test-support/invoice';
 import { enterAmount } from '../test-support/keypad';
 import { allText, drawnIn, find, press, whispers } from '../test-support/query';
 
 /**
  * A wallet that holds an asset, and one that switches between units, on Home and
  * on the stage: what it holds is drawn in its own unit and nothing of the
- * bitcoin under it, nothing leads into Send, and Receive opens in that unit
- * while the wallet can receive.
+ * bitcoin under it, and Send and Receive open in that unit while the wallet can
+ * do either.
  */
 
 const client = new DemoWalletClient();
@@ -57,9 +58,11 @@ const bitcoin = (over: Parameters<typeof snapshotOf>[0] = {}) =>
 /** A wallet that holds 1,745.80 USDT. */
 const inUsdt = (over: Parameters<typeof inAssetOf>[0] = {}) =>
   inAssetOf({ wallet: { ...MAINNET, assets: true }, ...over });
+/** The same while something stops it. */
+const stopped = (reason: string) =>
+  shutFor(reason, { wallet: { ...MAINNET, assets: true } });
 /** The same while its primary node is away. */
-const primaryAway = () =>
-  shutFor('PEER_UNREACHABLE', { wallet: { ...MAINNET, assets: true } });
+const primaryAway = () => stopped('PEER_UNREACHABLE');
 /** One whose asset nobody names yet. */
 const nameless = () =>
   inUsdt({ assets: { unit: 'unknown', assetBalance: null } });
@@ -114,7 +117,6 @@ const leave = async (tree: ReactTestRenderer) =>
   act(async () => tree.unmount());
 
 const WHY = { name: 'settings', row: 'unit' };
-const CANNOT_SEND = 'This version of Chicory cannot send USDT yet.';
 const AWAY = assetMessage('PEER_UNREACHABLE');
 
 describe('the way into Send and Receive', () => {
@@ -126,17 +128,18 @@ describe('the way into Send and Receive', () => {
       () => stage.dispatch({ type: 'link', request: 'lnbcrt1late' }),
     ],
   ];
+  const send = PAYS.map(([, go]) => go);
   const receive = () => stage.actions.openReceive();
+  /** One that leaves its amount to the payer. */
+  const invoice = invoiceOf({ network: 'mainnet' });
+  const link = () => stage.dispatch({ type: 'link', request: invoice });
 
   test.each<[string, WalletSnapshot, (() => void)[]]>([
-    ['holds an asset', inUsdt(), PAYS.map(([, go]) => go)],
-    ['cannot receive it now', primaryAway(), [receive]],
-    ['switches', switching(), [...PAYS.map(([, go]) => go), receive]],
-    [
-      'holds an asset nobody names yet',
-      nameless(),
-      [...PAYS.map(([, go]) => go), receive],
-    ],
+    ['cannot reach its primary', primaryAway(), [...send, receive]],
+    ['cannot send', stopped('CHANNEL_BITCOIN_SHORT'), send],
+    ['cannot receive', stopped('PEER_CHANNEL_BITCOIN_SHORT'), [receive]],
+    ['switches', switching(), [...send, receive]],
+    ['holds an asset nobody names yet', nameless(), [...send, receive]],
   ])('leads to why while the wallet %s', async (_name, read, ways) => {
     for (const go of ways) {
       const tree = await mount(<OnCanvas read={read} />);
@@ -147,6 +150,45 @@ describe('the way into Send and Receive', () => {
       expect(tree.root.findAllByType(ReceiveScreen)).toEqual([]);
       await leave(tree);
     }
+  });
+
+  test.each<[string, WalletSnapshot, (() => void)[], string]>([
+    [
+      'it can still send',
+      stopped('PEER_CHANNEL_BITCOIN_SHORT'),
+      [send[0], send[2]],
+      'send',
+    ],
+    [
+      'it can still receive',
+      stopped('CHANNEL_BITCOIN_SHORT'),
+      [receive],
+      'receive',
+    ],
+  ])('is shut one way alone while %s', async (_name, read, ways, name) => {
+    for (const go of ways) {
+      const tree = await mount(<OnCanvas read={read} />);
+      await act(async () => go());
+      expect(stage.state.scene.name).toBe(name);
+      await leave(tree);
+    }
+  });
+
+  test('is open to Send in an asset, which reads none of its bitcoin', async () => {
+    const tree = await mount(<OnCanvas read={inUsdt()} />);
+    await press(tree, copy.home.send);
+    expect(stage.state.scene.name).toBe('send');
+    const { props } = tree.root.findByType(SendScreen);
+    expect(props).toMatchObject({ asset: usdt, sendableUnits: '170000' });
+    for (const name of [
+      'balance',
+      'hold',
+      'primaryConnected',
+      'primaryExpected',
+    ]) {
+      expect(props).not.toHaveProperty(name);
+    }
+    await leave(tree);
   });
 
   test('is open to Receive in an asset, which reads none of its bitcoin', async () => {
@@ -161,14 +203,6 @@ describe('the way into Send and Receive', () => {
     await leave(tree);
   });
 
-  test('takes an open Send away, which never reads the new wallet', async () => {
-    const tree = await mount(<OnCanvas read={bitcoin()} />);
-    await act(async () => stage.actions.openSend());
-    await show(tree, inUsdt());
-    expect(stage.state.scene.name).toBe('home');
-    await leave(tree);
-  });
-
   test.each([
     ['a switch', switching()],
     [
@@ -176,17 +210,22 @@ describe('the way into Send and Receive', () => {
       inUsdt({ assets: { conversion: conversionOf('confirming') } }),
     ],
     ['an asset that nobody names any more', nameless()],
-  ])('takes an open Receive away for %s', async (_name, read) => {
+  ])('takes an open Send or Receive away for %s', async (_name, read) => {
     const from = read.unit ? inUsdt() : bitcoin();
-    const tree = await mount(<OnCanvas read={from} />);
-    await act(async () => receive());
-    expect(stage.state.scene.name).toBe('receive');
-    await show(tree, read);
-    expect(stage.state.scene.name).toBe('home');
-    await leave(tree);
+    for (const [name, go] of [
+      ['send', link],
+      ['receive', receive],
+    ] as const) {
+      const tree = await mount(<OnCanvas read={from} />);
+      await act(async () => go());
+      expect(stage.state.scene.name).toBe(name);
+      await show(tree, read);
+      expect(stage.state.scene.name).toBe('home');
+      await leave(tree);
+    }
   });
 
-  /** What is typed in Receive, as it is read out. */
+  /** What is typed in Send or Receive, as it is read out. */
   const typed = (tree: ReactTestRenderer) =>
     tree.root.findAll(
       node =>
@@ -218,47 +257,95 @@ describe('the way into Send and Receive', () => {
     await leave(tree);
   });
 
-  test('starts a Receive afresh for a wallet that came back in another unit', async () => {
-    const tree = await mount(<OnCanvas read={bitcoin()} />);
-    await act(async () => receive());
-    await enterAmount(tree, '1250');
-    expect(typed(tree)).toBe('1,250 sats');
-    await show(tree, inUsdt());
-    expect(typed(tree)).toBe('0 USDT');
+  test('leaves a Send, and a scan for one, while its reason passes by itself', async () => {
+    const tree = await mount(<OnCanvas read={inUsdt()} />);
+    await act(async () => link());
     await enterAmount(tree, '12.5', 'Amount in USDT');
-    await show(tree, inUsdt({ assets: { unit: euro } }));
-    expect(typed(tree)).toBe('0 EURT');
-    await show(tree, bitcoin());
-    expect(typed(tree)).toBe('0 sats');
+    const { key } = stage.state.scene;
+    const most = () =>
+      tree.root.findByType(SendScreen).props.sendableUnits as string | null;
+    expect(most()).toBe('170000');
+    await show(tree, primaryAway());
+    expect(stage.state.scene).toMatchObject({ name: 'send', key });
+    expect(typed(tree)).toBe('12.5 USDT');
+    // How much could go is not known then, and nothing is over it.
+    expect(most()).toBeNull();
+    await act(async () => stage.actions.back());
+    expect(stage.state.scene.name).toBe('home');
+    await press(tree, copy.home.send);
+    expect(stage.state.scene).toMatchObject(WHY);
+    await act(async () => stage.actions.back());
+    // A camera that is up stays up, and what it reads opens Send.
+    await show(tree, inUsdt());
+    await act(async () => stage.actions.openScan({ x: 0, y: 0 }));
+    await show(tree, primaryAway());
+    expect(stage.state.overlay).toMatchObject({ name: 'scan' });
+    await act(async () =>
+      stage.dispatch({
+        type: 'scanned',
+        value: invoice,
+        source: 'camera',
+      }),
+    );
+    expect(stage.state.scene).toMatchObject({
+      name: 'send',
+      prefill: invoice,
+    });
     await leave(tree);
   });
 
-  test('opens again with the read that has no reason, wherever the stage is', async () => {
-    const circle = (tree: ReactTestRenderer) =>
-      find(tree, copy.home.receive)!.props;
-    const tree = await mount(<OnCanvas read={inUsdt()} />);
-    expect(circle(tree).accessibilityHint).toBe(copy.home.receiveHint);
-    await show(tree, primaryAway());
-    expect(circle(tree).accessibilityValue).toEqual({ text: AWAY });
-    expect(circle(tree).accessibilityHint).toBe(copy.home.opensSettings);
-    await show(tree, inUsdt());
-    expect(circle(tree).accessibilityValue).not.toEqual({ text: AWAY });
-    expect(circle(tree).accessibilityHint).toBe(copy.home.receiveHint);
-    // The same while Settings is open on the reason it was refused for.
-    await show(tree, primaryAway());
-    await press(tree, copy.home.receive);
-    expect(stage.state.scene).toMatchObject(WHY);
-    expect(allText(tree)).toContain(AWAY);
-    await show(tree, inUsdt());
-    expect(stage.state.scene).toMatchObject(WHY);
-    expect(allText(tree)).not.toContain(AWAY);
-    await act(async () => stage.actions.back());
-    expect(stage.state.scene.name).toBe('home');
-    expect(circle(tree).accessibilityHint).toBe(copy.home.receiveHint);
-    await press(tree, copy.home.receive);
-    expect(stage.state.scene.name).toBe('receive');
-    await leave(tree);
-  });
+  test.each([
+    ['Send', link],
+    ['Receive', receive],
+  ])(
+    'starts a %s afresh for a wallet that came back in another unit',
+    async (_name, go) => {
+      const tree = await mount(<OnCanvas read={bitcoin()} />);
+      await act(async () => go());
+      await enterAmount(tree, '1250');
+      expect(typed(tree)).toBe('1,250 sats');
+      await show(tree, inUsdt());
+      expect(typed(tree)).toBe('0 USDT');
+      await enterAmount(tree, '12.5', 'Amount in USDT');
+      await show(tree, inUsdt({ assets: { unit: euro } }));
+      expect(typed(tree)).toBe('0 EURT');
+      await show(tree, bitcoin());
+      expect(typed(tree)).toBe('0 sats');
+      await leave(tree);
+    },
+  );
+
+  test.each([
+    [copy.home.send, copy.home.sendHint, 'send'],
+    [copy.home.receive, copy.home.receiveHint, 'receive'],
+  ])(
+    'opens again with the read that has no reason, wherever the stage is: %s',
+    async (name, hint, scene) => {
+      const circle = (tree: ReactTestRenderer) => find(tree, name)!.props;
+      const tree = await mount(<OnCanvas read={inUsdt()} />);
+      expect(circle(tree).accessibilityHint).toBe(hint);
+      await show(tree, primaryAway());
+      expect(circle(tree).accessibilityValue).toEqual({ text: AWAY });
+      expect(circle(tree).accessibilityHint).toBe(copy.home.opensSettings);
+      await show(tree, inUsdt());
+      expect(circle(tree).accessibilityValue).not.toEqual({ text: AWAY });
+      expect(circle(tree).accessibilityHint).toBe(hint);
+      // The same while Settings is open on the reason it was refused for.
+      await show(tree, primaryAway());
+      await press(tree, name);
+      expect(stage.state.scene).toMatchObject(WHY);
+      expect(allText(tree)).toContain(AWAY);
+      await show(tree, inUsdt());
+      expect(stage.state.scene).toMatchObject(WHY);
+      expect(allText(tree)).not.toContain(AWAY);
+      await act(async () => stage.actions.back());
+      expect(stage.state.scene.name).toBe('home');
+      expect(circle(tree).accessibilityHint).toBe(hint);
+      await press(tree, name);
+      expect(stage.state.scene.name).toBe(scene);
+      await leave(tree);
+    },
+  );
 
   test('keeps a payment that is out, on the wallet it was made in', async () => {
     const before = bitcoin();
@@ -272,6 +359,27 @@ describe('the way into Send and Receive', () => {
     expect(stage.state.scene.name).toBe('activity');
     await leave(tree);
   });
+
+  test.each<[string, WalletSnapshot, string]>([
+    ['its primary goes', primaryAway(), 'send'],
+    ['its balance is switched', switching(), 'activity'],
+    ['it holds another asset', inUsdt({ assets: { unit: euro } }), 'activity'],
+  ])(
+    'keeps a payment in an asset that is out as %s',
+    async (_name, read, after) => {
+      const tree = await mount(<OnCanvas read={inUsdt()} />);
+      await act(async () => link());
+      await enterAmount(tree, '12.5', 'Amount in USDT');
+      await act(async () => stage.actions.setBusy(true));
+      await show(tree, read);
+      expect(stage.state.scene.name).toBe('send');
+      expect(tree.root.findByType(SendScreen).props.asset).toEqual(usdt);
+      expect(typed(tree)).toBe('12.5 USDT');
+      await act(async () => stage.actions.setBusy(false));
+      expect(stage.state.scene.name).toBe(after);
+      await leave(tree);
+    },
+  );
 
   test('opens again once the wallet is back in bitcoin', async () => {
     const tree = await mount(<OnCanvas read={switching()} />);
@@ -456,14 +564,16 @@ describe('the balance', () => {
 describe('the circles for what cannot be done now', () => {
   const NAMES = [copy.home.send, copy.home.scan, copy.home.receive];
   const TIMEOUT = assetMessage('ASSETS_TIMEOUT');
+  const SHORT = assetMessage('CHANNEL_BITCOIN_SHORT');
   const switched = conversionOf('confirming').message;
 
   test.each<[string, WalletSnapshot, (string | null)[]]>([
-    ['an asset', inUsdt(), [CANNOT_SEND, CANNOT_SEND, null]],
+    ['an asset', inUsdt(), [null, null, null]],
+    ['a primary that is away', primaryAway(), [AWAY, AWAY, AWAY]],
     [
-      'an asset and a primary that is away',
-      primaryAway(),
-      [CANNOT_SEND, CANNOT_SEND, AWAY],
+      'no bitcoin left to carry a payment',
+      stopped('CHANNEL_BITCOIN_SHORT'),
+      [SHORT, SHORT, null],
     ],
     ['an asset nobody names', nameless(), [TIMEOUT, TIMEOUT, TIMEOUT]],
     ['a switch', switching(), [switched, switched, switched]],
@@ -502,17 +612,6 @@ describe('the circles for what cannot be done now', () => {
     await leave(tree);
   });
 
-  test('name no asset of a hidden balance', async () => {
-    const tree = await mount(<OnCanvas read={inUsdt()} />);
-    await act(async () =>
-      balance(tree, 'Total balance 1,745.80 USDT').props.onLongPress(),
-    );
-    expect(find(tree, copy.home.send)!.props.accessibilityValue).toEqual({
-      text: 'This version of Chicory cannot send this asset yet.',
-    });
-    await leave(tree);
-  });
-
   test('lead there with an old balance too, which a refresh would not open', async () => {
     const tree = await mount(<OnCanvas read={primaryAway()} stale />);
     for (const name of [copy.home.send, copy.home.receive]) {
@@ -526,9 +625,11 @@ describe('the circles for what cannot be done now', () => {
 
   test('refresh an old balance first where the way itself is open', async () => {
     const tree = await mount(<OnCanvas read={inUsdt()} stale />);
-    await press(tree, copy.home.receive);
-    expect(stage.state.scene.name).toBe('home');
-    expect(session.manualRefresh).toHaveBeenCalledTimes(1);
+    for (const name of [copy.home.send, copy.home.receive]) {
+      await press(tree, name);
+      expect(stage.state.scene.name).toBe('home');
+    }
+    expect(session.manualRefresh).toHaveBeenCalledTimes(2);
     await leave(tree);
   });
 });

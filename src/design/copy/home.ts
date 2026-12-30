@@ -132,12 +132,10 @@ export const home = {
   receiveHint: 'Creates a request others can pay.',
   scan: 'Scan a payment request',
   scanHint: 'Opens the camera to read a QR code.',
-  /** Why nothing can be sent while the wallet holds an asset. */
-  cannotSend: (asset: string) =>
-    `This version of Chicory cannot send ${asset || 'this asset'} yet.`,
-  /** Why nothing can arrive while the primary holds none of the asset here. */
-  full: 'This wallet cannot receive any more right now.',
-  /** What they do then, and the pill while the wallet switches. */
+  /** Why nothing can go that way while there is no room for a single unit. */
+  full: (way: 'send' | 'receive') =>
+    `This wallet cannot ${way} any more right now.`,
+  /** What they do while the wallet can do neither, and the pill while it switches. */
   opensSettings: 'Opens Settings.',
   settings: 'Settings',
   close: 'Close',

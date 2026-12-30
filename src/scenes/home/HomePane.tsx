@@ -138,7 +138,7 @@ export function HomePane({
     // an asset it always waits for an amount.
     const live =
       scene.name === 'send'
-        ? !stale && reviewOpensLive(scene.prefill, network)
+        ? !stale && reviewOpensLive(scene.prefill, network, !!snapshot.unit)
         : !snapshot.unit &&
           !(stale && !opening) &&
           snapshot.balance.receivableSats > 0;

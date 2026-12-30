@@ -16,6 +16,7 @@ import { PrimaryFor } from '../../../stage/panes/Primary';
 import type { Primaries } from '../../../stage/panes/Primary';
 import { StageProvider, useStageStore } from '../../../stage/StageContext';
 import {
+  assetBalanceOf,
   assetUnitOf,
   conversionOf,
   hex,
@@ -50,7 +51,13 @@ const assetError = {
   code: 'ASSETS_TIMEOUT',
   message: assetMessage('ASSETS_TIMEOUT'),
 };
-const CANNOT_SEND = 'This version of Chicory cannot send USDT yet.';
+const ALONG =
+  "Each payment you send also uses up a little of this wallet's bitcoin.";
+/** A wallet in that asset whose bitcoin still carries `count` payments. */
+const carries = (count: number | null) => ({
+  assets: { assetBalance: assetBalanceOf({ sendablePayments: count }) },
+});
+const holdsFor = (count: number | null) => inAssetOf(carries(count));
 
 const client = () =>
   ({
@@ -216,34 +223,93 @@ describe('the row', () => {
 });
 
 describe('what it opens', () => {
-  test('says what cannot be done now, each reason once, and which asset it is', async () => {
-    const drawn = async (snapshot: WalletSnapshot) => {
-      const tree = await open(snapshot);
-      const seen = visibleText(tree).join('\n');
-      await leave(tree);
-      return seen;
-    };
-    const away = assetMessage('PEER_UNREACHABLE');
-    expect(await drawn(shutFor('PEER_UNREACHABLE'))).toContain(
-      `${CANNOT_SEND} ${away}`,
-    );
-    const switched = conversionOf('confirming').message;
-    for (const [snapshot, reason] of [
-      [inAssetOf(), CANNOT_SEND],
-      [switching('confirming'), switched],
-    ] as const) {
-      expect((await drawn(snapshot)).split(reason)).toHaveLength(2);
-    }
+  const drawn = async (snapshot: WalletSnapshot) => {
+    const tree = await open(snapshot);
+    const seen = visibleText(tree);
+    await leave(tree);
+    return seen;
+  };
+  const away = assetMessage('PEER_UNREACHABLE');
+  const short = assetMessage('CHANNEL_BITCOIN_SHORT');
+  const full = 'This wallet cannot receive any more right now.';
+
+  test.each<[string, WalletSnapshot, string]>([
+    ['one that stops both ways', shutFor('PEER_UNREACHABLE'), away],
+    ['a switch', switching('confirming'), conversionOf('confirming').message],
+    ['one of sending alone', shutFor('CHANNEL_BITCOIN_SHORT'), short],
+    [
+      'one of each way',
+      shutFor('CHANNEL_BITCOIN_SHORT', {
+        assets: {
+          assetReceive: { maxUnits: '0', reason: 'INSUFFICIENT_INBOUND' },
+        },
+      }),
+      `${short} ${full}`,
+    ],
+  ])('says each reason once: %s', async (_name, snapshot, why) => {
+    const seen = await drawn(snapshot);
+    expect(seen).toContain(why);
+    expect(seen.join('\n').split(why)).toHaveLength(2);
+  });
+
+  test.each<[string, WalletSnapshot, string | null]>([
+    ['many', holdsFor(40), `${ALONG} There is enough for about 40 more.`],
+    [
+      'very many',
+      holdsFor(1234),
+      `${ALONG} There is enough for about 1,234 more.`,
+    ],
+    ['one', holdsFor(1), `${ALONG} There is enough for one more.`],
+    ['nobody knows how many', holdsFor(null), null],
+    ['none', holdsFor(0), short],
+    [
+      'none, and it says so itself',
+      shutFor('CHANNEL_BITCOIN_SHORT', carries(0)),
+      short,
+    ],
+    [
+      'none, and its primary is away',
+      shutFor('PEER_UNREACHABLE', carries(0)),
+      `${away} ${short}`,
+    ],
+    [
+      'some, but it switches',
+      inAssetOf({
+        assets: {
+          conversion: conversionOf('confirming'),
+          ...carries(40).assets,
+        },
+      }),
+      null,
+    ],
+  ])(
+    'says how many payments its bitcoin still carries: %s',
+    async (_name, snapshot, said) => {
+      const seen = (await drawn(snapshot)).filter(
+        text => text.includes(ALONG) || text.includes(short),
+      );
+      expect(seen).toEqual(said === null ? [] : [said]);
+    },
+  );
+
+  test('keeps that number to itself while the balance is hidden', async () => {
+    const tree = await open(holdsFor(40), true);
+    expect(visibleText(tree)).toContain(ALONG);
+    expect(allText(tree)).not.toMatch(/\b40\b/);
+    await leave(tree);
+  });
+
+  test('says which asset it is', async () => {
     const tree = await open(inAssetOf());
     expect(visibleText(tree)).toEqual(
       expect.arrayContaining([
-        CANNOT_SEND,
         'Test Dollar',
         words.ticker,
         GROUPED,
         words.nameProvesNothing,
       ]),
     );
+    expect(meaning(tree)).not.toMatch(/cannot (send|receive)/);
     const copied = jest.spyOn(Clipboard, 'setString');
     await press(tree, words.copyId);
     expect(copied).toHaveBeenCalledWith(usdt.assetId);
@@ -304,8 +370,6 @@ describe('what it opens', () => {
       'an unknown amount of EURT',
     ]);
     expect(visibleText(tree).filter(text => text === words.id)).toHaveLength(2);
-    // This wallet is in bitcoin, so it can pay.
-    expect(meaning(tree)).not.toContain('cannot send');
     await leave(tree);
     // The ID of the asset the wallet holds is there once.
     const holding = await open(inAssetOf({ assets: { assetsOnChain } }));
@@ -451,7 +515,7 @@ describe('being led to it', () => {
       expanded: true,
     });
     expect(landing(primaries).props.children).toBe(
-      `${CANNOT_SEND} ${assetMessage('PEER_UNREACHABLE')}`,
+      assetMessage('PEER_UNREACHABLE'),
     );
     expect(warned).toHaveBeenCalledTimes(1);
     await leave(tree);

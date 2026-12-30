@@ -1,4 +1,5 @@
-import { sats } from './shared';
+import type { Amount } from '../../amount';
+import { sats, spoken } from './shared';
 
 /** A fee rate as it is spoken: whole sats per virtual byte. */
 const perVbyte = (rate: number) =>
@@ -47,9 +48,11 @@ export const send = {
   awaitingPrimary: 'Waiting for a primary node to reconnect.',
   /** Settings > Auto-pay sent a scanned code without a hold. */
   autoPaying: (value: number) => `Paying ${sats(value)} automatically.`,
-  sendSats: (value: number) => `Send ${sats(value)}`,
+  sendSats: (value: Amount) => `Send ${spoken(value)}`,
   sendMax: 'Send everything you can',
-  recipientAtLeast: (value: number) => `Recipient at least ${sats(value)}`,
+  recipientAtLeast: (value: Amount) => `Recipient at least ${spoken(value)}`,
+  /** What a payment in units is to whoever it pays, who asked for bitcoin. */
+  recipientGets: (value: number) => `The recipient gets ${sats(value)}.`,
   routingFeeAtMost: 'Routing fee at most',
   totalDebit: 'Total debit',
   payAllFacts: (recipient: number, fee: number, debit: number) =>
@@ -75,6 +78,11 @@ export const send = {
   bitcoin: 'Bitcoin',
   directFunding: 'Direct funding',
   fee: 'Fee',
+  /** The two costs of a payment in units, which have no sum. */
+  feeAndBitcoin: (fee: Amount, along: number) =>
+    `${spoken(fee)}, and ${sats(along)} of this wallet’s bitcoin`,
+  /** After wallet-core's sentence, for an amount that alone would fit. */
+  feeOnTop: 'The fee comes on top of the amount.',
   expectedFee: 'Expected routing fee',
   about: (value: number) => `about ${sats(value)}`,
   totalAtMost: 'Total, at most',

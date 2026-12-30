@@ -81,7 +81,8 @@ import type { SharedLock, SharedSession } from './share';
  * the wallet itself when it is not (`share.ts`). Whatever it cannot do, such
  * as making a first wallet or paying from an Umbrel's, it hands to the app
  * along with the link. So it does with a wallet that cannot send
- * (`closedBy`), where the app says why.
+ * (`closedBy`), where the app says why, and with one that holds an asset: the
+ * app shows what it holds beside what a payment costs of it.
  */
 export default function PaymentSheet({ request = '' }: { request?: string }) {
   return (
@@ -283,7 +284,9 @@ function Contents({
   const phase =
     session && lock ? derivePhase(phaseInput(lock, session)).kind : null;
   const snapshot = session?.snapshot ?? null;
-  const closed = snapshot !== null && closedBy(snapshot, 'send') !== null;
+  const closed =
+    snapshot !== null &&
+    (!!snapshot.unit || closedBy(snapshot, 'send') !== null);
   // As on the canvas, a payment that is out stays until its answer, on the
   // wallet it was made in.
   const payable = useRef<typeof snapshot>(null);
