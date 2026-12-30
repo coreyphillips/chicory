@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppState, Share } from 'react-native';
+import { AppState, Share, StyleSheet } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { act } from 'react-test-renderer';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
@@ -244,6 +244,21 @@ describe('the amount', () => {
         over ? assetMessage('INSUFFICIENT_INBOUND') : undefined,
       );
       expect(waits(tree, words.continue)).toBe(!typed || over);
+    }
+    await leave(tree);
+  });
+
+  test('fills the slot with its step, so the way on is never drawn past the end of it', async () => {
+    // Android can keep the first size of a view that is about to enter. The
+    // step grew as the slot was measured, and Continue took no touch then.
+    const tree = await screen(clientOf());
+    const entering: ReactTestInstance[] = [];
+    for (let at = find(tree, words.continue)!.parent; at; at = at.parent) {
+      if (at.props.entering) entering.push(at);
+    }
+    expect(entering.length).toBeGreaterThan(0);
+    for (const { props } of entering) {
+      expect(StyleSheet.flatten(props.style)).toMatchObject({ flexGrow: 1 });
     }
     await leave(tree);
   });
