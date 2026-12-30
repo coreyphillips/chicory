@@ -367,6 +367,10 @@ export const settings = {
     underway: 'Emptying',
     /** The row's value while the wallet has not confirmed a drain started. */
     unknown: 'Status unknown',
+    /** All there is to it while the wallet holds an asset. */
+    switchFirst:
+      'This sends bitcoin to an address, and this wallet holds an asset. Switch it to bitcoin first.',
+    toHolds: 'See what this wallet holds',
     warning:
       'This closes your home channel and sends its balance and loose coins to one Bitcoin address. Your primary node must stay connected. Your next receive can open a new channel.',
     offline:

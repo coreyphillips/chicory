@@ -90,7 +90,7 @@ export interface HubShape {
   lead: boolean;
   /** The wallet has something to say of an asset (`saysUnit`). */
   unit?: boolean;
-  /** It can neither send nor receive, so what only pays is not offered. */
+  /** It can neither send nor receive, so paying by itself is not offered. */
   closed?: boolean;
   /** The embedded engine exposes peer-storage and guardian channel recovery. */
   channelRecovery?: boolean;
@@ -146,7 +146,7 @@ export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
       ];
     case 'funds':
       return [
-        ...(shape.drain && !shape.closed ? (['empty'] as const) : []),
+        ...(shape.drain ? (['empty'] as const) : []),
         ...(shape.erase ? (['erase'] as const) : []),
       ];
     case 'help':

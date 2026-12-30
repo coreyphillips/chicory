@@ -1602,6 +1602,11 @@ export function SettingsScreen({
   }, []);
   const keepWallet = useCallback(() => close('erase'), [close]);
   const keepChannel = useCallback(() => close('empty'), [close]);
+  /** Leads to what the wallet holds, from a row that must wait for bitcoin. */
+  const showHolding = useCallback(() => {
+    setOpen('unit');
+    setBack('unit');
+  }, []);
   const loadPhrase = useCallback(() => client.getRecoveryPhrase(), [client]);
 
   useEffect(() => {
@@ -1748,7 +1753,12 @@ export function SettingsScreen({
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
   const umbrel = !!onScanUmbrel;
+  // A wallet that can hold an asset has one channel, with the primary that
+  // offers it, and no copy of that lies with anybody: it has no order of
+  // primaries, no recovery services and no backup file.
+  const { assets } = snapshot.wallet;
   const recoveryAdapter = useMemo(() => recoveryAdapterOf(client), [client]);
+  const recovery = assets ? null : recoveryAdapter;
   const [recoveryInfo, setRecoveryInfo] =
     useState<DetailedRecoveryStatus | null>(null);
   const [cloudStatus, setCloudStatus] =
@@ -1757,12 +1767,12 @@ export function SettingsScreen({
     setRecoveryInfo(null);
   }, [snapshot.wallet.id]);
   useEffect(() => {
-    if (!recoveryAdapter) {
+    if (!recovery) {
       setRecoveryInfo(null);
       return;
     }
     let active = true;
-    recoveryAdapter
+    recovery
       .getDetailedRecoveryStatus()
       .then(next => {
         if (active) setRecoveryInfo(next);
@@ -1771,7 +1781,7 @@ export function SettingsScreen({
     return () => {
       active = false;
     };
-  }, [recoveryAdapter, snapshot.wallet.id, snapshot.updatedAt]);
+  }, [recovery, snapshot.wallet.id, snapshot.updatedAt]);
   useEffect(() => {
     let active = true;
     loadMobileCloudBackupStatus()
@@ -1821,9 +1831,11 @@ export function SettingsScreen({
   // A restore that needs its owner comes first in the row, then a channel on
   // hold after a cancelled transfer.
   const hold = holdValue(snapshot.fundingHold);
-  const channelRecovery = !!recoveryAdapter || !!hold;
+  const channelRecovery = !!recovery || !!hold;
   const fileBackup =
-    mobileFileBackupAvailable() && typeof client.exportMobileBackup === 'function';
+    !assets &&
+    mobileFileBackupAvailable() &&
+    typeof client.exportMobileBackup === 'function';
   const recoveryAttention = recoveryNeedsAttention(recoveryInfo);
   const recoveryHold = recoveryAttention ? null : hold;
   const recoveryValue = recoveryHold
@@ -1876,9 +1888,7 @@ export function SettingsScreen({
     backupPending,
   });
   const status = cardStatus(snapshot, live);
-  // An asset lies with the one primary that offered it, in no order of nodes,
-  // and what each holds of the wallet is counted in sats.
-  const ranked = primariesAvailable && !snapshot.unit;
+  const ranked = primariesAvailable && !assets;
   const primary = ranked
     ? primariesWords(snapshot, live)
     : primaryWords(snapshot, live);
@@ -1936,7 +1946,7 @@ export function SettingsScreen({
           </DisclosureRow>
         );
       case 'channelRecovery':
-        return recoveryAdapter || hold ? (
+        return recovery || hold ? (
           <DisclosureRow
             key="channelRecovery"
             id="channelRecovery"
@@ -1970,9 +1980,9 @@ export function SettingsScreen({
                   symbol={symbol}
                   onRefresh={onRead ?? onRefresh}
                 />
-                {recoveryAdapter ? (
+                {recovery ? (
                   <ChannelRecoveryPanel
-                    adapter={recoveryAdapter}
+                    adapter={recovery}
                     onRefresh={onRead ?? onRefresh}
                   />
                 ) : null}
@@ -2144,7 +2154,14 @@ export function SettingsScreen({
             back={back === 'empty'}
             onToggle={toggle}
           >
-            {open === 'empty' ? (
+            {open !== 'empty' ? null : closed ? (
+              <>
+                <Note>
+                  {snapshot.conversion?.message ?? words.empty.switchFirst}
+                </Note>
+                <Link label={words.empty.toHolds} onPress={showHolding} />
+              </>
+            ) : (
               <EmptyWallet
                 key={snapshot.wallet.id}
                 client={client}
@@ -2155,7 +2172,7 @@ export function SettingsScreen({
                 symbol={symbol}
                 onClose={keepChannel}
               />
-            ) : null}
+            )}
           </DisclosureRow>
         );
       case 'erase':

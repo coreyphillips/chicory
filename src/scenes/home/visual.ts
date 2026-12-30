@@ -380,13 +380,16 @@ export function receiveTargetOf(
 
 /**
  * Whether the primary a receive would go to settles offline receives, as it
- * last answered: the receive target's answer, else the one primary's.
+ * last answered: the receive target's answer, else the one primary's. Into a
+ * wallet that can hold an asset none does.
  */
 export const receiveTargetOfflineAvailable = (
-  snapshot: Pick<Snapshot, 'primary' | 'primaries'>,
+  snapshot: Pick<Snapshot, 'wallet' | 'primary' | 'primaries'>,
 ): boolean | null | undefined =>
-  primariesOf(snapshot).find(primary => primary.isReceiveTarget)
-    ?.offlineReceiveAvailable ?? snapshot.primary?.offlineReceiveAvailable;
+  snapshot.wallet.assets
+    ? false
+    : primariesOf(snapshot).find(primary => primary.isReceiveTarget)
+        ?.offlineReceiveAvailable ?? snapshot.primary?.offlineReceiveAvailable;
 
 /** Whether any ranked primary is connected; with one primary, whether it is. */
 export const anyPrimaryConnected = (
