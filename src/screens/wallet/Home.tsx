@@ -63,6 +63,7 @@ import {
 import type { HeroFrame, Launch } from '../../scenes/home/motion';
 import { SwitchVessel } from '../../scenes/home/SwitchVessel';
 import {
+  apartVisual,
   holdVisual,
   isTestNetwork,
   onHoldSats,
@@ -654,6 +655,7 @@ export function HomeScreen({
                     totalSats={total}
                     heldSats={onHoldSats(snapshot)}
                     hold={hold}
+                    apart={apartVisual(snapshot)}
                     lfbw={snapshot.wallet.lfbw}
                     connected={snapshot.primary.connected}
                     unit={unit}

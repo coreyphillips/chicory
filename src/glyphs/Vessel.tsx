@@ -30,7 +30,11 @@ import { curves, durations, springs } from '../motion/tokens';
 import { useAsked } from '../motion/useAsked';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import { unreachableSats, vesselVisual } from '../scenes/home/visual';
-import type { HoldVisual, VesselVisual } from '../scenes/home/visual';
+import type {
+  ApartVisual,
+  HoldVisual,
+  VesselVisual,
+} from '../scenes/home/visual';
 import { Unplugged } from '../scenes/send/LoopingGlyphs';
 import { usePaneActive } from '../stage/panes/Pane';
 import { radius, space, type as typography } from '../theme';
@@ -88,6 +92,8 @@ export interface VesselProps {
   heldSats?: number;
   /** Which of the two it is, why, and what money on chain does meanwhile, in words. */
   hold?: Pick<HoldVisual, 'state' | 'why' | 'waits'> | null;
+  /** The part of what is pending that stays on chain, in words alone. */
+  apart?: ApartVisual | null;
   lfbw?: WalletRecord['lfbw'];
   /**
    * Whether the primary is connected. Only a disconnection says the money
@@ -726,6 +732,7 @@ export function Vessel({
   totalSats,
   heldSats = 0,
   hold = null,
+  apart = null,
   lfbw,
   connected = true,
   unit,
@@ -1056,7 +1063,16 @@ export function Vessel({
   const unplugged = visual.reach === 'unplugged' && !masked && !opened;
   // A hidden balance hides the wait with the split. The value names what
   // is on hold first, then what is out of reach, then why the rest waits.
-  const wait = masked ? null : vesselWords(visual, hold?.waits);
+  const wait = masked
+    ? null
+    : apart && !hold?.waits
+    ? apart.words
+    : vesselWords(visual, hold?.waits);
+  const [onItsWay, onChain] = hold?.waits
+    ? [0, pendingSats]
+    : apart
+    ? [apart.rest, apart.sats]
+    : [pendingSats, 0];
   const reachWords =
     masked || !isPositive(away)
       ? null
@@ -1083,11 +1099,11 @@ export function Vessel({
           ? copy.home.balanceHidden
           : copy.home.split(
               availableSats,
-              pendingSats,
+              onItsWay,
               away,
               heldSats,
               hold?.state === 'checking',
-              !!hold?.waits,
+              onChain,
             )
       }
       accessibilityValue={spokenValue(words)}

@@ -238,7 +238,7 @@ test('the vessel names each part and respects staysOnChain', () => {
   expect(copy.home.split(10_000, 0, 3_000, 90_000, true)).toBe(
     '10,000 sats ready to send, 90,000 sats being checked, 3,000 sats out of reach',
   );
-  expect(copy.home.split(0, 5_000, 0, 90_000, false, true)).toBe(
+  expect(copy.home.split(0, 0, 0, 90_000, false, 5_000)).toBe(
     '0 sats ready to send, 5,000 sats on chain, 90,000 sats on hold',
   );
   const waiting = vesselVisual(

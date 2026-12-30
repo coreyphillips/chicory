@@ -31,8 +31,8 @@ export const home = {
   /**
    * What the vessel says: nothing about arriving when nothing is, money on
    * hold only while a channel is (or is being checked), and money out of reach
-   * only when a reserve cannot explain it. `stays`: a channel on hold keeps
-   * what is on chain there, so it does not arrive.
+   * only when a reserve cannot explain it. `onChain` is what stays there, as
+   * beside a channel on hold, so it is no part of what arrives.
    */
   split: (
     available: Amount,
@@ -40,13 +40,12 @@ export const home = {
     unreachable: Amount = 0,
     onHold: Amount = 0,
     checking = false,
-    stays = false,
+    onChain: Amount = 0,
   ) =>
     [
       `${spoken(available)} ready to send`,
-      isPositive(arriving)
-        ? `${spoken(arriving)} ${stays ? 'on chain' : 'arriving'}`
-        : '',
+      isPositive(onChain) ? `${spoken(onChain)} on chain` : '',
+      isPositive(arriving) ? `${spoken(arriving)} arriving` : '',
       isPositive(onHold)
         ? `${spoken(onHold)} ${checking ? 'being checked' : 'on hold'}`
         : '',

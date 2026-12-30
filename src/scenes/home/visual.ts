@@ -197,6 +197,41 @@ export function holdVisual(
   };
 }
 
+/**
+ * Bitcoin on chain that is not on its way anywhere: a wallet that can hold an
+ * asset has one channel, and no coin moves into it. `words` is what
+ * wallet-core says of them, which a kept view comes without. Null in a wallet
+ * that moves its coins into the channel, and in one that holds an asset, whose
+ * Home tells nothing of bitcoin.
+ */
+export interface ApartVisual {
+  sats: number;
+  /** What else is pending, which is on its way. */
+  rest: number;
+  words: string | null;
+}
+
+export function apartVisual({
+  wallet,
+  unit,
+  balance,
+  notes,
+}: Pick<
+  WalletSnapshot,
+  'wallet' | 'unit' | 'balance' | 'notes'
+>): ApartVisual | null {
+  const { pending } = balance;
+  if (!wallet.assets || unit || !pending) return null;
+  const sats = pending.unconfirmedSats + pending.confirmedSats;
+  if (!(sats > 0)) return null;
+  const words = notes.find(note => /^[\d,]+ sats are on chain\b/.test(note));
+  return {
+    sats,
+    rest: Math.max(0, balance.pendingSats - sats),
+    words: words ?? null,
+  };
+}
+
 /** Waits that clear by themselves once a transaction confirms. */
 const CONFIRMING = new Set(['splicing', 'channel-pending', 'unconfirmed']);
 /** Decisions that are moving money into the channel right now. */
