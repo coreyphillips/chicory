@@ -72,7 +72,15 @@ const NO_WORD = new Set(['RESULT_UNCERTAIN', 'UNAVAILABLE']);
  * clock may be ahead by more, so it is never less than this from the moment
  * the reply was given up.
  */
-const MAY_BEGIN_MS = 60_000;
+export const MAY_BEGIN_MS = 60_000;
+
+/** A switch that nobody has heard of, and that is too late to begin now. */
+export const neverBegan = (conversion: Conversion): Conversion => ({
+  ...conversion,
+  phase: 'returned',
+  reason: 'QUOTE_EXPIRED',
+  message: assetMessage('returned') + ' ' + assetMessage('QUOTE_EXPIRED'),
+});
 
 const codeOf = (error: unknown) => (error as { code?: string } | null)?.code;
 
@@ -97,12 +105,17 @@ export function controllerWallet(
     if (!canSpend())
       throw new Error('This phone needs spending permission on Umbrel.');
   }
+  // By how much at least this phone's clock is ahead of the Umbrel's, as of the
+  // last read. A price ends here by it, and never later than there.
+  let ahead = 0;
+  // When each price ends by the Umbrel's clock, which takes it back only as it
+  // gave it.
+  const ends = new Map<string, number>();
   // Switches started here whose start got no answer, and until when each may
   // still begin.
   const starts = new Map<string, { review: ConversionReview; until: number }>();
   /** The Umbrel's word on a switch, which counts alone once it knows of it. */
-  async function told(id: string, asked: Promise<Conversion>) {
-    const conversion = await asked;
+  function told(id: string, conversion: Conversion) {
     if (conversion.phase !== 'uncertain') starts.delete(id);
     return conversion;
   }
@@ -112,6 +125,7 @@ export function controllerWallet(
     gives: review.gives,
     gets: review.getsAbout,
     feeSats: review.feeSats,
+    feeFromBalanceSats: review.feeFromBalanceSats,
     phase: 'uncertain',
     message: assetMessage('uncertain'),
   });
@@ -122,14 +136,8 @@ export function controllerWallet(
   function unheard(id: string): Conversion | undefined {
     const start = starts.get(id);
     if (!start) return undefined;
-    if (Date.now() < start.until) return unsure(start.review);
-    const reason = 'QUOTE_EXPIRED';
-    return {
-      ...unsure(start.review),
-      phase: 'returned',
-      reason,
-      message: assetMessage('returned') + ' ' + assetMessage(reason),
-    };
+    const conversion = unsure(start.review);
+    return Date.now() < start.until ? conversion : neverBegan(conversion);
   }
   return {
     demo: false,
@@ -144,6 +152,7 @@ export function controllerWallet(
       throw new Error('Pair the wallet you want to open on Umbrel.');
     },
     async snapshot(signal?: AbortSignal) {
+      const asked = Date.now();
       const snapshot = await action<WalletSnapshot>('snapshot', [], signal);
       if (
         snapshot?.wallet?.id !== profile.walletId ||
@@ -164,6 +173,9 @@ export function controllerWallet(
       ) {
         throw new Error('Umbrel returned an incomplete balance or history.');
       }
+      ahead = asked - snapshot.updatedAt;
+      const { conversion } = snapshot;
+      if (conversion?.id) told(conversion.id, conversion);
       return snapshot;
     },
     async quoteMax(input) {
@@ -212,7 +224,9 @@ export function controllerWallet(
     },
     async quoteConversion(input) {
       spend();
-      return action('quoteConversion', [input]);
+      const review = await action<ConversionReview>('quoteConversion', [input]);
+      ends.set(review.id, review.expiresAt);
+      return { ...review, expiresAt: review.expiresAt + ahead };
     },
     // An error says that no switch of this review began, or still can, but for
     // one that the Umbrel has told of before.
@@ -224,7 +238,8 @@ export function controllerWallet(
       };
       try {
         spend();
-        const started = await told(id, action('convert', [review]));
+        const given = { ...review, expiresAt: ends.get(id) ?? expiresAt };
+        const started = told(id, await action('convert', [given]));
         // The Umbrel cannot tell either, and forgets that when it restarts.
         if (started.phase === 'uncertain') mayBegin();
         return started;
@@ -238,7 +253,7 @@ export function controllerWallet(
     },
     async getConversion(id) {
       try {
-        return await told(id, action('getConversion', [id]));
+        return told(id, await action('getConversion', [id]));
       } catch (error) {
         const start = codeOf(error) === 'NOT_FOUND' ? unheard(id) : undefined;
         if (!start) throw error;

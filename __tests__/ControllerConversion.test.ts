@@ -166,6 +166,59 @@ describe('what goes to the Umbrel', () => {
   });
 });
 
+/** What the Umbrel says of the wallet, `behind` this phone's clock. */
+const read = (behind = 0, over: object = {}) => ({
+  wallet: { id: profile.walletId, network: profile.network },
+  balance: { totalSats: 0, availableSats: 0 },
+  activity: [],
+  updatedAt: Date.now() - behind,
+  ...over,
+});
+
+describe('a price, where the clock of this phone is not that of the Umbrel', () => {
+  test.each([
+    ['ahead', 40 * MINUTE],
+    ['behind', -40 * MINUTE],
+  ])(
+    'ends by its own, %s, and goes back as the Umbrel gave it',
+    async (_name, behind) => {
+      const { request, wallet } = paired();
+      request.mockResolvedValueOnce(read(behind));
+      await wallet.snapshot();
+      const given = { ...review, expiresAt: NOW - behind + MINUTE };
+      request.mockResolvedValueOnce(given);
+      const price = await wallet.quoteConversion({ to: review.to });
+      expect(price).toEqual({ ...review, expiresAt: NOW + MINUTE });
+      request.mockResolvedValueOnce(confirming);
+      await wallet.convert(price);
+      // Its parts in their order too, by which the Umbrel knows it again.
+      const { args } = request.mock.calls[2][0];
+      expect(JSON.stringify(args)).toBe(JSON.stringify([given]));
+    },
+  );
+
+  test('ends early rather than late when the wallet took long to answer', async () => {
+    const { request, wallet } = paired();
+    request.mockImplementationOnce(async () => {
+      jest.setSystemTime(NOW + 9_000);
+      return read();
+    });
+    await wallet.snapshot();
+    request.mockResolvedValueOnce({
+      ...review,
+      expiresAt: Date.now() + MINUTE,
+    });
+    const { expiresAt } = await wallet.quoteConversion({ to: review.to });
+    expect(expiresAt).toBe(Date.now() + MINUTE - 9_000);
+  });
+
+  test('is as the Umbrel says it until the wallet has been read', async () => {
+    const { request, wallet } = paired();
+    request.mockResolvedValueOnce(review);
+    await expect(wallet.quoteConversion({ to: null })).resolves.toEqual(review);
+  });
+});
+
 describe('the start of a switch over the paired connection', () => {
   const overThe = (native: ReturnType<typeof peer>) =>
     controllerWallet(
@@ -257,6 +310,16 @@ describe('a switch whose start got no answer', () => {
     });
   });
 
+  test('keeps what of its fee the bitcoin in the wallet pays', async () => {
+    const { request, wallet } = paired();
+    request.mockRejectedValueOnce(coded('RESULT_UNCERTAIN'));
+    const back = { ...review, to: null, feeFromBalanceSats: 300 };
+    await expect(wallet.convert(back)).resolves.toEqual({
+      ...uncertain,
+      feeFromBalanceSats: 300,
+    });
+  });
+
   test('may have begun even when it is asked for again and refused', async () => {
     const { request, wallet } = await lost();
     request.mockRejectedValueOnce(coded('SWITCH_BUSY'));
@@ -310,6 +373,27 @@ describe('a switch whose start got no answer', () => {
     request.mockResolvedValueOnce(confirming);
     await expect(wallet.getConversion(review.id)).resolves.toEqual(confirming);
     // It has been heard of, so what the Umbrel says next stands by itself.
+    await expect(wallet.getConversion(review.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
+  test('is known as well once the wallet names it', async () => {
+    const { request, wallet } = await lost();
+    // No better known there, or another switch, or one without an ID.
+    for (const conversion of [
+      uncertain,
+      { ...confirming, id: 'quote-0002' },
+      { ...confirming, id: undefined },
+      null,
+    ]) {
+      request.mockResolvedValueOnce(read(0, { conversion }));
+      await wallet.snapshot();
+      await expect(wallet.getConversion(review.id)).resolves.toEqual(uncertain);
+    }
+    request.mockResolvedValueOnce(read(0, { conversion: confirming }));
+    await wallet.snapshot();
+    jest.setSystemTime(review.expiresAt + MINUTE);
     await expect(wallet.getConversion(review.id)).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
