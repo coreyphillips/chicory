@@ -44,6 +44,7 @@ import {
 } from '../stage/StageContext';
 import { useStale } from '../stage/Stage';
 import { colors } from '../theme';
+import { useSwitch } from '../useSwitch';
 import { OpeningWallet } from '../scenes/phases/Loading';
 import { Opening } from '../scenes/phases/Opening';
 import {
@@ -118,7 +119,7 @@ function RemoteCanvas({
   const view = useCanvasView();
   const active = useAppActive();
   const [status, setStatus] = useState<ControllerStatus>();
-  const [snapshot, setSnapshot] = useState<WalletSnapshot>();
+  const [latest, setSnapshot] = useState<WalletSnapshot>();
   const [lastRead, setLastRead] = useState<number>();
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -137,6 +138,34 @@ function RemoteCanvas({
   const cacheBlocked = useRef(false);
   const restored = useRef(false);
   const removing = useRef(false);
+  const live =
+    active &&
+    !resuming &&
+    !stale &&
+    !error &&
+    lastRead !== undefined &&
+    !!latest;
+  spend.current = live && !forgetting && status?.permissions?.spend === true;
+  const save = useCallback(
+    async (wallet: WalletSnapshot) => {
+      if (cacheBlocked.current || removing.current) return;
+      await saveControllerSnapshot(profile, wallet);
+    },
+    [profile],
+  );
+  const {
+    wallet: snapshot,
+    switching,
+    toKeep,
+    resume,
+  } = useSwitch({
+    client,
+    snapshot: latest,
+    live,
+    maySpend: status?.permissions?.spend === true && !forgetting,
+    refresh,
+    save,
+  });
   useBackHandler(
     snapshot || state.scene.name === 'settings' ? 'wallet' : 'offline',
   );
@@ -148,14 +177,16 @@ function RemoteCanvas({
       .then(cached => {
         if (!current) return;
         restored.current = true;
-        if (cached && !cacheBlocked.current)
+        if (cached && !cacheBlocked.current) {
+          resume(cached);
           setSnapshot(previous => previous ?? cached);
+        }
       })
       .catch(() => {});
     return () => {
       current = false;
     };
-  }, [active, profile]);
+  }, [active, profile, resume]);
 
   useEffect(() => {
     setRefreshing(false);
@@ -185,7 +216,7 @@ function RemoteCanvas({
         if (!current || removing.current) return;
         cacheBlocked.current = false;
         setSnapshot(next);
-        saveControllerSnapshot(profile, next)?.catch(() => {});
+        saveControllerSnapshot(profile, toKeep(next))?.catch(() => {});
         setLastRead(requestedAt);
         setError('');
       } catch (e) {
@@ -231,16 +262,8 @@ function RemoteCanvas({
       clearTimeout(timer);
       read.current = async () => {};
     };
-  }, [profile, active, client, transport]);
+  }, [profile, active, client, toKeep, transport]);
 
-  const live =
-    active &&
-    !resuming &&
-    !stale &&
-    !error &&
-    lastRead !== undefined &&
-    !!snapshot;
-  spend.current = live && !forgetting && status?.permissions?.spend === true;
   const scope = controllerScope(profile);
   const notes = useMemo(() => controllerNotes(profile), [profile]);
   useEffect(() => notes.close, [notes]);
@@ -387,6 +410,7 @@ function RemoteCanvas({
           symbol: view.symbol,
         }
       }
+      switching={switching}
       canSpend={status?.permissions?.spend}
       available={status?.state === 'approved' ? !!available : undefined}
       supportsDetails={status?.notifications?.receiptDetails === true}

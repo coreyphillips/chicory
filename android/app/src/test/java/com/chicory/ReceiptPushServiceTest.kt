@@ -115,6 +115,21 @@ class ReceiptPushServiceTest {
         }
     }
 
+    @Test fun unitsOfAnAssetAreShownAsTheUmbrelWroteThem() {
+        ReceiptAlerts.setShowDetails(service, scope, true)
+        fun text(details: String): String? = deliver(details).extras.getString(Notification.EXTRA_TEXT)
+        val units = """{"count":1,"method":"lightning","amountText":"32.10 USDT"}"""
+        assertEquals("\u206832.10 USDT\u2069 received.", text(units))
+        assertEquals("\u206864.20 USDT\u2069 received in total.", text("""{"count":2,"amountText":"64.20 USDT"}"""))
+        assertEquals("12 sats received.", text("""{"count":1,"amountSats":12,"amountText":"32.10 USDT"}"""))
+        for (amount in listOf("7", "\"\"", "\" \"", "\"${"9".repeat(41)}\"", "\"1\\nUSDT\"", "\"1 \\u202eTDSU\"", "\"1\\u2069 USDT\"")) {
+            assertEquals(amount, "Your Umbrel wallet received a payment.", text("""{"count":1,"amountText":$amount}"""))
+        }
+        assertEquals("Your Umbrel wallet received a payment.", deliver(units).publicVersion.extras.getString(Notification.EXTRA_TEXT))
+        ReceiptAlerts.setShowDetails(service, scope, false)
+        assertEquals("Your Umbrel wallet received a payment.", text(units))
+    }
+
     @Test fun plaintextMalformedAndRetiredSubscriptionsAreIgnored() {
         service.onMessage(PushMessage(receipt, false), instance)
         service.onMessage(PushMessage(byteArrayOf(), true), instance)

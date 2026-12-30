@@ -253,9 +253,11 @@ describe('a phone that opens on it', () => {
   });
   const serving =
     (snapshot: WalletSnapshot, spend: boolean) =>
-    ({ op }: { op: string }) =>
+    ({ op, action }: { op: string; action?: string }) =>
       op === 'status'
         ? approved(spend)
+        : action === 'listAssets'
+        ? []
         : { ...snapshot, updatedAt: Date.now() };
   const never = () => new Promise(() => {});
 

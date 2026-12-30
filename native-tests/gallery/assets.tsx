@@ -1,7 +1,8 @@
 /**
  * A wallet in an asset, and one that switches between units (REDESIGN.md 5 and
  * 6). First the screens as the app's own stage draws them, over the shared
- * fixtures. Then the parts at their extremes, over what wallet-core's demo
+ * fixtures, and all that makes a switch from Settings on a phone that is paired
+ * with such a wallet. Then the parts at their extremes, over what wallet-core's demo
  * client holds of an asset: the balance over its split, the keypad that enters
  * an amount, and Activity's rows, one of them a switch from bitcoin, each put
  * together here as its screen puts it together.
@@ -9,7 +10,11 @@
 import React, { useEffect, useState } from 'react';
 import type { ComponentProps, ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { DEMO_ASSETS, DemoWalletClient } from '@beignet/wallet-core';
+import {
+  DEMO_ASSETS,
+  DemoWalletClient,
+  assetMessage,
+} from '@beignet/wallet-core';
 import type {
   Activity,
   AssetUnit,
@@ -33,6 +38,8 @@ import {
   inAssetOf,
   requestOf,
 } from '../../test-support/fixtures';
+import { Paired, priceOf } from '../../test-support/paired';
+import type { PairedUmbrel } from '../../test-support/paired';
 import { MAINNET, onMainnet, present } from './fakes';
 import { changing, glyph, touched } from './glyphs';
 import { press } from './shots';
@@ -121,6 +128,7 @@ const holding =
 /** A bitcoin wallet in a switch of `phase` to that asset. */
 const switching = (phase: Conversion['phase']) => () =>
   onMainnet({
+    wallet: { assets: true },
     assets: { conversion: conversionOf(phase) },
     activity: [
       switchRow(phase, phase === 'uncertain' ? 'uncertain' : 'pending'),
@@ -193,6 +201,125 @@ const screens: Shot[] = [
   screen('settings, in place of a payment', holding(), () => ({
     open: [open.send()],
   })),
+  screen('settings, an asset wallet that is to be emptied', holding(), () => ({
+    open: [open.settings()],
+    steps: [press(copy.settings.empty.link)],
+  })),
+];
+
+// The switch, on a phone that is paired with the wallet.
+
+const words = copy.settings.switching;
+const EURO = assetUnitOf({
+  assetId: 'e5'.repeat(32),
+  name: 'Euro Test',
+  ticker: 'EURX',
+});
+const OFFERS = [
+  USDT,
+  EURO,
+  assetUnitOf({ assetId: 'e6'.repeat(32), name: null, ticker: null }),
+];
+const refusal = (code: string) =>
+  Object.assign(new Error(assetMessage(code)), { code });
+
+/** A wallet of bitcoin that can hold an asset. */
+const inBitcoin = () => onMainnet({ wallet: { assets: true }, activity: [] });
+
+/** Settings on the row that switches the wallet, after `steps` in it. */
+const switcher = (
+  name: string,
+  read: () => WalletSnapshot,
+  umbrel: () => PairedUmbrel = () => ({}),
+  steps: Step[] = [],
+): Shot => {
+  const shot = screen(`switch, ${name}`, read, () => ({ ...row(), steps }));
+  return {
+    ...shot,
+    make: () => {
+      const { view, ...take } = shot.make();
+      return {
+        ...take,
+        view: (
+          <Paired read={read()} offers={OFFERS} {...umbrel()}>
+            {view}
+          </Paired>
+        ),
+      };
+    },
+  };
+};
+const tapped = [press(words.see('USDT'))];
+const agree: Step[] = (['down', 'complete'] as const).map(
+  step => drive => drive.hold(words.hold('USDT'), step),
+);
+/** A hold on the price of that asset, and what the Umbrel answers. */
+const agreed = (
+  name: string,
+  start?: Conversion | Error,
+  after?: () => WalletSnapshot,
+) =>
+  switcher(
+    name,
+    inBitcoin,
+    () => ({ price: priceOf(), start, after: after?.() }),
+    [...tapped, ...agree],
+  );
+
+const switches: Shot[] = [
+  switcher('what is offered', inBitcoin),
+  switcher('from an asset', holding()),
+  switcher('nothing is offered', inBitcoin, () => ({ offers: [] })),
+  switcher('nobody can say what is offered', inBitcoin, () => ({
+    offers: refusal('PEER_UNREACHABLE'),
+  })),
+  switcher('the asset is not offered any more', holding(), () => ({
+    offers: [EURO],
+  })),
+  switcher('on a phone that may not spend', inBitcoin, () => ({
+    spend: false,
+  })),
+  switcher('no answer from the Umbrel', holding(), () => ({ live: false })),
+  switcher('asking for a price', inBitcoin, undefined, tapped),
+  switcher(
+    'no price',
+    inBitcoin,
+    () => ({ price: refusal('SWITCH_BUSY') }),
+    tapped,
+  ),
+  switcher('a price', inBitcoin, () => ({ price: priceOf() }), tapped),
+  switcher(
+    'a price back to bitcoin',
+    holding(),
+    () => ({
+      price: priceOf({
+        to: null,
+        gives: { unit: USDT, units: '174580' },
+        getsAbout: { unit: null, sats: 0 },
+        feeFromBalanceSats: 300,
+        warnings: [
+          {
+            code: 'UNPAID_INVOICES',
+            message: assetMessage('UNPAID_INVOICES'),
+          },
+        ],
+      }),
+    }),
+    [press(words.see(words.bitcoin))],
+  ),
+  switcher(
+    'a price that has run out',
+    inBitcoin,
+    () => ({ price: priceOf({ expiresAt: 1 }) }),
+    tapped,
+  ),
+  agreed('no answer to the hold yet'),
+  agreed('that did not begin', refusal('SWITCH_CHANGED')),
+  switcher('under way', switching('confirming')),
+  agreed('done', conversionOf('done'), holding()),
+  agreed('not made', conversionOf('returned')),
+  agreed('its result not known', conversionOf('uncertain')),
+  switcher('that waits for somebody', switching('stuck')),
 ];
 
 type Draw = (read: WalletSnapshot) => ReactElement;
@@ -437,6 +564,7 @@ const activities: Shot[] = [
 
 export const ASSETS: Shot[] = [
   ...screens,
+  ...switches,
   ...wallets,
   ...keypads,
   ...activities,

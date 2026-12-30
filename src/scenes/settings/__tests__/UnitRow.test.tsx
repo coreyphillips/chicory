@@ -1,12 +1,14 @@
 import React from 'react';
 import type { PropsWithChildren } from 'react';
+import { AccessibilityInfo } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { act } from 'react-test-renderer';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
-import type { WalletSnapshot } from '@beignet/wallet-core';
+import type { FundingHold, WalletSnapshot } from '@beignet/wallet-core';
 import { copy } from '../../../design/copy';
 import { haptics } from '../../../design/haptics';
+import * as Backup from '../../../services/fullBackup';
 import type { WalletAdapter } from '../../../services/wallet';
 import type { CanvasSession, CanvasView } from '../../../stage/Canvas';
 import { PrimaryFor } from '../../../stage/panes/Primary';
@@ -93,7 +95,11 @@ type Asked = Pick<
 
 const settings = (
   snapshot: WalletSnapshot,
-  { hidden = false, ...asked }: { hidden?: boolean } & Asked = {},
+  {
+    hidden = false,
+    wallet = client(),
+    ...asked
+  }: { hidden?: boolean; wallet?: WalletAdapter } & Asked = {},
   primaries: Primaries = new Map(),
 ) =>
   mount(
@@ -101,7 +107,7 @@ const settings = (
       <PrimaryFor primaries={primaries} scene="settings">
         <SettingsLayer
           snapshot={snapshot}
-          client={client()}
+          client={wallet}
           session={session}
           view={{ ...look, hidden }}
           stale={false}
@@ -303,21 +309,108 @@ describe('what it opens', () => {
   });
 });
 
-test('for an asset wallet the page reads no sats, and offers no more than it can do', async () => {
-  const tree = await settings(
-    inAssetOf({ primaries: [primaryOf(1), primaryOf(2)] }),
+describe('what an asset wallet is not offered', () => {
+  const { empty, primaries, primary, phone } = copy.settings;
+
+  test('is anything that reads its sats, or pays with them', async () => {
+    const tree = await settings(
+      inAssetOf({ primaries: [primaryOf(1), primaryOf(2)] }),
+    );
+    expect(allText(tree)).not.toContain(phone.autoPay);
+    await press(tree, primary.heading);
+    expect(allText(tree)).not.toMatch(/\bsats\b|\u20BF/);
+    await leave(tree);
+    const mid = await settings(switching('confirming'));
+    expect(allText(mid)).not.toContain(phone.autoPay);
+    await leave(mid);
+  });
+
+  test.each<[string, WalletSnapshot, string]>([
+    ['holds one', inAssetOf(), empty.switchFirst],
+    ['switches', switching('confirming'), conversionOf('confirming').message],
+  ])(
+    'is to be emptied while it %s, and is led to what it holds',
+    async (_name, snapshot, why) => {
+      const wallet = client();
+      const tree = await settings(snapshot, { wallet });
+      await press(tree, empty.link);
+      expect(visibleText(tree)).toContain(why);
+      expect(find(tree, empty.review)).toBeUndefined();
+      expect(allText(tree)).not.toMatch(/\bsats\b|\u20BF/);
+      const moved = jest.spyOn(AccessibilityInfo, 'sendAccessibilityEvent');
+      moved.mockClear();
+      await press(tree, empty.toHolds);
+      await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+      expect(
+        moved.mock.calls.map(
+          ([node]) =>
+            (node as unknown as ReactTestInstance).props.accessibilityLabel,
+        ),
+      ).toEqual([words.heading]);
+      expect(find(tree, words.heading)!.props.accessibilityState).toMatchObject(
+        { expanded: true },
+      );
+      expect(visibleText(tree)).not.toContain(empty.toHolds);
+      expect(wallet.prepareDrain).not.toHaveBeenCalled();
+      await leave(tree);
+    },
   );
-  expect(find(tree, copy.settings.empty.link)).toBeUndefined();
-  expect(allText(tree)).not.toContain(copy.settings.phone.autoPay);
-  // One primary offered the asset, in no order of nodes.
-  expect(find(tree, copy.settings.primaries.heading)).toBeUndefined();
-  await press(tree, copy.settings.primary.heading);
-  expect(allText(tree)).not.toMatch(/\bsats\b|₿/);
-  await leave(tree);
-  const mid = await settings(switching('confirming'));
-  expect(find(mid, copy.settings.empty.link)).toBeUndefined();
-  expect(allText(mid)).not.toContain(copy.settings.phone.autoPay);
-  await leave(mid);
+
+  // Its channel lies with one primary, and with nobody a copy of it.
+  test('is an order of primaries, recovery services or a backup file, in bitcoin too', async () => {
+    jest.spyOn(Backup, 'mobileFileBackupAvailable').mockReturnValue(true);
+    const wallet = Object.assign(client(), {
+      getConfig: jest.fn().mockResolvedValue({ primariesAvailable: true }),
+      getDetailedRecoveryStatus: jest.fn(() => new Promise(() => {})),
+      exportMobileBackup: jest.fn(),
+    }) as unknown as WalletAdapter;
+    const ranked = { primaries: [primaryOf(1), primaryOf(2)] };
+    const rows = [primaries.heading, 'Channel recovery', 'Backup & sync'];
+    const seen = async (snapshot: WalletSnapshot) => {
+      const tree = await settings(snapshot, { wallet });
+      const drawn = rows.filter(name => find(tree, name));
+      const one = !!find(tree, primary.heading);
+      await leave(tree);
+      return { drawn, one };
+    };
+    expect(await seen(snapshotOf(ranked))).toEqual({ drawn: rows, one: false });
+    for (const snapshot of [
+      snapshotOf({ ...ranked, wallet: { assets: true } }),
+      inAssetOf(ranked),
+    ]) {
+      expect(await seen(snapshot)).toEqual({ drawn: [], one: true });
+    }
+  });
+
+  test('is not the close of a channel on hold, which gets its money out', async () => {
+    const fundingHold: FundingHold = {
+      state: 'held',
+      sats: 90_000,
+      cancelled: { kind: 'deposit', sats: 60_000 },
+      exit: 'close',
+      channels: [
+        {
+          channelId: hex(7, 32),
+          state: 'held',
+          exit: 'close',
+          txid: hex(8, 32),
+          conflictTxid: hex(9, 32),
+        },
+      ],
+    };
+    const wallet = Object.assign(client(), {
+      getDetailedRecoveryStatus: jest.fn(() => new Promise(() => {})),
+      quoteForceClose: jest.fn(() => new Promise(() => {})),
+    }) as unknown as WalletAdapter;
+    const tree = await settings(
+      { ...snapshotOf({ wallet: { assets: true } }), fundingHold },
+      { wallet },
+    );
+    await press(tree, 'Channel recovery');
+    expect(visibleText(tree)).toContain(copy.settings.hold.title(false));
+    expect(wallet).toHaveProperty('quoteForceClose.mock.calls', [[hex(7, 32)]]);
+    await leave(tree);
+  });
 });
 
 describe('being led to it', () => {

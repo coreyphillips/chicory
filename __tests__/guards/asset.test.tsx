@@ -1,12 +1,13 @@
 import React from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { act } from 'react-test-renderer';
-import { DemoWalletClient } from '@beignet/wallet-core';
+import { DemoWalletClient, assetMessage } from '@beignet/wallet-core';
 import type {
   Activity,
   Conversion,
   WalletSnapshot,
 } from '@beignet/wallet-core';
+import { copy } from '../../src/design/copy';
 import { timeLabel } from '../../src/scenes/activity/model';
 import { ActivityScreen } from '../../src/screens/wallet/Activity';
 import { DetailScreen } from '../../src/screens/wallet/Detail';
@@ -24,13 +25,16 @@ import {
 } from '../../test-support/fixtures';
 import { guard, mount } from '../../test-support/guard';
 import type { GuardedState } from '../../test-support/guard';
+import { Paired, priceOf } from '../../test-support/paired';
+import type { PairedUmbrel } from '../../test-support/paired';
+import { activate, press } from '../../test-support/query';
 
 /**
  * A wallet that holds an asset, and one that switches between units, under the
  * copy guard (REDESIGN.md rule 1) and the accessibility check (section 9): the
  * whole canvas with its balance and its rows, a row and a detail of every kind
- * in units and of a switch in every phase, and the row in Settings that says
- * what the wallet holds.
+ * in units and of a switch in every phase, the row in Settings that says what the
+ * wallet holds, and on a paired phone all that makes a switch from there.
  */
 const usdt = assetUnitOf();
 const plain = assetUnitOf({ name: null, ticker: null });
@@ -228,6 +232,62 @@ const switching = (
   });
 const notReady = { code: 'NOT_READY', message: 'Not ready yet.' };
 
+const words = copy.settings.switching;
+const OFFERS = [
+  usdt,
+  assetUnitOf({
+    assetId: 'e5'.repeat(32),
+    name: 'Euro Test',
+    ticker: 'EURX',
+  }),
+  assetUnitOf({ assetId: 'e6'.repeat(32), name: null, ticker: null }),
+];
+const refusal = (code: string) =>
+  Object.assign(new Error(assetMessage(code)), { code });
+const inBitcoin = (over: Parameters<typeof snapshotOf>[0] = {}) =>
+  snapshotOf({ ...over, wallet: { ...MAINNET, assets: true } });
+/** A price back to bitcoin that the asset does not cover, with all it can say. */
+const back = priceOf({
+  to: null,
+  gives: { unit: usdt, units: '174580' },
+  getsAbout: { unit: null, sats: 0 },
+  feeFromBalanceSats: 300,
+  warnings: [
+    { code: 'UNPAID_INVOICES', message: assetMessage('UNPAID_INVOICES') },
+  ],
+});
+
+/**
+ * Settings of a paired wallet on the row that switches it, `asked` for the
+ * price of a unit there, and `held` to agree to that.
+ */
+const paired = (
+  name: string,
+  read: WalletSnapshot,
+  {
+    asked,
+    held,
+    hidden,
+    ...umbrel
+  }: PairedUmbrel & { asked?: string; held?: boolean; hidden?: boolean } = {},
+): GuardedState => ({
+  name: `paired: ${name}`,
+  render: async () => {
+    const tree = await mount(
+      <Paired read={read} hidden={hidden} offers={OFFERS} {...umbrel}>
+        <OnCanvas read={read} hidden={hidden} />
+      </Paired>,
+    );
+    await act(async () => stage.actions.openUnit());
+    if (asked) await press(tree, words.see(asked));
+    if (asked && held) await activate(tree, words.hold(asked));
+    return tree;
+  },
+  // What the status row calls the wallet.
+  data: [...dataOf([...read.activity]), 'Umbrel'],
+  tickers: TICKERS,
+});
+
 const GUARDED: GuardedState[] = [
   canvas('an asset', holding()),
   canvas('an asset, hidden', holding(), { hidden: true }),
@@ -279,6 +339,61 @@ const GUARDED: GuardedState[] = [
       assets: { assetsOnChain: [{ unit: usdt, units: '7' }] },
     }),
     { settings: true },
+  ),
+  paired('what a wallet in bitcoin can switch to', inBitcoin()),
+  paired('what a wallet in an asset can switch to', holding()),
+  paired('asking what is offered', inBitcoin(), { offers: undefined }),
+  paired('nothing is offered', inBitcoin(), { offers: [] }),
+  paired('nobody can say what is offered', inBitcoin(), {
+    offers: refusal('PEER_UNREACHABLE'),
+  }),
+  paired('the asset is not offered any more', holding(), { offers: [] }),
+  paired('a phone that may not spend', inBitcoin(), { spend: false }),
+  paired('the Umbrel does not answer', holding(), { live: false }),
+  paired('asking for a price', inBitcoin(), { asked: 'USDT' }),
+  paired('no price', inBitcoin(), {
+    asked: 'USDT',
+    price: refusal('SWITCH_BUSY'),
+  }),
+  paired('a price', inBitcoin(), { asked: 'USDT', price: priceOf() }),
+  paired('a price, hidden', inBitcoin(), {
+    asked: 'USDT',
+    price: priceOf(),
+    hidden: true,
+  }),
+  paired('a price back to bitcoin', holding(), {
+    asked: 'Bitcoin',
+    price: back,
+  }),
+  paired('a price that has run out', inBitcoin(), {
+    asked: 'USDT',
+    price: priceOf({ expiresAt: 1 }),
+  }),
+  paired('a hold nobody has answered yet', inBitcoin(), {
+    asked: 'USDT',
+    held: true,
+    price: priceOf(),
+  }),
+  paired('a hold that began nothing', inBitcoin(), {
+    asked: 'USDT',
+    held: true,
+    price: priceOf(),
+    start: refusal('SWITCH_CHANGED'),
+  }),
+  ...(['done', 'returned', 'closed', 'uncertain'] as const).map(phase =>
+    paired(`a hold that ended: ${phase}`, inBitcoin(), {
+      asked: 'USDT',
+      held: true,
+      price: priceOf(),
+      start: conversionOf(phase),
+      after: phase === 'done' ? holding() : undefined,
+    }),
+  ),
+  ...(['confirming', 'stuck'] as const).map(phase =>
+    paired(
+      `a switch: ${phase}`,
+      inBitcoin({ assets: { conversion: conversionOf(phase) } }),
+    ),
   ),
   ...Object.entries(EVERY).flatMap(([name, item]) => [
     row(name, [item]),

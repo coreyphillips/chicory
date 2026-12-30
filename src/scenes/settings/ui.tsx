@@ -635,32 +635,63 @@ export function Chevron({ open }: { open?: boolean }) {
  * `expanded`, when given, says the row opens something below it and whether
  * that is open now; the chevron turns to match. The label wraps between its
  * words and shrinks rather than break one (`wholeWords`), and the glyphs grow
- * with the text size.
+ * with the text size. `detail` is drawn under the label, and heard as `said`.
+ * `busy` turns the chevron into an orbit while what the row asked for is under
+ * way, and `focus` lands a screen reader on it.
  */
 export function Row({
   glyph,
   label,
+  detail,
+  said,
   onPress,
   accessibilityLabel,
   accessibilityHint,
   expanded,
+  busy = false,
+  disabled = false,
+  focus = false,
 }: {
   glyph?: GlyphName;
   label: string;
+  detail?: string;
+  said?: string;
   onPress: () => unknown;
   accessibilityLabel?: string;
   accessibilityHint?: string;
   expanded?: boolean;
+  busy?: boolean;
+  disabled?: boolean;
+  focus?: boolean;
 }) {
   const live = usePaneActive();
+  const target = useFocus(focus);
   const size = useGlyphSize(20);
   const slot = useGlyphSize(ROW_GLYPH);
+  const inactive = disabled || busy;
+  const name = (
+    <Text
+      {...wholeWords(label)}
+      style={detail ? styles.rowName : styles.rowLabel}
+    >
+      {label}
+    </Text>
+  );
   return (
     <Pressable
+      ref={target}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
-      accessibilityState={expanded === undefined ? undefined : { expanded }}
+      accessibilityValue={detail ? { text: said ?? detail } : undefined}
+      accessibilityState={
+        inactive
+          ? { expanded, disabled: true, busy }
+          : expanded === undefined
+          ? undefined
+          : { expanded }
+      }
+      disabled={inactive || undefined}
       hitSlop={HIT_SLOP}
       onPress={
         live
@@ -670,17 +701,29 @@ export function Row({
             }
           : undefined
       }
-      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.row,
+        pressed ? styles.pressed : disabled && styles.inactive,
+      ]}
     >
       {glyph ? (
         <View style={[styles.rowGlyph, { width: slot }]}>
           <Glyph name={glyph} size={size} color={palette.steam} />
         </View>
       ) : null}
-      <Text {...wholeWords(label)} style={styles.rowLabel}>
-        {label}
-      </Text>
-      <Chevron open={expanded} />
+      {detail ? (
+        <View style={styles.rowWords}>
+          {name}
+          <Text style={styles.rowDetail}>{detail}</Text>
+        </View>
+      ) : (
+        name
+      )}
+      {busy ? (
+        <Working size={size} color={palette.steam} />
+      ) : (
+        <Chevron open={expanded} />
+      )}
     </Pressable>
   );
 }
@@ -1625,6 +1668,10 @@ const styles = StyleSheet.create({
   },
   rowGlyph: { alignItems: 'center' },
   rowLabel: { ...type.body, color: palette.cream, flex: 1 },
+  // The same over a detail, which it stays close to.
+  rowName: { ...type.body, color: palette.cream },
+  rowWords: { flex: 1 },
+  rowDetail: { fontSize: 14, lineHeight: 20, color: palette.steam },
 
   // A value that does not fit beside its label takes the line below.
   line: {

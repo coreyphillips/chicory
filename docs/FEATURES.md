@@ -41,6 +41,7 @@ The phone can open wallets that run on an Umbrel beside its own. The README has 
 - **The next launch opens the wallet that was open.** If the phone cannot read which one that was, it opens the paired wallet that it can read, and says which one it is.
 - **Forget pairing** takes the open wallet's pairing off the phone, with its saved balance, notifications and private notes. The others stay, and the phone's own wallet opens.
 - **A paired wallet that holds an asset** shows its balance and its payments in that asset. This version cannot send or receive one yet, and Settings says so.
+- **Switching between bitcoin and an asset.** For a paired wallet that can hold an asset, Settings > This wallet holds lists what its primary node offers. A tap asks for the price, which says what the wallet gives, about what it gets and the fee, and a hold agrees to it. The switch takes three blocks, about half an hour and sometimes much longer, and nothing can be sent or received until it is done. The money in the channel of such a wallet lives on the Umbrel's disk alone, so keep small amounts there.
 - **Payment notifications** work for one paired wallet at a time. Tapping one while another wallet is open leaves that wallet open.
 
 ## Amounts and the balance

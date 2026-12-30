@@ -198,6 +198,24 @@ describe('the way into Send and Receive', () => {
     await leave(tree);
   });
 
+  test.each<[string, true | undefined, boolean]>([
+    ['is offered to a wallet in bitcoin alone', undefined, true],
+    ['is not offered to one that can hold an asset', true, false],
+  ])('while the wallet is closed %s', async (_name, assets, offered) => {
+    const config = await client.getConfig();
+    const asked = jest
+      .spyOn(client, 'getConfig')
+      .mockResolvedValue({ ...config, offlineReceiveAvailable: true });
+    const tree = await mount(
+      <OnCanvas read={bitcoin({ wallet: { ...MAINNET, assets } })} />,
+    );
+    await press(tree, copy.home.receive);
+    expect(tree.root.findAllByType(ReceiveScreen)).toHaveLength(1);
+    expect(!!find(tree, copy.receive.offline)).toBe(offered);
+    await leave(tree);
+    asked.mockRestore();
+  });
+
   test('is never touched for a wallet in bitcoin', async () => {
     const tree = await mount(<OnCanvas read={bitcoin()} />);
     await show(tree, bitcoin({ wallet: { ...MAINNET, assets: true } }));
