@@ -457,7 +457,7 @@ function RowPress({
  * A line through an amount that never moved. It draws across when a payment
  * fails or expires on screen, and is simply there for one that already had.
  */
-function Strike({ struck }: { struck: boolean }) {
+export function Strike({ struck }: { struck: boolean }) {
   const reach = useSharedValue(struck ? 1 : 0);
   useEffect(() => {
     reach.set(

@@ -1,8 +1,9 @@
 /**
  * A wallet in an asset, and one that switches between units (REDESIGN.md 5 and
  * 6). First the screens as the app's own stage draws them, over the shared
- * fixtures, and all that makes a switch from Settings on a phone that is paired
- * with such a wallet. Then the parts at their extremes, over what wallet-core's demo
+ * fixtures, with Receive in units, and all that makes a switch from Settings on a
+ * phone that is paired with such a wallet. Then the parts at their extremes, over
+ * what wallet-core's demo
  * client holds of an asset: the balance over its split, the keypad that enters
  * an amount, and Activity's rows, one of them a switch from bitcoin, each put
  * together here as its screen puts it together.
@@ -19,6 +20,7 @@ import type {
   Activity,
   AssetUnit,
   Conversion,
+  ReceiveQuote,
   WalletSnapshot,
 } from '@beignet/wallet-core';
 import type { Amount, AssetAmount } from '../../src/amount';
@@ -29,6 +31,7 @@ import { Vessel } from '../../src/glyphs/Vessel';
 import { ActivityRow } from '../../src/scenes/activity/ActivityRow';
 import { amountsOf } from '../../src/scenes/activity/visual';
 import { AmountReadout } from '../../src/scenes/keypad/AmountReadout';
+import type { WalletAdapter } from '../../src/services/wallet';
 import { HOME } from '../../src/stage/layout';
 import { space } from '../../src/theme';
 import {
@@ -36,7 +39,12 @@ import {
   assetUnitOf,
   conversionOf,
   inAssetOf,
+  receiptOf,
   requestOf,
+  shutFor,
+  unitsQuoteOf,
+  unitsReceiptOf,
+  unitsRequestOf,
 } from '../../test-support/fixtures';
 import { Paired, priceOf } from '../../test-support/paired';
 import type { PairedUmbrel } from '../../test-support/paired';
@@ -125,6 +133,8 @@ const holding =
   (assets: Partial<WalletSnapshot> = {}, activity = STORY) =>
   () =>
     present(inAssetOf({ wallet: MAINNET, activity, assets }));
+/** The same while its primary node is away. */
+const away = () => present(shutFor('PEER_UNREACHABLE', { wallet: MAINNET }));
 /** A bitcoin wallet in a switch of `phase` to that asset. */
 const switching = (phase: Conversion['phase']) => () =>
   onMainnet({
@@ -169,6 +179,7 @@ const screens: Shot[] = [
     'home in an asset without a name',
     holding({ unit: UNNAMED }, [ROWS.bitcoin]),
   ),
+  screen('home in an asset, its primary away', away),
   screen('home, switching', switching('confirming')),
   screen('home, a switch that waits for somebody', switching('stuck')),
   screen('home, a switch nobody knows the end of', switching('uncertain')),
@@ -195,6 +206,7 @@ const screens: Shot[] = [
   detail('detail of a switch that waits', switchRow('stuck', 'pending')),
   detail('detail of a switch that was not made', ROWS.not),
   screen('settings, what a wallet in an asset holds', holding(), row),
+  screen('settings, what cannot be done while the primary is away', away, row),
   screen('settings, a switch', switching('confirming'), row),
   screen('settings, a switch that waits', switching('stuck'), row),
   // The stage leads whoever asks to pay to the row that says why not.
@@ -205,6 +217,93 @@ const screens: Shot[] = [
     open: [open.settings()],
     steps: [press(copy.settings.empty.link)],
   })),
+];
+
+const refusal = (code: string) =>
+  Object.assign(new Error(assetMessage(code)), { code });
+
+// Receive in the asset.
+
+/** Keys `text` in, one key a step. */
+const keyed = (text: string): Step[] =>
+  [...text].map(key =>
+    press(key === '.' ? copy.amount.point : copy.keypad.digits[Number(key)]),
+  );
+const toPrice = [...keyed('12.5'), press(copy.receive.continue)];
+const toRequest = [...toPrice, press(copy.receive.create)];
+
+/** Receive after `steps`, over a wallet that answers as `client` has it. */
+const receiving = (
+  name: string,
+  steps: Step[] = [],
+  client: () => Partial<WalletAdapter> = () => ({}),
+  read = holding(),
+) =>
+  screen(`receive in an asset, ${name}`, read, () => ({
+    open: [open.receive()],
+    steps,
+    client: {
+      quoteReceive: async () => present(unitsQuoteOf()),
+      receive: async () => present(unitsRequestOf()),
+      getReceiveStatus: async () => receiptOf('waiting'),
+      ...client(),
+    },
+  }));
+const priced = (over: Partial<ReceiveQuote>) => () => ({
+  quoteReceive: async () => present(unitsQuoteOf(over)),
+});
+const unpriced = (code: string) => () => ({
+  quoteReceive: async () => {
+    throw refusal(code);
+  },
+});
+const receives: Shot[] = [
+  receiving('an amount required'),
+  receiving('an amount', keyed('12.5')),
+  receiving('more than can arrive', keyed('500.01')),
+  receiving('an amount refused', toPrice, unpriced('PRIMARY_LIMIT')),
+  receiving('the primary away', toPrice, unpriced('PEER_UNREACHABLE')),
+  receiving('no price', toPrice, unpriced('PEER_GAVE_NO_PRICE')),
+  receiving('a price', toPrice),
+  receiving(
+    'a price with a fee',
+    toPrice,
+    priced({ openingFeeUnits: '30', netUnits: '1220' }),
+  ),
+  receiving('a price that has run out', toPrice, priced({ expiresAt: 1 })),
+  receiving('the request', toRequest),
+  receiving('the request, run out', toRequest, () => ({
+    receive: async () => present(unitsRequestOf({ expiresAt: 1 })),
+  })),
+  ...(['completed', 'failed'] as const).flatMap(phase => {
+    const name = phase === 'failed' ? 'taken back on chain' : 'received';
+    const came = () => ({
+      getReceiveStatus: async () => unitsReceiptOf(phase),
+    });
+    return [
+      receiving(name, toRequest, came),
+      receiving(`${name}, hidden`, [hideBalance, ...toRequest], came),
+    ];
+  }),
+  ...(['a price', 'the request', 'received'] as const).map(name => {
+    const most = { unit: LONG_EIGHT, units: MOST };
+    return receiving(
+      `${name}, the longest amount and a long ticker`,
+      [
+        ...keyed('1'),
+        press(copy.receive.continue),
+        ...(name === 'a price' ? [] : [press(copy.receive.create)]),
+      ],
+      () => ({
+        ...priced({ ...most, openingFeeUnits: MOST, netUnits: MOST })(),
+        receive: async () => present(unitsRequestOf(most)),
+        ...(name === 'received'
+          ? { getReceiveStatus: async () => unitsReceiptOf('completed', most) }
+          : {}),
+      }),
+      holding({ unit: LONG_EIGHT, assetReceive: { maxUnits: MOST } }),
+    );
+  }),
 ];
 
 // The switch, on a phone that is paired with the wallet.
@@ -220,8 +319,6 @@ const OFFERS = [
   EURO,
   assetUnitOf({ assetId: 'e6'.repeat(32), name: null, ticker: null }),
 ];
-const refusal = (code: string) =>
-  Object.assign(new Error(assetMessage(code)), { code });
 
 /** A wallet of bitcoin that can hold an asset. */
 const inBitcoin = () => onMainnet({ wallet: { assets: true }, activity: [] });
@@ -488,12 +585,6 @@ function Entry({ asset, start = '' }: { asset: AssetUnit; start?: string }) {
   );
 }
 
-/** Keys `text` in, one key a step. */
-const keyed = (text: string): Step[] =>
-  [...text].map(key =>
-    press(key === '.' ? copy.amount.point : copy.keypad.digits[Number(key)]),
-  );
-
 const keypads: Shot[] = [
   // Its point can be pressed until there is one.
   touched('keypad for an asset, before its point', () => ({
@@ -564,6 +655,7 @@ const activities: Shot[] = [
 
 export const ASSETS: Shot[] = [
   ...screens,
+  ...receives,
   ...switches,
   ...wallets,
   ...keypads,

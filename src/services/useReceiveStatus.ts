@@ -72,7 +72,8 @@ export function useReceiveStatus(
             ? previous
             : { request: request!, client, status },
         );
-        if (status.phase === 'completed') {
+        // Units that were taken back stay so.
+        if (status.phase === 'completed' || status.phase === 'failed') {
           completed = true;
           callback.current();
         } else if (!detected && status.phase !== 'waiting') {

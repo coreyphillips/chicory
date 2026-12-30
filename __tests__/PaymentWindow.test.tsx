@@ -26,6 +26,7 @@ import {
   assetUnitOf,
   hex,
   snapshotOf,
+  unitsRequestOf,
 } from '../test-support/fixtures';
 
 /**
@@ -333,6 +334,44 @@ describe('the window', () => {
       await show([requestRow(), ...rows]);
       return window.received.mock.calls;
     };
+
+    test.each<[string, Partial<Activity>, string[][]]>([
+      [
+        'paid, and says them',
+        { status: 'completed', asset: { unit: usdt, units: '1250' } },
+        [['Payment received', '12.50 USDT']],
+      ],
+      [
+        'taken back on chain, and says nothing arrived',
+        { status: 'failed', asset: { unit: usdt, units: '1250', lost: true } },
+        [],
+      ],
+    ])('stays for a request until it is %s', async (_name, over, said) => {
+      const made = unitsRequestOf({
+        createdAt: NOW,
+        expiresAt: NOW + 10 * 60_000,
+      });
+      // The history has it under its payment, before it is paid and after.
+      const row = requestRow({
+        id: `payment:${made.paymentHash}`,
+        paymentHash: made.paymentHash,
+        receiveRequest: made,
+      });
+      offerRequest(made);
+      await show([row]);
+      await move('background');
+      expect(window.open).toHaveBeenCalledWith(
+        copy.home.notice.receiving,
+        copy.home.notice.connected,
+      );
+      const ended = await start();
+      await act(async () => jest.advanceTimersByTime(2 * 60_000));
+      expect(ended()).toBe(false);
+      await show([{ ...row, kind: 'received', ...over }]);
+      expect(window.received.mock.calls).toEqual(said);
+      await act(async () => jest.advanceTimersByTime(SETTLE_MS));
+      expect(ended()).toBe(true);
+    });
 
     test('says one sum for each unit that came in', async () => {
       const said = await saidOf(

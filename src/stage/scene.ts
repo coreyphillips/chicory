@@ -1,4 +1,5 @@
 import type { Activity } from '@beignet/wallet-core';
+import type { Way } from '../holding';
 import type { Tab } from '../services/useWalletSession';
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -78,6 +79,8 @@ export type Overlay =
   | { name: 'create'; restoring: boolean; key: number }
   | null;
 
+export type Closed = Record<Way, boolean>;
+
 export type StageState = {
   scene: Scene;
   /**
@@ -89,11 +92,12 @@ export type StageState = {
   /** A payment or a new wallet is in flight, so nothing may leave it. */
   busy: boolean;
   /**
-   * The wallet can neither send nor receive (`closedBy` in holding.ts). Every
-   * way into Send, Receive and a scan of a payment then leads to the row of
-   * Settings that says why, and the request is dropped.
+   * What the wallet cannot do now (`closedBy` in holding.ts). Every way into a
+   * Send that is closed, a scan of a payment among them, and into a Receive
+   * that is, leads to the row of Settings that says why, and the request is
+   * dropped.
    */
-  closed: boolean;
+  closed: Closed;
   /** The innermost surface's own step, which answers back before the stack. */
   step: string | null;
   /** The last key handed out. */
@@ -113,7 +117,7 @@ export type StageAction =
   | { type: 'overlay'; overlay: Unkeyed<NonNullable<Overlay>> }
   | { type: 'scanned'; value: string; source: ScanSource }
   | { type: 'busy'; busy: boolean }
-  | { type: 'close'; closed: boolean }
+  | { type: 'close'; closed: Closed }
   | { type: 'step'; step: string | null };
 
 type SceneName = Scene['name'];
@@ -145,7 +149,7 @@ export function initialStage(): StageState {
     stack: [],
     overlay: null,
     busy: false,
-    closed: false,
+    closed: { send: false, receive: false },
     step: null,
     key: 0,
   };
@@ -214,7 +218,12 @@ function sendOver(
 }
 
 /** Whether a scene is there to send or to receive. */
-const pays = (name: SceneName) => name === 'send' || name === 'receive';
+const pays = (name: SceneName): name is Way =>
+  name === 'send' || name === 'receive';
+
+/** Whether a scene is for what the wallet cannot do now. */
+const isClosed = ({ closed }: StageState, name: SceneName) =>
+  pays(name) && closed[name];
 
 /** Settings over home, on the row that says why nothing can be paid. */
 function whyOver(state: StageState): StageState {
@@ -228,17 +237,20 @@ function whyOver(state: StageState): StageState {
 }
 
 /**
- * The stage as the wallet closes for payments, or opens again. An idle Send, a
- * Receive and a scan for either go at once, since nothing in them can be used.
- * One that waits for an answer stays until it has it (`busy`).
+ * The stage as the wallet closes for a payment, or opens again. An idle Send
+ * with any scan for it, and a Receive, go at once as theirs closes, since
+ * nothing in them can be used. One that waits for an answer stays until it has
+ * it (`busy`).
  */
-function closeOver(state: StageState, closed: boolean): StageState {
+function closeOver(state: StageState, closed: Closed): StageState {
   const next = { ...state, closed };
-  if (!closed || state.busy) return next;
-  if (pays(state.scene.name)) {
+  if (state.busy) return next;
+  if (isClosed(next, state.scene.name)) {
     return settle(next, { scene: base(state), stack: [], overlay: null });
   }
-  return state.overlay?.name === 'scan' && state.overlay.target === 'home'
+  return closed.send &&
+    state.overlay?.name === 'scan' &&
+    state.overlay.target === 'home'
     ? settle(next, { overlay: null })
     : next;
 }
@@ -254,7 +266,7 @@ function stackUnder(state: StageState, name: SceneName): Scene[] {
 
 function openScene(state: StageState, request: Unkeyed<Scene>): StageState {
   if (!canOpen(state, request.name)) return state;
-  if (state.closed && pays(request.name)) return whyOver(state);
+  if (isClosed(state, request.name)) return whyOver(state);
   const key = state.key + 1;
   return settle(state, {
     scene: { ...request, key },
@@ -329,13 +341,13 @@ export function stageReducer(
       // A link that lands mid-payment is dropped rather than queued, so it
       // can never take the place of the payment on screen.
       if (state.busy) return state;
-      return state.closed
+      return state.closed.send
         ? whyOver(state)
         : sendOver(state, action.request, action.source);
     case 'overlay':
       if (state.busy || state.overlay) return state;
       if (
-        state.closed &&
+        state.closed.send &&
         action.overlay.name === 'scan' &&
         action.overlay.target === 'home'
       ) {
@@ -352,7 +364,7 @@ export function stageReducer(
       if (state.overlay.target !== 'home') {
         return settle(state, { overlay: null });
       }
-      return state.closed
+      return state.closed.send
         ? whyOver(state)
         : sendOver(state, action.value, action.source);
     case 'busy': {
@@ -360,12 +372,13 @@ export function stageReducer(
       const next = { ...state, busy: action.busy };
       // Its answer came while the wallet had closed: Activity keeps how it
       // ended, and nothing on the screen it leaves could be used again.
-      return state.closed && !action.busy && pays(state.scene.name)
+      return !action.busy && isClosed(state, state.scene.name)
         ? switchTab(next, 'Activity')
         : next;
     }
     case 'close':
-      return state.closed === action.closed
+      return state.closed.send === action.closed.send &&
+        state.closed.receive === action.closed.receive
         ? state
         : closeOver(state, action.closed);
     case 'step':

@@ -23,9 +23,10 @@ export interface UnitPanelProps {
 }
 
 /**
- * Why nothing can be sent or received. Drawn as Settings arrives, for whoever
- * was led here by a payment that cannot be made, it is where a screen reader
- * lands, and also where it is what the person's own hold brought (`landed`).
+ * Why something cannot be sent or received now. Drawn as Settings arrives, for
+ * whoever was led here by a payment that cannot be made, it is where a screen
+ * reader lands, and also where it is what the person's own hold brought
+ * (`landed`).
  */
 function Reason({
   tone,
@@ -64,7 +65,7 @@ function Asset({ unit }: { unit: AssetUnit }) {
 }
 
 /**
- * What "This wallet holds" opens in Settings: why nothing can be sent or
+ * What "This wallet holds" opens in Settings: why nothing can be sent, or
  * received, while that is so, how a switch between units stands, which asset
  * the wallet holds, and the units of any that lie on chain, outside the
  * channel. Its amounts are hidden with the balance; which asset it is stays,
@@ -78,7 +79,9 @@ export function UnitPanel({
   landed = false,
 }: UnitPanelProps & { landed?: boolean }) {
   const { unit, conversion, assetsOnChain, assetError } = snapshot;
-  const closed = closedBy(snapshot);
+  // One reason is one sentence, whatever it stops.
+  const reasons = [closedBy(snapshot, 'send'), closedBy(snapshot, 'receive')];
+  const closed = [...new Set(reasons)].filter(Boolean).join(' ');
   const held = unit && unit !== 'unknown' ? unit : null;
   const line = (label: string, amount: Amount) => (
     <Line
@@ -116,7 +119,10 @@ export function UnitPanel({
           ) : null}
         </>
       ) : null}
-      {unit && assetError && !isKnown(holdingOf(snapshot).total) ? (
+      {unit &&
+      assetError &&
+      !closed.includes(assetError.message) &&
+      !isKnown(holdingOf(snapshot).total) ? (
         <Note>{assetError.message}</Note>
       ) : null}
       {held ? <Asset unit={held} /> : null}

@@ -71,7 +71,7 @@ test('the stage starts at home with nothing to go back to', () => {
     stack: [],
     overlay: null,
     busy: false,
-    closed: false,
+    closed: { send: false, receive: false },
     step: null,
     key: 0,
   });
@@ -287,7 +287,7 @@ describe('busy', () => {
       stack: [],
       overlay: null,
       busy: false,
-      closed: false,
+      closed: { send: false, receive: false },
       step: null,
       key: 1,
     });
@@ -623,15 +623,19 @@ test('a notification opens Activity from paired Settings and leaves an active pa
   }
 });
 
+const close = (send: boolean, receive = send): StageAction => ({
+  type: 'close',
+  closed: { send, receive },
+});
+const why = { name: 'settings', row: 'unit', refused: true };
+
 /**
- * A wallet that holds an asset, or that switches between units, can neither send
- * nor receive in this version. The stage refuses for every caller, since one that
- * forgot to ask would open bitcoin's Send on an asset's units.
+ * A wallet that switches between units, or whose asset nobody names, can neither
+ * send nor receive. The stage refuses for every caller, since one that forgot to
+ * ask would open bitcoin's Send on an asset's units.
  */
 describe('while Send and Receive are closed', () => {
-  const close = (closed: boolean): StageAction => ({ type: 'close', closed });
   const closed = run(close(true));
-  const why = { name: 'settings', row: 'unit', refused: true };
 
   test.each<[string, StageAction[], StageAction]>([
     ['Send', [], openSend()],
@@ -664,7 +668,7 @@ describe('while Send and Receive are closed', () => {
     for (const action of [openActivity, openDetail, openSettings, create]) {
       expect(stageReducer(closed, action)).toEqual({
         ...run(action),
-        closed: true,
+        closed: closed.closed,
       });
     }
     // Opened by hand, Settings is where it always was.
@@ -698,7 +702,7 @@ describe('while Send and Receive are closed', () => {
     expect(next.scene).toBe(open.stack[0]);
     expect(next.stack).toEqual([]);
     expect(next.overlay).toBeNull();
-    expect(next.closed).toBe(true);
+    expect(next.closed).toEqual(closed.closed);
   });
 
   test('so does a scan from Home, and what is open beside them stays', () => {
@@ -712,7 +716,7 @@ describe('while Send and Receive are closed', () => {
       const open = run(...before);
       expect(stageReducer(open, close(true))).toEqual({
         ...open,
-        closed: true,
+        closed: closed.closed,
       });
     }
   });
@@ -726,7 +730,7 @@ describe('while Send and Receive are closed', () => {
     };
     const gone = from(run(scanFrom('home')), close(true));
     expect(stageReducer(gone, read)).toBe(gone);
-    const late = { ...run(scanFrom('home')), closed: true };
+    const late = { ...run(scanFrom('home')), closed: closed.closed };
     const next = stageReducer(late, read);
     expect(next.scene).toMatchObject(why);
     expect(JSON.stringify(next)).not.toContain(REQUEST);
@@ -738,7 +742,7 @@ describe('while Send and Receive are closed', () => {
   ])('%s with its answer out stays, and ends in Activity', (_name, open) => {
     const busy = run(open, { type: 'busy', busy: true });
     const waits = stageReducer(busy, close(true));
-    expect(waits).toEqual({ ...busy, closed: true });
+    expect(waits).toEqual({ ...busy, closed: closed.closed });
     const ended = stageReducer(waits, { type: 'busy', busy: false });
     expect(ended.scene.name).toBe('activity');
     expect(names(ended)).toEqual(['home']);
@@ -762,9 +766,83 @@ describe('while Send and Receive are closed', () => {
       { type: 'reset' },
       { type: 'tab', tab: 'Settings' },
     ] as StageAction[]) {
-      expect(stageReducer(closed, action).closed).toBe(true);
+      expect(stageReducer(closed, action).closed).toBe(closed.closed);
     }
     const start = initialStage();
     expect(stageReducer(start, close(false))).toBe(start);
+  });
+});
+
+/** A wallet in an asset may be able to do the one and not the other. */
+describe('while one of the two is closed', () => {
+  const noSend = run(close(true, false));
+  const noReceive = run(close(false, true));
+  const link: StageAction = { type: 'link', request: REQUEST };
+
+  test('each leads to why by itself, and the other opens', () => {
+    for (const action of [openSend(REQUEST), scanFrom('home'), link]) {
+      const next = stageReducer(noSend, action);
+      expect(next.scene).toMatchObject(why);
+      expect(next.overlay).toBeNull();
+      expect(JSON.stringify(next)).not.toContain(REQUEST);
+      expect(stageReducer(noReceive, action)).toEqual({
+        ...run(action),
+        closed: noReceive.closed,
+      });
+    }
+    expect(stageReducer(noReceive, openReceive).scene).toMatchObject(why);
+    expect(stageReducer(noSend, openReceive).scene.name).toBe('receive');
+  });
+
+  test('what is open for the other stays as one closes', () => {
+    const receiving = run(openReceive);
+    expect(stageReducer(receiving, close(true, false))).toEqual({
+      ...receiving,
+      closed: noSend.closed,
+    });
+    expect(stageReducer(receiving, close(false, true)).scene.name).toBe('home');
+    for (const before of [
+      [openSend(REQUEST)],
+      [openSend(), scanFrom('send')],
+      [scanFrom('home')],
+    ]) {
+      const open = run(...before);
+      expect(stageReducer(open, close(false, true))).toEqual({
+        ...open,
+        closed: noReceive.closed,
+      });
+      const gone = stageReducer(open, close(true, false));
+      expect(gone.scene.name).toBe('home');
+      expect(gone.overlay).toBeNull();
+    }
+  });
+
+  test('a link over an open Receive leads to why it is not paid', () => {
+    const next = from(noSend, openReceive, link);
+    expect(next.scene).toMatchObject(why);
+    expect(names(next)).toEqual(['home']);
+  });
+
+  test('one that closes with its answer out ends in Activity, the other where it is', () => {
+    const busy = (open: StageAction, over: StageAction) =>
+      from(run(open, { type: 'busy', busy: true }), over, {
+        type: 'busy',
+        busy: false,
+      }).scene.name;
+    expect(busy(openReceive, close(true, false))).toBe('receive');
+    expect(busy(openReceive, close(false, true))).toBe('activity');
+    expect(busy(openSend(REQUEST), close(false, true))).toBe('send');
+    expect(busy(openSend(REQUEST), close(true, false))).toBe('activity');
+  });
+
+  test('either opens again by itself, wherever the stage is', () => {
+    const settings = stageReducer(noReceive, openReceive);
+    const again = stageReducer(settings, close(false));
+    expect(again.scene).toBe(settings.scene);
+    expect(from(again, { type: 'back' }, openReceive).scene.name).toBe(
+      'receive',
+    );
+    expect(stageReducer(noSend, close(true, false))).toBe(noSend);
+    expect(stageReducer(noReceive, close(false, true))).toBe(noReceive);
   });
 });

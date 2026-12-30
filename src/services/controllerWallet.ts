@@ -4,6 +4,8 @@ import type {
   Conversion,
   ConversionCheck,
   ConversionReview,
+  ReceiveQuote,
+  ReceiveRequest,
   SendResult,
   WalletSnapshot,
 } from '@beignet/wallet-core';
@@ -111,6 +113,15 @@ export function controllerWallet(
   // When each price ends by the Umbrel's clock, which takes it back only as it
   // gave it.
   const ends = new Map<string, number>();
+  /** A price with its end by this phone's clock, and the same as it was given. */
+  function byThisClock<T extends ReceiveQuote | ConversionReview>(price: T): T {
+    ends.set(price.id, price.expiresAt);
+    return { ...price, expiresAt: price.expiresAt + ahead };
+  }
+  function asGiven<T extends ReceiveQuote | ConversionReview>(price: T): T {
+    const expiresAt = ends.get(price.id);
+    return expiresAt === undefined ? price : { ...price, expiresAt };
+  }
   // Switches started here whose start got no answer, and until when each may
   // still begin.
   const starts = new Map<string, { review: ConversionReview; until: number }>();
@@ -204,11 +215,21 @@ export function controllerWallet(
         };
       }
     },
-    quoteReceive(input) {
-      return action('quoteReceive', [input ?? {}]);
+    // In an asset the price is good for a minute, and the request made at it for
+    // a few, so both end by this phone's clock.
+    async quoteReceive(input) {
+      const quote = await action<ReceiveQuote>('quoteReceive', [input ?? {}]);
+      return quote.unit ? byThisClock(quote) : quote;
     },
-    receive(quote) {
-      return action('receive', [quote]);
+    async receive(quote) {
+      const made = await action<ReceiveRequest>('receive', [asGiven(quote)]);
+      if (!made.unit) return made;
+      const { createdAt, expiresAt } = made;
+      return {
+        ...made,
+        createdAt: createdAt && createdAt + ahead,
+        expiresAt: expiresAt + ahead,
+      };
     },
     getReceiveStatus(request) {
       return action('getReceiveStatus', [request]);
@@ -224,9 +245,9 @@ export function controllerWallet(
     },
     async quoteConversion(input) {
       spend();
-      const review = await action<ConversionReview>('quoteConversion', [input]);
-      ends.set(review.id, review.expiresAt);
-      return { ...review, expiresAt: review.expiresAt + ahead };
+      return byThisClock(
+        await action<ConversionReview>('quoteConversion', [input]),
+      );
     },
     // An error says that no switch of this review began, or still can, but for
     // one that the Umbrel has told of before.
@@ -238,8 +259,7 @@ export function controllerWallet(
       };
       try {
         spend();
-        const given = { ...review, expiresAt: ends.get(id) ?? expiresAt };
-        const started = told(id, await action('convert', [given]));
+        const started = told(id, await action('convert', [asGiven(review)]));
         // The Umbrel cannot tell either, and forgets that when it restarts.
         if (started.phase === 'uncertain') mayBegin();
         return started;

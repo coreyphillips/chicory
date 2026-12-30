@@ -120,10 +120,12 @@ export function HomePane({
     landless: boolean;
     key: number;
   } | null>(null);
-  // A scene that goes as the wallet closes for payments leaves from the look
-  // it had.
-  const closed = closedBy(snapshot) !== null;
-  if (spending && !closed && state.scene.name === shown) {
+  // A scene that goes as the wallet closes for it leaves from the look it had.
+  if (
+    spending &&
+    closedBy(snapshot, shown) === null &&
+    state.scene.name === shown
+  ) {
     const scene = state.scene;
     const landless =
       landsOn?.key === scene.key
@@ -132,11 +134,14 @@ export function HomePane({
           heldRequest(scene.prefill, snapshot.activity) !== null;
     // Send's hold waits for a live balance whichever way the wallet is
     // opening. Receive's Continue is held back only by a gated old balance:
-    // while the wallet opens it takes the tap and waits for the live read.
+    // while the wallet opens it takes the tap and waits for the live read. In
+    // an asset it always waits for an amount.
     const live =
       scene.name === 'send'
         ? !stale && reviewOpensLive(scene.prefill, network)
-        : !(stale && !opening) && snapshot.balance.receivableSats > 0;
+        : !snapshot.unit &&
+          !(stale && !opening) &&
+          snapshot.balance.receivableSats > 0;
     if (
       landsOn?.live !== live ||
       landsOn.landless !== landless ||
@@ -244,8 +249,8 @@ export function HomePane({
   const { height } = useWindowDimensions();
   const clear = Math.max(0, panes.stops.home - (height - bottom));
 
-  // Closed, the circles ask all the same, and the stage leads them to why.
-  const viewOnly = location?.readOnly && !closed;
+  // Closed, Send and Scan ask all the same, and the stage leads them to why.
+  const viewOnly = location?.readOnly && closedBy(snapshot, 'send') === null;
   // Send opens empty, whatever a control passes its handler.
   const openSend = useCallback(() => actions.openSend(), [actions]);
   const openScan = useCallback(

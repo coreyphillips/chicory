@@ -711,7 +711,7 @@ describe('the hold', () => {
     ]);
     // The whole app knows of it at once.
     expect(shared().conversion).toMatchObject({ phase: 'starting' });
-    expect(closedBy(shared())).toBe(assetMessage('starting'));
+    expect(closedBy(shared(), 'send')).toBe(assetMessage('starting'));
     await start.is(conversionOf('starting'));
     await pass(3 * READ);
     expect(times('convert')).toBe(1);
@@ -821,7 +821,7 @@ describe('after the hold', () => {
     expect(drawn()).toContain(assetMessage(phase));
     expect(assetMessage(phase)).toContain(said);
     expect(find(page, SEE_USDT)).toBeDefined();
-    expect(closedBy(shared())).toBeNull();
+    expect(closedBy(shared(), 'send')).toBeNull();
   });
 
   test('the answer to the hold is not believed over a wallet that knows better', async () => {
@@ -836,7 +836,7 @@ describe('after the hold', () => {
     await pass(READ);
     expect(umbrel.asked).toContainEqual(['getConversion', toUsdt().id]);
     expect(drawn()).toContain(assetMessage('returned'));
-    expect(closedBy(shared())).toBeNull();
+    expect(closedBy(shared(), 'send')).toBeNull();
     // One that has ended is not asked for again.
     const asked = times('getConversion');
     await pass(3 * READ);
@@ -864,7 +864,7 @@ describe('after the hold', () => {
     umbrel.wallet = inBitcoin();
     await pass(READ);
     expect(drawn()).not.toContain(assetMessage('agreeing'));
-    expect(closedBy(shared())).toBeNull();
+    expect(closedBy(shared(), 'send')).toBeNull();
     expect(find(page, SEE_USDT)).toBeDefined();
     expect(times('getConversion')).toBe(0);
   });
@@ -1030,7 +1030,7 @@ describe('a start whose answer is lost', () => {
   test('is not known, and nothing else can be started', async () => {
     await lost();
     expect(drawn()).toContain(assetMessage('uncertain'));
-    expect(closedBy(shared())).toBe(assetMessage('uncertain'));
+    expect(closedBy(shared(), 'send')).toBe(assetMessage('uncertain'));
     expect(find(page, SEE_USDT)).toBeUndefined();
     expect(canHold(TO_USDT)).toBe(false);
     // Activity has it too, where the words send the person.
@@ -1062,7 +1062,7 @@ describe('a start whose answer is lost', () => {
     await pass(3 * READ);
     expect(drawn()).toContain(assetMessage('returned'));
     expect(drawn()).not.toContain(assetMessage('uncertain'));
-    expect(closedBy(shared())).toBeNull();
+    expect(closedBy(shared(), 'send')).toBeNull();
     expect(shared().activity).toEqual([]);
     await pass(READ);
     expect((await kept()).conversion ?? null).toBeNull();
@@ -1074,7 +1074,7 @@ describe('a start whose answer is lost', () => {
     umbrel.online = false;
     await pass(10 * MINUTE);
     expect(drawn()).toContain(assetMessage('uncertain'));
-    expect(closedBy(shared())).toBe(assetMessage('uncertain'));
+    expect(closedBy(shared(), 'send')).toBe(assetMessage('uncertain'));
   });
 
   test('is what the wallet says as soon as it names it', async () => {
@@ -1100,7 +1100,7 @@ describe('the app closed in between', () => {
     umbrel.online = false;
     await look();
     expect(drawn()).toContain(assetMessage('uncertain'));
-    expect(closedBy(shared())).toBe(assetMessage('uncertain'));
+    expect(closedBy(shared(), 'send')).toBe(assetMessage('uncertain'));
     expect(find(page, SEE_USDT)).toBeUndefined();
     // It answers, and does not know of it: it can still begin.
     umbrel.online = true;
@@ -1152,7 +1152,7 @@ describe('the app closed in between', () => {
     await close();
     await look();
     expect(find(page, SEE_USDT)).toBeDefined();
-    expect(closedBy(shared())).toBeNull();
+    expect(closedBy(shared(), 'send')).toBeNull();
   });
 });
 

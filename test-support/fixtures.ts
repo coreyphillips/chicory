@@ -16,6 +16,8 @@ import type {
   PaymentStatus,
   PrimariesPolicy,
   PrimaryStatus,
+  ReceiveQuote,
+  ReceiveRequest,
   ReceiveRequestDetails,
   ReceiveStatus,
   WalletRecord,
@@ -125,7 +127,13 @@ export function snapshotOf({
   /** What the snapshot says of assets; absent for a wallet that cannot hold one. */
   assets?: Pick<
     Partial<WalletSnapshot>,
-    'unit' | 'assetBalance' | 'assetError' | 'assetsOnChain' | 'conversion'
+    | 'unit'
+    | 'assetBalance'
+    | 'assetSend'
+    | 'assetReceive'
+    | 'assetError'
+    | 'assetsOnChain'
+    | 'conversion'
   >;
 } = {}): WalletSnapshot {
   const record = walletOf(wallet);
@@ -178,10 +186,19 @@ const SEALED = new Proxy({} as WalletSnapshot['balance'], {
   },
 });
 
-/** A wallet that holds 1,745.80 USDT, or whatever `over.assets` says it holds. */
+/**
+ * A wallet that holds 1,745.80 USDT and can receive 500.00 more, or whatever
+ * `over.assets` says. Of an asset that nobody names it says what stops it, as
+ * wallet-core does.
+ */
 export function inAssetOf(
   over: Omit<NonNullable<Parameters<typeof snapshotOf>[0]>, 'balance'> = {},
 ): WalletSnapshot {
+  const { unit, assetError } = over.assets ?? {};
+  const stopped = unit === 'unknown' && {
+    maxUnits: null,
+    reason: assetError?.code ?? 'ASSETS_TIMEOUT',
+  };
   return {
     ...snapshotOf({
       ...over,
@@ -189,6 +206,8 @@ export function inAssetOf(
       assets: {
         unit: assetUnitOf(),
         assetBalance: assetBalanceOf(),
+        assetSend: stopped || { maxUnits: '170000' },
+        assetReceive: stopped || { maxUnits: '50000' },
         conversion: null,
         ...over.assets,
       },
@@ -196,6 +215,20 @@ export function inAssetOf(
     balance: SEALED,
   };
 }
+
+/**
+ * A wallet in that asset which can receive nothing now, for `reason`. One whose
+ * primary node is away says that of the node too.
+ */
+export const shutFor = (
+  reason: string,
+  over: Parameters<typeof inAssetOf>[0] = {},
+): WalletSnapshot =>
+  inAssetOf({
+    ...over,
+    primary: { connected: reason !== 'PEER_UNREACHABLE', ...over.primary },
+    assets: { assetReceive: { maxUnits: '0', reason }, ...over.assets },
+  });
 
 /**
  * One ranked primary, at `rank`, connected and ready with a channel, the
@@ -265,6 +298,65 @@ export function requestOf(
     ...over,
   };
 }
+
+/** What asking for 12.50 USDT costs, as wallet-core gives the price. */
+export const unitsQuoteOf = (
+  over: Partial<ReceiveQuote> = {},
+): ReceiveQuote => ({
+  id: 'units-request',
+  amountSats: 5_012,
+  description: '',
+  feeSats: 0,
+  netSats: 5_012,
+  unit: assetUnitOf(),
+  units: '1250',
+  openingFeeUnits: '0',
+  netUnits: '1250',
+  expiresAt: NOW + 60_000,
+  warnings: [],
+  ...over,
+});
+
+/** The request made at that price: a Lightning invoice and nothing else. */
+export function unitsRequestOf(
+  over: Partial<ReceiveRequest> = {},
+): ReceiveRequest {
+  const bolt11 = over.bolt11 ?? `lnbcrt50120n1p${hex(310, 120)}`;
+  return {
+    id: 'units-request',
+    uri: bolt11,
+    bolt11,
+    paymentHash: hex(110),
+    amountSats: 5_012,
+    description: '',
+    feeSats: 0,
+    unit: assetUnitOf(),
+    units: '1250',
+    openingFeeUnits: '0',
+    createdAt: NOW,
+    expiresAt: NOW + 600_000,
+    warnings: [],
+    demo: false,
+    bitcoinTracking: 'lightning-only',
+    ...over,
+  };
+}
+
+/** What that request brought: all of it, or units that were taken back. */
+export const unitsReceiptOf = (
+  phase: 'completed' | 'failed',
+  asset: Partial<NonNullable<ReceiveStatus['asset']>> = {},
+): ReceiveStatus =>
+  receiptOf(phase, {
+    receivedSats: phase === 'completed' ? 5_012 : 0,
+    confirmedSats: phase === 'completed' ? 5_012 : 0,
+    asset: {
+      unit: assetUnitOf(),
+      units: '1250',
+      ...(phase === 'failed' ? { lost: true } : {}),
+      ...asset,
+    },
+  });
 
 /**
  * What a request has received: nothing yet, part, some confirming, all, or

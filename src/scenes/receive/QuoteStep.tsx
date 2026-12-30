@@ -8,15 +8,19 @@ import {
 } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 import type { ReceiveQuote } from '@beignet/wallet-core';
+import { isAsset, isPositive } from '../../amount';
+import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import { palette } from '../../design/palette';
 import { ExpiryRing } from '../../glyphs/ExpiryRing';
 import { inlineAmount } from '../../glyphs/InlineAmount';
+import { Odometer } from '../../glyphs/Odometer';
 import { Whisper } from '../../glyphs/Whisper';
 import { stagger } from '../../motion/presets';
 import { usePaneActive } from '../../stage/panes/Pane';
 import { amountIn, space, symbolBeside, type as typography } from '../../theme';
+import { AskedUnits } from './AskedUnits';
 import {
   CONTROL,
   CONTROL_ROW,
@@ -28,7 +32,7 @@ import {
 } from './controls';
 import type { Focus } from './focus';
 import { useReceiveHost } from './host';
-import { feeGlyph } from './model';
+import { askedOf, feeGlyph } from './model';
 import type { Refused } from './model';
 import { useBloom, useTestNetwork } from './tone';
 
@@ -42,6 +46,8 @@ export const SIGN = 24;
 const FIGURE = typography.amount.fontSize;
 /** The size of the fee and net lines. */
 const LINE = typography.line.fontSize;
+/** The column of the glyph for how it arrives. */
+const RAIL = 24;
 /** How far the system's text size grows the asked amount. */
 const FIGURE_SCALE = 1.2;
 
@@ -60,6 +66,9 @@ const FIGURE_SCALE = 1.2;
  * refreshes the wallet instead. Tapping the amount goes back to change it.
  * In the scene (`room`) the control is pinned to the bottom of the step,
  * where the amount step's Continue was, with a refusal beside it.
+ *
+ * A quote for an asset is the same sum in its units, and under the amount are
+ * the sats its payer is asked for, which are the price.
  */
 export function QuoteStep({
   quote,
@@ -104,16 +113,27 @@ export function QuoteStep({
   const { bloom } = useBloom();
   const test = useTestNetwork();
   const { room } = useReceiveHost();
-  const { fontScale } = useWindowDimensions();
-  const asked = quote.amountSats
-    ? amountIn(quote.amountSats, 'sats', symbol)
-    : null;
-  const glyph = feeGlyph({
-    offline,
-    feeSats: quote.feeSats,
-    amountSats: quote.amountSats,
-    receivableSats,
-  });
+  const { width, fontScale } = useWindowDimensions();
+  const { unit } = quote;
+  const wanted = askedOf(quote);
+  const asset = wanted && isAsset(wanted) ? wanted : null;
+  const asked =
+    quote.amountSats && !asset
+      ? amountIn(quote.amountSats, 'sats', symbol)
+      : null;
+  const fee: Amount = unit
+    ? { unit, units: quote.openingFeeUnits ?? null }
+    : quote.feeSats;
+  const glyph = !unit
+    ? feeGlyph({
+        offline,
+        feeSats: quote.feeSats,
+        amountSats: quote.amountSats,
+        receivableSats,
+      })
+    : isPositive(fee)
+    ? 'sprout'
+    : 'bolt';
   const how = [
     glyph === 'moon'
       ? copy.receive.offlineOn
@@ -125,11 +145,37 @@ export function QuoteStep({
   ]
     .filter(Boolean)
     .join(' ');
-  const net = quote.amountSats && quote.netSats !== null ? quote.netSats : null;
+  const net: Amount | null = unit
+    ? { unit, units: quote.netUnits ?? null }
+    : quote.amountSats && quote.netSats !== null
+    ? quote.netSats
+    : null;
   // What the fee's glyph says, heard and whispered.
-  const feeWords = [copy.receive.fee(quote.feeSats), how]
-    .filter(Boolean)
-    .join(' ');
+  const feeWords = [copy.receive.fee(fee), how].filter(Boolean).join(' ');
+  // A line's value, an asset's as large as the line has room for.
+  const valueOf = (amount: Amount, last = false) =>
+    isAsset(amount) ? (
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={styles.figures}
+      >
+        <Odometer
+          sats={amount}
+          unit="sats"
+          variant="line"
+          color={last ? palette.cream : palette.steam}
+          room={width - 2 * (space.xl + space.sm) - RAIL - SIGN}
+        />
+      </View>
+    ) : (
+      <Text
+        style={last ? [styles.value, styles.net] : styles.value}
+        maxFontSizeMultiplier={1.4}
+      >
+        {inlineAmount(amount, 'sats', symbol, LINE)}
+      </Text>
+    );
   return (
     <View style={[styles.quote, room !== undefined && { minHeight: room }]}>
       <View style={styles.body}>
@@ -137,15 +183,22 @@ export function QuoteStep({
           accessibilityRole="button"
           accessibilityLabel={copy.receive.editAmount}
           accessibilityValue={{
-            text: quote.amountSats
-              ? copy.receive.requested(quote.amountSats)
+            text: wanted
+              ? copy.receive.requested(wanted, asset && quote.amountSats)
               : copy.receive.senderChooses,
           }}
           disabled={busy}
           onPress={live ? onEdit : undefined}
           style={styles.amount}
         >
-          {asked?.prefix ? (
+          {asset ? (
+            <AskedUnits
+              amount={asset}
+              payerSats={quote.amountSats}
+              variant="amount"
+              symbol={symbol}
+            />
+          ) : asked?.prefix ? (
             // The bitcoin sign as the keypad before this step drew it.
             <View style={styles.signed}>
               <Text
@@ -195,9 +248,7 @@ export function QuoteStep({
               <Text style={styles.sign} maxFontSizeMultiplier={1.4}>
                 −
               </Text>
-              <Text style={styles.value} maxFontSizeMultiplier={1.4}>
-                {inlineAmount(quote.feeSats, 'sats', symbol, LINE)}
-              </Text>
+              {valueOf(fee)}
             </Reanimated.View>
           </Whisper>
           {net !== null ? (
@@ -212,12 +263,7 @@ export function QuoteStep({
               <Text style={styles.sign} maxFontSizeMultiplier={1.4}>
                 =
               </Text>
-              <Text
-                style={[styles.value, styles.net]}
-                maxFontSizeMultiplier={1.4}
-              >
-                {inlineAmount(net, 'sats', symbol, LINE)}
-              </Text>
+              {valueOf(net, true)}
             </Reanimated.View>
           ) : null}
         </View>
@@ -301,7 +347,7 @@ const styles = StyleSheet.create({
   // to the right ends at one edge.
   lines: { alignItems: 'stretch', gap: space.xs },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  rail: { width: 24, alignItems: 'center' },
+  rail: { width: RAIL, alignItems: 'center' },
   sign: {
     ...typography.line,
     width: SIGN,
@@ -315,6 +361,7 @@ const styles = StyleSheet.create({
     color: palette.steam,
   },
   net: { color: palette.cream },
+  figures: { flexGrow: 1, alignItems: 'flex-end' },
   // The way on at the foot of the step, in the row every step keeps it in.
   controls: {
     flexDirection: 'row',

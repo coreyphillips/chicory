@@ -30,7 +30,8 @@ import {
 } from '../services/facePreference';
 import type { Face } from '../services/facePreference';
 import { useBalanceVisibility } from '../services/useBalanceVisibility';
-import { closedBy } from '../holding';
+import { closedBy, isShut } from '../holding';
+import type { Way } from '../holding';
 import { beginTransition } from '../motion/idle';
 import { dropAway, riseFrom } from '../motion/presets';
 import { ENTRY_GRACE_MS, useSureEntry } from '../motion/sureEntry';
@@ -328,14 +329,21 @@ export function Canvas({
   // old while the app was away waits for its first read the same way.
   const coming = session.connecting || !!session.resuming;
   const opening = useOpening(stale, coming);
-  // A wallet that holds an asset, or that switches, can neither send nor
-  // receive (`closedBy`), and no channel of it is waited for.
-  const closed = closedBy(snapshot) !== null;
+  // What the wallet cannot do now (`closedBy`). A reason that passes by itself,
+  // as a primary that is away does, stops a new Receive and leaves an open one:
+  // somebody may be paying its request.
+  const sendClosed = closedBy(snapshot, 'send') !== null;
+  const receiveClosed =
+    closedBy(snapshot, 'receive') !== null &&
+    (isShut(snapshot) || scene.name !== 'receive');
   // Counted here too, for as long as the wallet is drawn, so a Send opened
-  // now knows a primary that has been away a while from one just gone.
+  // now knows a primary that has been away a while from one just gone. No
+  // channel of an asset, or of a switch, is waited for.
   const primaryExpected = usePrimaryExpected(
     anyPrimaryConnected(snapshot) &&
-      (closed || !channelsWaiting(snapshot.balance, snapshot.fundingHold)),
+      (!!snapshot.unit ||
+        isShut(snapshot) ||
+        !channelsWaiting(snapshot.balance, snapshot.fundingHold)),
     coming,
   );
   const region: RegionProps = {
@@ -350,17 +358,24 @@ export function Canvas({
     arrived,
   };
 
-  // The stage hears that the wallet is closed for payments before anything else
-  // acts on this read, a payment link that waited for it among them.
+  // The stage hears what the wallet is closed for before anything else acts on
+  // this read, a payment link that waited for it among them.
+  const { send, receive } = state.closed;
   useLayoutEffect(() => {
-    if (state.closed !== closed) dispatch({ type: 'close', closed });
-  }, [state.closed, closed, dispatch]);
-  // Send and Receive draw the last wallet they could be used in. One that goes
-  // as the wallet closes, or stays for the answer to a payment that is out,
-  // would take the sats under an asset's units for what it can spend.
-  const payable = useRef(snapshot);
-  if (!closed) payable.current = snapshot;
-  const slot = closed ? { ...region, snapshot: payable.current } : region;
+    if (send === sendClosed && receive === receiveClosed) return;
+    const closed = { send: sendClosed, receive: receiveClosed };
+    dispatch({ type: 'close', closed });
+  }, [send, receive, sendClosed, receiveClosed, dispatch]);
+  // Send and Receive each draw the last wallet they could be used in. One that
+  // goes as the wallet closes, or stays for the answer to a payment that is
+  // out, would take the sats under an asset's units for what it can spend.
+  const payable = useRef({ send: snapshot, receive: snapshot });
+  if (!sendClosed) payable.current.send = snapshot;
+  if (!receiveClosed) payable.current.receive = snapshot;
+  const slotOf = (way: Way): RegionProps =>
+    (way === 'send' ? sendClosed : receiveClosed)
+      ? { ...region, snapshot: payable.current[way] }
+      : region;
 
   // Measured rather than assumed. The canvas draws edge to edge, top to
   // bottom under the system bars, and each region keeps its own content
@@ -602,7 +617,7 @@ export function Canvas({
   if (drawnTop?.key !== topScene?.key) {
     setDrawnTop(topScene);
     if (drawnTop) {
-      const left = { scene: drawnTop, region: slot };
+      const left = { scene: drawnTop, region: slotOf(drawnTop.name) };
       setLeaving(list => [...list, left]);
     }
   }
@@ -637,7 +652,7 @@ export function Canvas({
   const top: ReactNode[] = leaving.map(item =>
     drawTop(item.scene, item.region, true),
   );
-  if (topScene) top.push(drawTop(topScene, slot, false));
+  if (topScene) top.push(drawTop(topScene, slotOf(topScene.name), false));
 
   // Settings is drawn on the cover (`SettingsSlide`), so it is kept drawn
   // as it leaves, out of use, until the cover is back down, and let go

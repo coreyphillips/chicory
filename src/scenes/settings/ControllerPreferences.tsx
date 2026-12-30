@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
-import { closedBy } from '../../holding';
+import { isShut } from '../../holding';
 import { AppLockRow } from '../../screens/Settings';
 import type { useControllerReceiptAlerts } from '../../services/controllerReceiptAlerts';
 import { space } from '../../theme';
@@ -100,7 +100,7 @@ export function ControllerPreferences({
                 ? 'Checking access…'
                 : canSpend
                 ? 'Send and receive'
-                : wallet && closedBy(wallet.snapshot)
+                : wallet && isShut(wallet.snapshot)
                 ? 'View only'
                 : 'View and receive'
             }

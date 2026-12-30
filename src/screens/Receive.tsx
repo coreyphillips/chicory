@@ -4,6 +4,7 @@ import Clipboard from '@react-native-clipboard/clipboard';
 import Reanimated from 'react-native-reanimated';
 import { parseSats } from '@beignet/wallet-core';
 import type {
+  AssetUnit,
   FundingHold,
   PrimaryStatus,
   ReceiveQuote,
@@ -18,6 +19,7 @@ import { sceneIn, sceneOut } from '../motion/presets';
 import { SAFETY_CODE, announceSafety } from '../motion/speech';
 import { useFocusOn } from '../scenes/receive/focus';
 import type { Focus } from '../scenes/receive/focus';
+import { unitsOf } from '../scenes/keypad/keys';
 import { FormStep } from '../scenes/receive/FormStep';
 import { useReceiveHost } from '../scenes/receive/host';
 import { LiftedQr } from '../scenes/receive/LiftedQr';
@@ -57,9 +59,16 @@ const codeOf = (e: unknown) => (e as { code?: string })?.code;
  * becomes, which then shows what arrives for it. Everything a screen used
  * to say in sentences is said by glyphs, rings and motion here, and in the
  * labels a screen reader reads.
+ *
+ * With an `asset` it is the same in the asset's units. The primary turns what
+ * is paid into them at a price, which is for one amount and runs out, and gives
+ * few of them: so an amount is always needed, and a price is asked for by a tap
+ * and nothing else. The request is a Lightning invoice alone.
  */
 export function ReceiveScreen({
   client,
+  asset = null,
+  receivableUnits,
   receivableSats = 0,
   offlineReceivableSats,
   walletId,
@@ -78,6 +87,10 @@ export function ReceiveScreen({
   test = false,
 }: {
   client: WalletAdapter;
+  /** The asset the wallet holds, in place of bitcoin. */
+  asset?: AssetUnit | null;
+  /** The most of it that can arrive now, where the wallet says. */
+  receivableUnits?: string | null;
   receivableSats?: number;
   /**
    * The most an offline receive can take right now, 0 when no channel can
@@ -165,16 +178,22 @@ export function ReceiveScreen({
     primaryOfflineAvailable !== false &&
     (offlineReceivableSats === undefined || offlineReceivableSats > 0);
   // An amount is needed when the primary has to provide the capacity (a
-  // just-in-time receive is quoted on it), when it changed under a quote, and
-  // for an offline receive, whose slot holds one fixed amount.
-  const amountRequired = receivableSats <= 0 || capacityChanged || offline;
+  // just-in-time receive is quoted on it), when it changed under a quote, for
+  // an offline receive, whose slot holds one fixed amount, and for an asset,
+  // whose price is for one.
+  const amountRequired =
+    !!asset || receivableSats <= 0 || capacityChanged || offline;
   const pendingOffline = useRef<OfflineReceiveDraft | null>(null);
   const [amount, setAmount] = useState('');
+  const most = asset
+    ? { unit: asset, units: receivableUnits ?? null }
+    : undefined;
   const cue = amountCue({
     amount,
+    asset,
     required: amountRequired,
     offline,
-    cap: pendingOffline.current ? undefined : offlineReceivableSats,
+    cap: most ?? (pendingOffline.current ? undefined : offlineReceivableSats),
   });
   const ready = !(amountRequired && cue.empty) && !cue.over && !cue.under;
   const [description, setDescription] = useState('');
@@ -343,7 +362,7 @@ export function ReceiveScreen({
   function refuse(e: unknown, shake = true): Refused {
     const raw = message(e);
     const code = codeOf(e);
-    const { said, amount: refusedAmount } = receiveRefusal(raw, code);
+    const { said, amount: refusedAmount } = receiveRefusal(raw, code, !!asset);
     // Receive has gone since: written down, and nothing felt or said over
     // the screen that came next.
     if (!mounted.current) {
@@ -385,7 +404,8 @@ export function ReceiveScreen({
           'The saved request could not be read. Stop retrying it before creating another offline request.',
         );
       const pending = pendingOffline.current;
-      const requestedAmount = amount.trim() ? parseSats(amount) : undefined;
+      const requestedAmount =
+        !asset && amount.trim() ? parseSats(amount) : undefined;
       if (
         offline &&
         pending &&
@@ -409,7 +429,9 @@ export function ReceiveScreen({
           code: 'OFFLINE_PEER_REMOVED',
         });
       const next = await client.quoteReceive({
-        amountSats: amount.trim() ? parseSats(amount) : undefined,
+        ...(asset
+          ? { amountUnits: unitsOf(amount, asset) }
+          : { amountSats: requestedAmount }),
         description: description.trim(),
         ...(offline
           ? {
@@ -684,6 +706,7 @@ export function ReceiveScreen({
             />
           ) : (
             <FormStep
+              asset={asset}
               amount={amount}
               onAmount={next => {
                 setAmount(next);
@@ -693,6 +716,7 @@ export function ReceiveScreen({
               }}
               cue={cue}
               cap={pendingOffline.current ? undefined : offlineReceivableSats}
+              most={most}
               amountMessage={amountMessage}
               note={description}
               onNote={setDescription}
@@ -738,7 +762,8 @@ export function ReceiveScreen({
  * Money arriving (REDESIGN.md 3.6 and 5): the incoming haptic the first time
  * a request sees any, a success when it completes after that, and each new
  * phase said to a screen reader. Where completions are felt elsewhere, a
- * payment completing is left to that, so one arrival is felt once.
+ * payment completing is left to that, so one arrival is felt once. One that
+ * was taken back on chain before anybody saw it arrive is a warning.
  */
 function useArrival(
   receipt: ReceiveStatus | null,
@@ -756,13 +781,17 @@ function useArrival(
     if (!first && last.phase === receipt.phase) return;
     heard.current = { request, phase: receipt.phase };
     const completed = receipt.phase === 'completed';
-    if (!(completed && completionsFelt)) {
+    const lost = receipt.phase === 'failed';
+    if (lost) haptics.warning();
+    else if (!(completed && completionsFelt)) {
       if (first) haptics.incoming();
       else if (completed) haptics.success();
     }
     announce(
-      receipt.phase === 'completed'
+      completed
         ? copy.receive.received
+        : lost
+        ? copy.detail.takenBack
         : receipt.phase === 'partial'
         ? copy.receive.partial
         : copy.receive.detected,

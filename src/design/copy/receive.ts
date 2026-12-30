@@ -10,6 +10,10 @@ const offlineRange = (cap?: number) =>
     ? `Enter at least ${number(OFFLINE_MIN)} sats.`
     : `Enter ${number(OFFLINE_MIN)} to ${sats(cap)}.`;
 
+/** The invoice of a request for an asset asks its payer for sats. */
+const withPayer = (asked: string, payer?: number | null) =>
+  payer ? `${asked}. The payer sees ${sats(payer)}.` : asked;
+
 /**
  * Receive: the amount, the quote, the request and what arrives for it, and
  * the request as a payment's detail keeps it. Phrases the suites grep are
@@ -35,6 +39,8 @@ export const receive = {
   offlineRange,
   offlineOver: (cap: number) =>
     `An offline receive can take up to ${sats(cap)} right now.`,
+  /** An asset's cap, over the amount. */
+  upTo: (most: Amount) => `You can receive up to ${spoken(most)} right now.`,
   stale: 'Balance not confirmed recently. Refresh before creating a request.',
   providerCap: (cap: number) =>
     `Your primary node funds at most ${sats(
@@ -42,7 +48,8 @@ export const receive = {
     )} for one receive. Request less.`,
 
   // The quote.
-  requested: (value: Amount) => `Requested, ${spoken(value)}`,
+  requested: (value: Amount, payer?: number | null) =>
+    withPayer(`Requested, ${spoken(value)}`, payer),
   senderChooses: 'Requested, Sender chooses',
   fee: (value: Amount) => `Receive fee, ${spoken(value)}`,
   net: (value: Amount) => `You receive, ${spoken(value)}`,
@@ -66,7 +73,8 @@ export const receive = {
   qrHint: 'Shows the code larger, so it is easier to scan.',
   closeQr: 'Close enlarged QR code',
   anyAmount: 'Any amount',
-  yours: (amount: string) => `Your request, ${amount}`,
+  yours: (amount: string, payer?: number | null) =>
+    withPayer(`Your request, ${amount}`, payer),
   unified: 'This request accepts Lightning and Bitcoin.',
   withFunding:
     'This request accepts Lightning, Bitcoin and direct channel funding.',

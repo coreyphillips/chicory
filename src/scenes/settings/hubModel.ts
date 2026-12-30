@@ -90,7 +90,7 @@ export interface HubShape {
   lead: boolean;
   /** The wallet has something to say of an asset (`saysUnit`). */
   unit?: boolean;
-  /** It can neither send nor receive, so paying by itself is not offered. */
+  /** It holds an asset or switches, so paying by itself is not offered. */
   closed?: boolean;
   /** The embedded engine exposes peer-storage and guardian channel recovery. */
   channelRecovery?: boolean;

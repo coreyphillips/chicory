@@ -28,6 +28,10 @@ import type { ReceiveHost } from './host';
  * runs to the bottom edge, so it keeps its content clear of the system bar,
  * and it measures its slot, since the screen inside the scroll view cannot:
  * the amount step fits that room with its way on pinned to the bottom.
+ *
+ * It is for one unit. Should the wallet come to hold another, it starts afresh,
+ * so nothing typed or asked for in the one is taken for the other. The sats of
+ * a wallet that holds an asset are what is under its units and are not read.
  */
 export function ReceiveScene({
   snapshot,
@@ -39,6 +43,11 @@ export function ReceiveScene({
 }: RegionProps & { sceneKey: number }) {
   const { actions } = useStage();
   const { bottom } = useSafeAreaInsets();
+  const { unit, assetReceive: limit } = snapshot;
+  const asset = unit && unit !== 'unknown' ? unit : null;
+  // While something stops it for now, as a primary that is away does, how much
+  // could arrive is not known, and whoever asks for a price is told why.
+  const receivableUnits = limit?.reason ? null : limit?.maxUnits;
   // The slot's height, outside its keyboard padding, so the room stays put
   // while a keyboard is up and the slot scrolls instead.
   const [slot, setSlot] = useState<number | null>(null);
@@ -66,13 +75,18 @@ export function ReceiveScene({
           >
             <View style={[styles.content, { paddingBottom: bottom }]}>
               <ReceiveScreen
+                key={asset?.assetId ?? ''}
                 client={client}
-                receivableSats={snapshot.balance.receivableSats}
-                offlineReceivableSats={snapshot.balance.offlineReceivableSats}
-                walletId={client.controllerScope ?? snapshot.wallet.id}
-                primaryOfflineAvailable={
-                  receiveTargetOfflineAvailable(snapshot)
-                }
+                {...(asset
+                  ? { asset, receivableUnits, primaryOfflineAvailable: false }
+                  : {
+                      receivableSats: snapshot.balance.receivableSats,
+                      offlineReceivableSats:
+                        snapshot.balance.offlineReceivableSats,
+                      walletId: client.controllerScope ?? snapshot.wallet.id,
+                      primaryOfflineAvailable:
+                        receiveTargetOfflineAvailable(snapshot),
+                    })}
                 primaries={snapshot.primaries}
                 hold={snapshot.fundingHold?.state}
                 disabled={stale && !opening}

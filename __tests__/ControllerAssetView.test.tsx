@@ -384,7 +384,18 @@ describe('a phone that opens on it', () => {
   });
 
   test.each<[string, () => WalletSnapshot, boolean, string]>([
-    ['an asset, without the right to spend', inUnits, false, 'View only'],
+    [
+      'an asset, without the right to spend',
+      inUnits,
+      false,
+      'View and receive',
+    ],
+    [
+      'a switch, without the right to spend',
+      () => inUnits({ assets: { conversion: conversionOf('confirming') } }),
+      false,
+      'View only',
+    ],
     ['bitcoin, without the right to spend', read, false, 'View and receive'],
     ['an asset, with it', inUnits, true, 'Umbrel'],
   ])('says what it may do with %s', async (_name, snapshot, spend, words) => {
@@ -394,8 +405,8 @@ describe('a phone that opens on it', () => {
     expect(allText(page)).toContain(label);
     await press(page, 'Settings');
     expect(visibleText(page)).toContain(spend ? 'Send and receive' : words);
-    if (words !== 'View and receive') {
-      expect(allText(page)).not.toContain('View and receive');
+    for (const other of ['View only', 'View and receive']) {
+      if (other !== words) expect(allText(page)).not.toContain(other);
     }
     expect(find(page, 'Close')).toBeDefined();
   });
