@@ -1,12 +1,16 @@
 import type { Activity } from '@beignet/wallet-core';
+import { isAsset, isKnown, unitLabel, unitName, unitsText } from '../../amount';
+import type { AssetAmount } from '../../amount';
 import { paymentNoteKeys } from '../../services/paymentNotes';
 import type { NoteMap } from '../../services/paymentNotes';
 import { copy } from '../../design/copy';
 import type { GlyphName } from '../../design/glyphs';
 import { dayLabel, space, statusLabel } from '../../theme';
-import { figureOf } from './visual';
+import { amountsOf, figureOf, isWaitingSwitch } from './visual';
 
 export function activityStatus(item: Activity) {
+  if (item.asset?.lost) return copy.activity.takenBack;
+  if (isWaitingSwitch(item)) return statusLabel('uncertain');
   if (item.receiveStatus?.phase === 'partial') return 'Partially received';
   if (item.receiveStatus?.phase === 'pending') return 'Confirming';
   if (item.status === 'pending' && item.kind === 'request')
@@ -67,6 +71,51 @@ function amountTexts(sats: number): string[] {
   ];
 }
 
+/**
+ * An asset's amount as a search can find it: its figures, with and without the
+ * separators and what it is called beside them, and then the asset itself by
+ * its ticker, its name, its short ID and the whole of it.
+ */
+function unitTexts(amount: AssetAmount): string[] {
+  const { unit } = amount;
+  if (unit === 'unknown') return [];
+  const figures = unitsText(amount);
+  const amounts =
+    figures === null
+      ? []
+      : [figures, figures.replace(/,/g, '')].map(
+          text => `${text} ${unitName(unit)}`,
+        );
+  const { ticker, name, shortId, assetId } = unit;
+  return [
+    ...amounts,
+    unitLabel(unit),
+    ticker ?? '',
+    name ?? '',
+    shortId,
+    assetId,
+  ];
+}
+
+/**
+ * What a payment moved as a search can find it, in the unit it was made in: of
+ * a switch both of its sides, and of a payment in units not what it was worth
+ * in bitcoin, which nothing shows.
+ */
+function movedTexts(item: Activity): string[] {
+  if (!item.asset && !item.conversion) return amountTexts(item.amountSats);
+  const { amount, gave } = amountsOf(item);
+  return [amount, gave].flatMap(side =>
+    side === undefined
+      ? []
+      : isAsset(side)
+      ? unitTexts(side)
+      : isKnown(side)
+      ? amountTexts(side)
+      : [],
+  );
+}
+
 /** `needle` is already trimmed and lowercased: this runs once per row. */
 function matchesQuery(item: Activity, needle: string, privateNote?: string) {
   if (!needle) return true;
@@ -82,17 +131,17 @@ function matchesQuery(item: Activity, needle: string, privateNote?: string) {
     has(item.address) ||
     has(item.drain?.address) ||
     item.drain?.txids.some(has) ||
-    amountTexts(item.amountSats).some(has)
+    movedTexts(item).some(has)
   );
 }
 
 /**
  * What a payment needs from its owner, if anything (REDESIGN.md 6, attention
- * shelf): an unknown outcome, which must not be paid again, or a request
- * paid only in part.
+ * shelf): an unknown outcome, which must not be paid again, a switch that does
+ * not go on by itself, or a request paid only in part.
  */
 export function attentionOf(item: Activity): 'uncertain' | 'partial' | null {
-  if (item.status === 'uncertain') return 'uncertain';
+  if (item.status === 'uncertain' || isWaitingSwitch(item)) return 'uncertain';
   if (item.receiveStatus?.phase === 'partial') return 'partial';
   return null;
 }

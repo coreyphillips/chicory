@@ -38,7 +38,11 @@ function validateAddress(value: string) {
   }
 }
 
-/** Payment and Lightning peer QRs never enter this enrollment path. */
+/**
+ * Payment and Lightning peer QRs never enter this enrollment path. A code of
+ * version 2 is the same, for a phone that knows of units: the wallet it pairs
+ * can hold an asset, which an older app would show and pay as sats.
+ */
 export function parseControllerInvitation(
   raw: string,
   now = Date.now(),
@@ -88,7 +92,7 @@ export function parseControllerInvitation(
   const addresses = params.getAll('addr');
   const relay = params.get('relay') ?? '';
   if (
-    params.get('v') !== '1' ||
+    !['1', '2'].includes(params.get('v') ?? '') ||
     !/^[a-f0-9]{64}$/.test(host) ||
     !/^[a-zA-Z0-9_-]{1,128}$/.test(walletId) ||
     !/^[a-zA-Z0-9_-]{43}$/.test(invite) ||
@@ -199,7 +203,12 @@ export function createControllerTransport(
   return {
     async request<T>(payload: object, signal?: AbortSignal): Promise<T> {
       if (closed || signal?.aborted) throw offline();
-      const body = Buffer.from(JSON.stringify(payload), 'utf8');
+      // Each says that this app knows of units, for a wallet that answers
+      // nothing else while it holds an asset.
+      const body = Buffer.from(
+        JSON.stringify({ ...payload, units: 1 }),
+        'utf8',
+      );
       if (body.length > MAX_REQUEST)
         throw controllerError(
           'REQUEST_TOO_LARGE',

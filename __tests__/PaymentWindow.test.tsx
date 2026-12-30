@@ -21,7 +21,12 @@ import {
   walletAwake,
 } from '../src/services/paymentWindow';
 import { clearHeldRequests, holdRequest } from '../src/stage/heldRequests';
-import { activityOf, snapshotOf } from '../test-support/fixtures';
+import {
+  activityOf,
+  assetUnitOf,
+  hex,
+  snapshotOf,
+} from '../test-support/fixtures';
 
 /**
  * The payment window (docs/BACKGROUND-PAYMENTS.md): when the wallet asks to
@@ -304,6 +309,63 @@ describe('the window', () => {
       ['Payment received', '₿2,000'],
       [copy.home.notice.received(2), '₿2,500'],
     ]);
+  });
+
+  describe('in units', () => {
+    const usdt = assetUnitOf();
+    const euro = assetUnitOf({ assetId: hex(702), ticker: 'EURT' });
+    const came = (id: string, over: Partial<Activity>) =>
+      requestRow({
+        id,
+        paymentHash: hex(800 + id.length),
+        kind: 'received',
+        status: 'completed',
+        // What wallet-core knows it was worth, which nothing says.
+        amountSats: 4_321,
+        ...over,
+      });
+    /** What is said once all of `rows` have come in while the app is away. */
+    const saidOf = async (...rows: Activity[]) => {
+      offerRequest(request);
+      await show([requestRow()]);
+      await move('background');
+      await start();
+      await show([requestRow(), ...rows]);
+      return window.received.mock.calls;
+    };
+
+    test('says one sum for each unit that came in', async () => {
+      const said = await saidOf(
+        came('a', { asset: { unit: usdt, units: '18446744073709551614' } }),
+        came('bb', { amountSats: 2_000 }),
+        came('ccc', { asset: { unit: usdt, units: '1' } }),
+        came('dddd', { asset: { unit: euro, units: '50' } }),
+        came('eeeee', { amountSats: 500 }),
+      );
+      expect(said).toEqual([
+        [
+          copy.home.notice.received(5),
+          '184,467,440,737,095,516.15 USDT, ₿2,500, 0.50 EURT',
+        ],
+      ]);
+    });
+
+    test('leaves a sum that nobody knows to the general words', async () => {
+      const said = await saidOf(
+        came('a', { asset: { unit: usdt, units: '1250' } }),
+        came('bb', { asset: { unit: usdt, units: null } }),
+        // Known, and still only part of what came in.
+        came('ccc', { asset: { unit: euro, units: '50' } }),
+      );
+      expect(said).toEqual([
+        [copy.home.notice.received(3), copy.home.notice.receivedHidden],
+      ]);
+      window.received.mockClear();
+      await move('active');
+      expect(
+        await saidOf(came('ccc', { asset: { unit: 'unknown', units: null } })),
+      ).toEqual([['Payment received', copy.home.notice.receivedHidden]]);
+    });
   });
 
   test('keeps the amount to itself when the lock cannot be read', async () => {

@@ -136,7 +136,8 @@ export const receive = {
   linked: 'Original request linked. Its payment status is being refreshed.',
 
   // A value as a copy chip holds it (REDESIGN.md 5, CopyChip).
-  copyValue: (label: string) => `Copy ${label.toLowerCase()}`,
+  copyValue: (label: string) =>
+    `Copy ${label.charAt(0).toLowerCase()}${label.slice(1)}`,
   valueCopied: (label: string) =>
     `${label.charAt(0).toUpperCase()}${label.slice(1)} copied`,
 };

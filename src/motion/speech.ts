@@ -25,20 +25,23 @@ export const FOCUS_SETTLE_MS = 400;
 /**
  * Which safety state is heard first when several begin together: a payment
  * whose outcome is unknown or held, then a channel on hold after a cancelled
- * transfer, or being checked for one, a balance too old to spend against, a
- * request or quote that expired, an address used before, a backup still to
- * save, and a test network. A check that ends in a hold is a state of its
- * own, felt and said again.
+ * transfer, or being checked for one, a switch between units that has stopped,
+ * a balance too old to spend against, a switch that is under way, a request or
+ * quote that expired, an address used before, a backup still to save, and a
+ * test network. A check that ends in a hold is a state of its own, felt and
+ * said again, and so is a switch that stops.
  */
 export const SAFETY_ORDER = {
   held: 0,
   channelHeld: 1,
   channelChecked: 2,
-  stale: 3,
-  expired: 4,
-  reused: 5,
-  backup: 6,
-  testNetwork: 7,
+  stuck: 3,
+  stale: 4,
+  switching: 5,
+  expired: 6,
+  reused: 7,
+  backup: 8,
+  testNetwork: 9,
 } as const;
 
 export type SafetyKind = keyof typeof SAFETY_ORDER;
@@ -53,7 +56,9 @@ export const SAFETY_CODE: Record<SafetyKind, string> = {
   held: 'HELD',
   channelHeld: 'CHANNEL_ON_HOLD',
   channelChecked: 'CHANNEL_CHECKED',
+  stuck: 'SWITCH_STUCK',
   stale: 'STALE',
+  switching: 'SWITCH_IN_PROGRESS',
   expired: 'EXPIRED',
   reused: 'AMBIGUOUS_RECEIVE_ADDRESS',
   backup: 'BACKUP_PENDING',

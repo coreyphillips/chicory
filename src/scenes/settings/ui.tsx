@@ -5,7 +5,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { ComponentRef, PropsWithChildren, ReactNode } from 'react';
+import type {
+  ComponentRef,
+  PropsWithChildren,
+  ReactNode,
+  RefObject,
+} from 'react';
 import {
   AppState,
   Platform,
@@ -18,6 +23,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import type {
+  HostInstance,
   LayoutChangeEvent,
   StyleProp,
   TextInputProps,
@@ -1203,14 +1209,16 @@ export function noteLook(tone: NoteTone, { accent, soft }: Accent): NoteLook {
  * and is read out as it arrives, since it lands away from the press that
  * caused it, unless `announce` is false: an outcome whose screen says it
  * once as it lands (`useOutcomeFeedback`) is not said again each time the
- * row that shows it opens. `focus` lands a screen reader on it. `said` is
- * what a screen reader hears where that is not what is drawn, as a note
- * with an amount in the wallet's unit is heard with it in sats.
+ * row that shows it opens. `focus` lands a screen reader on it, and `line` is
+ * the ref of its words for a scene that lands there itself (`usePrimary`).
+ * `said` is what a screen reader hears where that is not what is drawn, as a
+ * note with an amount in the wallet's unit is heard with it in sats.
  */
 export function Note({
   tone = 'info',
   glyph,
   focus = false,
+  line,
   said,
   announce: speak = true,
   children,
@@ -1218,13 +1226,14 @@ export function Note({
   tone?: NoteTone;
   glyph?: GlyphName;
   focus?: boolean;
+  line?: RefObject<HostInstance | null>;
   said?: string;
   announce?: boolean;
   children: string;
 }) {
   const look = noteLook(tone, useAccent());
   const shape = glyph ?? look.glyph;
-  const target = useFocus(focus);
+  const own = useFocus(focus);
   const size = useGlyphSize(18);
   const error = tone === 'error';
   const heard = said ?? children;
@@ -1246,7 +1255,7 @@ export function Note({
           <Glyph name={shape} size={size} color={look.ink} />
         )}
       </View>
-      <Text ref={target} accessibilityLabel={said} style={styles.noteText}>
+      <Text ref={line ?? own} accessibilityLabel={said} style={styles.noteText}>
         {children}
       </Text>
     </Reanimated.View>

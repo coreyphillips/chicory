@@ -23,7 +23,14 @@ import { StatusMark } from '../src/scenes/settings/hub';
 import { HaloRing } from '../src/scenes/settings/ui';
 import { WalletCard } from '../src/scenes/settings/WalletCard';
 import { shownBy } from '../src/stage/Stage';
-import { activityOf, snapshotOf } from '../test-support/fixtures';
+import {
+  activityOf,
+  assetBalanceOf,
+  assetUnitOf,
+  conversionOf,
+  inAssetOf,
+  snapshotOf,
+} from '../test-support/fixtures';
 
 /**
  * The ambient clock (REDESIGN.md 3.5). A phone left alone kept drawing its
@@ -388,6 +395,69 @@ describe('a read', () => {
     ]) {
       expect(shownBy(changed)).not.toBe(shownBy(read));
     }
+  });
+
+  test('in an asset, what is seen of its units wakes it, and no sats are read for it', () => {
+    const unit = assetUnitOf();
+    const asset = { unit, units: '1250' };
+    const paid = activityOf('received', 'completed', { asset });
+    const activity = [paid];
+    const read = inAssetOf({ activity });
+    expect(shownBy({ ...read, updatedAt: read.updatedAt + 12_000 })).toBe(
+      shownBy(read),
+    );
+    const other = [
+      inAssetOf({
+        activity,
+        assets: { assetBalance: assetBalanceOf({ totalUnits: '174581' }) },
+      }),
+      inAssetOf({
+        activity,
+        assets: { assetBalance: assetBalanceOf({ availableUnits: '1' }) },
+      }),
+      inAssetOf({ activity, assets: { assetBalance: null } }),
+      // Named meanwhile, or named anew: the amounts are drawn with it.
+      inAssetOf({ activity, assets: { unit: { ...unit, ticker: 'EURT' } } }),
+      inAssetOf({
+        activity: [{ ...paid, asset: { ...asset, lost: true } }],
+      }),
+      snapshotOf({ activity }),
+    ];
+    const keys = [read, ...other].map(shownBy);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  test('a switch that moves on wakes it, on Home and in the list', () => {
+    const steps = [
+      null,
+      conversionOf('starting'),
+      conversionOf('agreeing'),
+      conversionOf('confirming'),
+      conversionOf('confirming', { confirmations: 2 }),
+      conversionOf('confirming', { confirmations: 2, held: true }),
+      conversionOf('stuck'),
+    ];
+    const home = steps.map(conversion =>
+      shownBy(snapshotOf({ assets: { conversion } })),
+    );
+    expect(new Set(home).size).toBe(steps.length);
+    const rows = steps.map(conversion =>
+      shownBy(
+        snapshotOf({
+          activity: [
+            activityOf('transfer', 'pending', {
+              id: 'switch:one',
+              conversion: conversion ?? undefined,
+            }),
+          ],
+        }),
+      ),
+    );
+    expect(new Set(rows).size).toBe(steps.length);
+    // Read again, with nothing new, it wakes nothing.
+    expect(
+      shownBy(snapshotOf({ assets: { conversion: conversionOf('stuck') } })),
+    ).toBe(home[6]);
   });
 
   test('a channelize pass that decides nothing new wakes nothing', () => {

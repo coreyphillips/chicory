@@ -21,7 +21,7 @@ import {
   ROW_RING,
   attentionOf,
 } from '../activity/model';
-import { amountVisual } from '../activity/visual';
+import { amountVisual, amountsOf, wentUnder } from '../activity/visual';
 
 /**
  * A payment's detail growing out of its row and folding back into it
@@ -395,13 +395,18 @@ function ringIn(): EntryExitAnimationFunction {
 export function headerIn(
   flight: Flight | null,
   item: Activity,
+  hidden = false,
 ): { ring: EntryExitAnimationFunction; amount?: EntryExitAnimationFunction } {
   if (!flight || motionReduced()) return { ring: ringIn() };
+  const look = amountVisual(item);
   const parts = rowParts(flight.from, {
     banded: attentionOf(item) !== null,
-    note: !!item.description,
+    // The line under the amount: a note, or what a switch gave.
+    note:
+      !!item.description ||
+      wentUnder(amountsOf(item).gave, look, hidden) !== undefined,
   });
-  const figure = amountVisual(item).open
+  const figure = look.open
     ? ROW_OPEN / HEADER_OPEN
     : typography.row.fontSize / typography.amountDetail.fontSize;
   return {

@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { ScanRequest } from '../../stage/useScanReceiver';
+import type { HubRow } from './hubModel';
 import type { Revealable } from './reveal';
 
 /**
@@ -26,6 +27,11 @@ export interface SettingsHost {
    * grows (`useReveal`).
    */
   reveal?: (node: Revealable | null) => void;
+  /**
+   * The row the scene was opened on (`Scene`). `SettingsScreen` is told it by
+   * itself; the page of a paired wallet is made elsewhere, and reads it here.
+   */
+  asked?: HubRow;
 }
 
 const nothing: SettingsHost = { useBack: () => {} };

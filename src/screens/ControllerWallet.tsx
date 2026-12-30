@@ -12,7 +12,9 @@ import { Button } from '../components/ui';
 import { copy } from '../design/copy';
 import { WalletLocationContext } from '../components/WalletLocationContext';
 import type { PairedRow } from '../components/WalletLocationContext';
+import { closedBy } from '../holding';
 import { WalletNotesProvider } from '../scenes/activity/WalletNotes';
+import { useOverdue } from '../scenes/home/signals';
 import { useAppActive } from '../scenes/home/useAppActive';
 import { controllerNotes } from '../services/controllerNotes';
 import { createControllerTransport } from '../services/controllerTransport';
@@ -91,6 +93,12 @@ export function ControllerWallet(props: Props) {
     </StageProvider>
   );
 }
+
+/**
+ * How long a payment link waits for the wallet to answer where its kept view
+ * says that it can neither send nor receive, which may have passed since.
+ */
+export const LINK_WAIT_MS = 5_000;
 
 const unavailable = async (): Promise<never> => {
   throw new Error('Manage this wallet on Umbrel.');
@@ -262,7 +270,10 @@ function RemoteCanvas({
       openLink({ dispatch, responders }, request, source),
     [dispatch, responders],
   );
-  usePaymentLinks(!pairingOpen && live && !!status?.permissions?.spend, link);
+  const closed = !!snapshot && closedBy(snapshot) !== null;
+  const late = useOverdue(active && closed && !live, LINK_WAIT_MS);
+  const pays = live && !!status?.permissions?.spend;
+  usePaymentLinks(!pairingOpen && (pays || late || (live && closed)), link);
   const available =
     Platform.OS === 'ios'
       ? status?.notifications?.apns
@@ -368,6 +379,14 @@ function RemoteCanvas({
     <ControllerPreferences
       name={status?.name || profile.name}
       network={profile.network}
+      wallet={
+        snapshot && {
+          snapshot,
+          hidden: view.hidden,
+          unit: view.unit,
+          symbol: view.symbol,
+        }
+      }
       canSpend={status?.permissions?.spend}
       available={status?.state === 'approved' ? !!available : undefined}
       supportsDetails={status?.notifications?.receiptDetails === true}
@@ -426,7 +445,7 @@ function RemoteCanvas({
           ? `Connecting to ${name}`
           : status.permissions?.spend
           ? name
-          : `${name} · View and receive`,
+          : `${name} · ${closed ? 'View only' : 'View and receive'}`,
       }}
     >
       <View style={styles.flex}>

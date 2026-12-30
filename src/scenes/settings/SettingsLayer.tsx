@@ -1,4 +1,4 @@
-import React, { useContext, useMemo } from 'react';
+import React, { useContext, useEffect, useMemo } from 'react';
 import {
   RefreshControl,
   StyleSheet,
@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { WalletLocationContext } from '../../components/WalletLocationContext';
 import { copy } from '../../design/copy';
+import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
 import { SettingsScreen } from '../../screens/Settings';
 import type { RegionProps } from '../../stage/Canvas';
@@ -111,6 +112,10 @@ function TitleFade() {
  * The page's card reads the wallet as the status row's mark does, so it
  * hears whether the engine is still starting or a refresh runs, and
  * whether the balance is too old to trust (`stale`), as the canvas does.
+ *
+ * Whoever is led to one row (`row`) finds it open. Shown in place of a payment
+ * that cannot be made (`refused`), Settings is felt as a warning, as any
+ * refusal is.
  */
 export function SettingsLayer({
   snapshot,
@@ -120,9 +125,12 @@ export function SettingsLayer({
   stale,
   backup,
   row,
+  refused = false,
 }: RegionProps & {
   /** The row it opens on (`Scene`). */
   row?: HubRow;
+  /** It is shown in place of a payment that cannot be made (`Scene`). */
+  refused?: boolean;
 }) {
   // Settings covers the whole canvas, under the system bars too, so it
   // starts below the status bar. Starting there, rather than padding down to
@@ -139,9 +147,12 @@ export function SettingsLayer({
   // view, for a row brought into view as it opens.
   const { scroll, reveal } = useReveal({ top: TITLE_FADE, bottom });
   const host = useMemo<SettingsHost>(
-    () => ({ useBack: useSceneBack, scan, reveal }),
-    [scan, reveal],
+    () => ({ useBack: useSceneBack, scan, reveal, asked: row }),
+    [scan, reveal, row],
   );
+  useEffect(() => {
+    if (refused) haptics.warning();
+  }, [refused]);
   return (
     <SettingsHostContext.Provider value={host}>
       <SettingsSurface style={[styles.layer, { marginTop: top }]}>
@@ -203,6 +214,7 @@ export function SettingsLayer({
                 onBackupSaved={backup?.onSaved}
                 unit={view.unit}
                 symbol={view.symbol}
+                hidden={view.hidden}
                 connecting={session.connecting}
                 refreshing={session.refreshing}
                 stale={stale}

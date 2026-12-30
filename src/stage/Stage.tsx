@@ -43,6 +43,7 @@ import {
   QUIET_MS,
   SIZES,
 } from '../scenes/phases/visual';
+import { holdingOf } from '../holding';
 import { BackupTile } from '../scenes/home/BackupTile';
 import { holdVisual, vesselVisual } from '../scenes/home/visual';
 import { useAppActive } from '../scenes/home/useAppActive';
@@ -514,9 +515,10 @@ function usePrivacyCover(): boolean {
 
 /**
  * What a wallet read shows, as a key that changes only when something the
- * canvas draws from it would: the balance's figures, the vessel's look
- * (`vesselVisual`), a channel on hold (`holdVisual`), the connection and the
- * setup, and each payment's state.
+ * canvas draws from it would: the balance's figures, in what the wallet holds
+ * (`holdingOf`), the vessel's look (`vesselVisual`), a channel on hold
+ * (`holdVisual`), a switch between units, the connection and the setup, and
+ * each payment's state.
  * It is built from what is drawn rather than from the records behind it,
  * which carry times of their own: the wallet's last channelize decision is
  * written again, with a new time, by every pass that decides nothing new,
@@ -525,12 +527,19 @@ function usePrivacyCover(): boolean {
 export function shownBy(snapshot: WalletSnapshot): string {
   const { balance, primary, wallet, activity } = snapshot;
   const lfbw = wallet.lfbw;
+  const { total, available, pending } = holdingOf(snapshot);
+  const split = {
+    totalSats: total,
+    availableSats: available,
+    pendingSats: pending,
+  };
   return JSON.stringify([
-    balance.totalSats,
-    balance.availableSats,
-    balance.pendingSats,
-    vesselVisual(balance, lfbw, primary.connected),
+    total,
+    available,
+    pending,
+    vesselVisual(snapshot.unit ? split : balance, lfbw, primary.connected),
     holdVisual(snapshot),
+    stepOf(snapshot.conversion),
     primary.connected,
     primary.setup,
     primary.setupError ?? null,
@@ -543,9 +552,17 @@ export function shownBy(snapshot: WalletSnapshot): string {
       item.receiveStatus?.phase,
       item.receiveStatus?.receivedSats,
       item.receiveStatus?.confirmedSats,
+      item.asset?.lost,
+      stepOf(item.conversion),
     ]),
   ]);
 }
+
+/** How far a switch between units has come, as far as anything draws it. */
+const stepOf = (conversion: WalletSnapshot['conversion']) =>
+  conversion
+    ? [conversion.phase, conversion.confirmations, conversion.held]
+    : null;
 
 /**
  * A read of the wallet that keeps failing, written to the diagnostic log

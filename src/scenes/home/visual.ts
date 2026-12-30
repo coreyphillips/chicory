@@ -1,4 +1,5 @@
 import type {
+  Conversion,
   FundingHold,
   WalletRecord,
   WalletSnapshot,
@@ -7,6 +8,7 @@ import { beyond, isAsset, isKnown, weigh } from '../../amount';
 import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import type { GlyphName } from '../../design/glyphs';
+import { isStopped } from '../../holding';
 import type { HeldTint } from '../../stage/StageContext';
 
 /**
@@ -32,7 +34,7 @@ export interface VesselVisual {
   /**
    * Why that share cannot be sent, as far as the snapshot tells:
    * `unplugged` while the primary is not connected, drawn honey under an
-   * unplug; otherwise `held`, drawn in dust with no glyph. The totals alone
+   * unplug, and never for units; otherwise `held`, drawn in dust with no glyph. The totals alone
    * cannot tell a peer that is away from the reserve a large channel keeps
    * (1% of a channel the wallet holds little of can be much of what it
    * holds), so without a disconnection the vessel only shows the share and
@@ -125,12 +127,15 @@ export function unreachableSats(balance: Balance): Amount {
  * The money in a channel that takes no payments because of a transfer it had
  * already taken in, in sats: on hold once that transfer can no longer confirm,
  * which the balance itself says, and while it is still being checked, the
- * channel's part of the total that cannot be sent.
+ * channel's part of the total that cannot be sent. It is no part of a balance in
+ * an asset's units, which has no figure of it.
  */
 export function onHoldSats({
   balance,
   fundingHold,
-}: Pick<WalletSnapshot, 'balance' | 'fundingHold'>): number {
+  unit,
+}: Pick<WalletSnapshot, 'balance' | 'fundingHold' | 'unit'>): number {
+  if (unit) return 0;
   if (fundingHold?.state !== 'checking')
     return Math.max(0, balance.heldSats ?? 0);
   const rest = balance.totalSats - balance.availableSats - balance.pendingSats;
@@ -157,7 +162,7 @@ export interface HoldVisual {
 }
 
 export function holdVisual(
-  snapshot: Pick<WalletSnapshot, 'balance' | 'fundingHold'>,
+  snapshot: Pick<WalletSnapshot, 'balance' | 'fundingHold' | 'unit'>,
 ): HoldVisual | null {
   const hold = snapshot.fundingHold;
   if (!hold) return null;
@@ -186,7 +191,7 @@ export function holdVisual(
     hidden: beside(copy.amount.hidden),
     why: say.why[at](kind, held.length > 1),
     waits:
-      hold.staysOnChain && snapshot.balance.pendingSats > 0
+      hold.staysOnChain && !snapshot.unit && snapshot.balance.pendingSats > 0
         ? say.waits(checking)
         : null,
   };
@@ -250,7 +255,9 @@ export function vesselVisual(
     weight: inFlight || away > 0 || onHold > 0 ? 'swollen' : 'hairline',
     solid: whole > 0 ? available / whole : 1,
     unreachable: whole > 0 ? away / whole : 0,
-    reach: away > 0 ? (connected ? 'held' : 'unplugged') : null,
+    // Units are never out of reach because a channel is away: a payment has set
+    // them aside, or the channel carries none.
+    reach: away > 0 ? (connected || !sats ? 'held' : 'unplugged') : null,
     onHold: whole > 0 ? onHold / whole : 0,
     fill: 'glass',
     sheen: inFlight ? 'sweep' : 'none',
@@ -317,6 +324,33 @@ export function vesselVisual(
     };
   }
   return plain;
+}
+
+/**
+ * The vessel while the wallet switches between units. The whole balance is in
+ * the switch and none of it can be spent, so the pill is all glass, with the
+ * slow light and the clock of a splice that waits for its block. One that does
+ * not go on by itself is honey and holds still under an alert, or under a pause
+ * while nobody knows how it ended.
+ */
+export function switchVisual(conversion: Conversion): VesselVisual {
+  const stopped = isStopped(conversion);
+  return {
+    weight: 'swollen',
+    solid: 0,
+    unreachable: 0,
+    onHold: 0,
+    reach: null,
+    fill: stopped ? 'honey' : 'glass',
+    sheen: stopped ? 'none' : 'slow',
+    glyph: !stopped
+      ? 'clock'
+      : conversion.phase === 'uncertain'
+      ? 'pause'
+      : 'alert',
+    tone: stopped ? 'honey' : 'bloom',
+    retry: false,
+  };
 }
 
 type Snapshot = Pick<WalletSnapshot, 'wallet' | 'primary' | 'activity'> &
@@ -552,12 +586,13 @@ export interface BackdropVisual {
 
 /**
  * Honey while something needs attention: a backup to save, a payment whose
- * outcome is unknown, or a channel on hold or being checked. Night while an
- * offline request is open and still unexpired as of the snapshot, the one sign
- * of offline receive the wallet itself records. `held` is the tint a scene
- * holds through the stage's tint channel, such as night while Receive has
- * offline chosen, or honey while Send shows an outcome the wallet has not read
- * yet. Honey is a safety state, so it wins over night whoever holds either.
+ * outcome is unknown, a channel on hold or being checked, or a switch between
+ * units that has stopped. Night while an offline request is open and still
+ * unexpired as of the snapshot, the one sign of offline receive the wallet
+ * itself records. `held` is the tint a scene holds through the stage's tint
+ * channel, such as night while Receive has offline chosen, or honey while Send
+ * shows an outcome the wallet has not read yet. Honey is a safety state, so it
+ * wins over night whoever holds either.
  */
 export function backdropVisual({
   snapshot,
@@ -566,7 +601,7 @@ export function backdropVisual({
   held = null,
 }: {
   snapshot: Pick<Snapshot, 'wallet' | 'activity'> &
-    Pick<WalletSnapshot, 'fundingHold'> & { updatedAt: number };
+    Pick<WalletSnapshot, 'fundingHold' | 'conversion'> & { updatedAt: number };
   stale: boolean;
   backupPending: boolean;
   held?: HeldTint | null;
@@ -583,7 +618,11 @@ export function backdropVisual({
     glow: isTestNetwork(snapshot.wallet.network) ? 'slate' : 'bloom',
     dim: stale,
     tint:
-      backupPending || uncertain || snapshot.fundingHold || held === 'honey'
+      backupPending ||
+      uncertain ||
+      snapshot.fundingHold ||
+      isStopped(snapshot.conversion) ||
+      held === 'honey'
         ? 'honey'
         : offline || held === 'night'
         ? 'night'

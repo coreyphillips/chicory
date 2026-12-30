@@ -30,9 +30,13 @@ const serviceOf = (options: Options) => options?.service ?? 'default';
 
 let biometry: string | null = null;
 
-/** Forgets the balance face a state tapped to, so the next opens on `₿`. */
+/**
+ * Forgets the balance face a state tapped to, and that it hid the balance,
+ * so the next opens on `₿`, shown.
+ */
 export function forgetFace() {
   entries.delete('com.beignet.wallet.balance-face');
+  entries.delete('com.beignet.wallet.balance-visibility');
 }
 
 /**

@@ -13,6 +13,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { announce } from '../../design/announce';
 import { copy } from '../../design/copy';
 import { haptics } from '../../design/haptics';
+import { closedBy, isStopped } from '../../holding';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { HomeScreen } from '../../screens/wallet/Home';
 import type { RegionProps } from '../../stage/Canvas';
@@ -40,14 +41,14 @@ import { holdVisual, isTestNetwork } from './visual';
  * its panes move what is in it.
  *
  * It also holds what Home's safety states owe beyond the screen (REDESIGN.md
- * rule 4): a channel on hold or being checked, an old balance, a recovery
- * phrase still to save and a test network are each felt, spoken and logged as
- * they begin, once however often Home is drawn again or the app comes back
- * while they last, and spoken once focus has landed, together and in order of
- * how much they matter. A state that begins while the app is away, or as it
- * leaves, is felt once the app is in front again. A refresh that fails is
- * spoken too, politely, since the notice that once said so is now the mark's
- * value.
+ * rule 4): a channel on hold or being checked, a switch between units, an old
+ * balance, a recovery phrase still to save and a test network are each felt,
+ * spoken and logged as they begin, once however often Home is drawn again or
+ * the app comes back while they last, and spoken once focus has landed,
+ * together and in order of how much they matter. A state that begins while the
+ * app is away, or as it leaves, is felt once the app is in front again. A
+ * refresh that fails is spoken too, politely, since the notice that once said
+ * so is now the mark's value.
  *
  * An old balance is spoken for by the scene in front: while Send or Receive
  * is open it is theirs to warn about, so Home stays quiet rather than warn
@@ -119,7 +120,10 @@ export function HomePane({
     landless: boolean;
     key: number;
   } | null>(null);
-  if (spending && state.scene.name === shown) {
+  // A scene that goes as the wallet closes for payments leaves from the look
+  // it had.
+  const closed = closedBy(snapshot) !== null;
+  if (spending && !closed && state.scene.name === shown) {
     const scene = state.scene;
     const landless =
       landsOn?.key === scene.key
@@ -197,6 +201,24 @@ export function HomePane({
     'channelChecked',
     { wallet, front: active },
   );
+  // A switch that goes on by itself is only told apart from one that waits for
+  // somebody, so one that stops is felt again, as the warning it then is.
+  const { conversion } = snapshot;
+  const stopped = isStopped(conversion);
+  useSafetySignal(
+    stopped,
+    conversion?.message ?? '',
+    haptics.warning,
+    'stuck',
+    { wallet, front: active },
+  );
+  useSafetySignal(
+    !!conversion && !stopped,
+    conversion?.message ?? '',
+    haptics.tick,
+    'switching',
+    { wallet, front: active },
+  );
   useSafetySignal(
     !!backup?.pending,
     copy.health.backupPending,
@@ -222,6 +244,8 @@ export function HomePane({
   const { height } = useWindowDimensions();
   const clear = Math.max(0, panes.stops.home - (height - bottom));
 
+  // Closed, the circles ask all the same, and the stage leads them to why.
+  const viewOnly = location?.readOnly && !closed;
   // Send opens empty, whatever a control passes its handler.
   const openSend = useCallback(() => actions.openSend(), [actions]);
   const openScan = useCallback(
@@ -253,15 +277,16 @@ export function HomePane({
         lands={lands}
         landless={landless}
         arrived={arrived}
-        onSend={location?.readOnly ? actions.openSettings : openSend}
+        onSend={viewOnly ? actions.openSettings : openSend}
         onReceive={actions.openReceive}
-        onScan={location?.readOnly ? actions.openSettings : openScan}
+        onScan={viewOnly ? actions.openSettings : openScan}
         onHold={actions.openHold}
         onActivity={actions.openActivity}
         onDetail={actions.openDetail}
         onToggleUnit={toggleUnit}
         onToggleHidden={toggleHidden}
         onRefresh={session.manualRefresh}
+        onSwitch={actions.openUnit}
       />
     </View>
   );

@@ -93,6 +93,30 @@ export function beyond(total: Amount, parts: Amount[]): AssetAmount {
   };
 }
 
+/** Two amounts of one thing together, which nobody knows where one is not. */
+function plus(a: Amount, b: Amount): Amount {
+  if (!isAsset(a) || !isAsset(b)) return Number(a) + Number(b);
+  const [one, other] = [unitsIn(a), unitsIn(b)];
+  return {
+    unit: a.unit,
+    units: one === null || other === null ? null : String(one + other),
+  };
+}
+
+/**
+ * What `amounts` come to: one sum for each thing they are of, in the order in
+ * which those first come.
+ */
+export function sumsOf(amounts: Amount[]): Amount[] {
+  const sums = new Map<string, Amount>();
+  for (const amount of amounts) {
+    const of = isAsset(amount) ? idOf(amount) : 'sats';
+    const sum = sums.get(of);
+    sums.set(of, sum === undefined ? amount : plus(sum, amount));
+  }
+  return [...sums.values()];
+}
+
 /** What `weigh` shares out: finer than a line drawn across any screen. */
 const WHOLE = 1_000_000n;
 

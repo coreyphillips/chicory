@@ -517,6 +517,16 @@ describe('the fit of an asset', () => {
     }
   });
 
+  test('what "sats" may grow by is what it does at the largest text, and a little over', () => {
+    // Four letters, as wide as any of them is, at the size the unit is set.
+    const sats = 4 * 0.62 * 15;
+    const grows = (text: number) =>
+      sats * text * HERO_MINI * (unitScaleFor(HERO_MINI, 64) - 1);
+    expect(grows(1)).toBeLessThan(grows(1.2));
+    expect(grows(1.2)).toBeLessThanOrEqual(UNIT_GROWS);
+    expect(UNIT_GROWS - grows(1.2)).toBeLessThan(1);
+  });
+
   test('a longer one grows by what "sats" may, and by what is left over', () => {
     const place = { figure: 64, unit: 15, room: 363, scale: 1 };
     const points = assetUnitOf({ ticker: 'POINTS' });

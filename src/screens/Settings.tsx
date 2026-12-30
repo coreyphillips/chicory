@@ -17,6 +17,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { validatePrimaryUri } from '@beignet/wallet-core';
 import type { Network, WalletSnapshot } from '@beignet/wallet-core';
+import { closedBy } from '../holding';
 import { RecoveryPhraseBody } from '../components/RecoveryPhrase';
 import type { PhraseLanding } from '../components/RecoveryPhrase';
 import type { PairedRow } from '../components/WalletLocationContext';
@@ -68,6 +69,7 @@ import {
 } from '../scenes/settings/primariesModel';
 import { DiagnosticsPanel } from '../scenes/settings/Diagnostics';
 import { useFieldScan } from '../scenes/settings/fieldScan';
+import { UnitPanel } from '../scenes/settings/UnitPanel';
 import { AutoPayGlyph, HapticsGlyph } from '../scenes/settings/glyphMotion';
 import { ShareSlider } from '../scenes/settings/ShareSlider';
 import { autoPayLimit } from '../scenes/send/autoPay';
@@ -105,6 +107,8 @@ import {
   pairingRow,
   primariesWords,
   primaryWords,
+  saysUnit,
+  unitWords,
 } from '../scenes/settings/hubModel';
 import type {
   HubEdge,
@@ -1528,6 +1532,7 @@ export function SettingsScreen({
   onBackupSaved,
   unit = 'sats',
   symbol = false,
+  hidden = false,
   connecting = false,
   refreshing = false,
   stale = false,
@@ -1561,6 +1566,8 @@ export function SettingsScreen({
   unit?: Unit;
   /** Sats are drawn as `₿2,000` (`unitAffixes`). */
   symbol?: boolean;
+  /** The balance is hidden, and what the wallet holds of an asset with it. */
+  hidden?: boolean;
   /** The engine is still starting, so the figures are the saved ones. */
   connecting?: boolean;
   /** A refresh is under way. */
@@ -1736,6 +1743,8 @@ export function SettingsScreen({
     });
   }
 
+  const saysHolding = saysUnit(snapshot);
+  const closed = closedBy(snapshot) !== null;
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
   const umbrel = !!onScanUmbrel;
@@ -1836,6 +1845,8 @@ export function SettingsScreen({
     () =>
       hubItems({
         lead,
+        unit: saysHolding,
+        closed,
         drain: drainAvailable,
         erase: erasable,
         pairings: pairings?.map(({ scope }) => scope),
@@ -1846,6 +1857,8 @@ export function SettingsScreen({
       }),
     [
       lead,
+      saysHolding,
+      closed,
       drainAvailable,
       erasable,
       pairings,
@@ -1863,10 +1876,14 @@ export function SettingsScreen({
     backupPending,
   });
   const status = cardStatus(snapshot, live);
-  const primary = primariesAvailable
+  // An asset lies with the one primary that offered it, in no order of nodes,
+  // and what each holds of the wallet is counted in sats.
+  const ranked = primariesAvailable && !snapshot.unit;
+  const primary = ranked
     ? primariesWords(snapshot, live)
     : primaryWords(snapshot, live);
   const network = networkWords(snapshot.wallet.network);
+  const holds = unitWords(snapshot);
   const draining = drainWords(drain);
   // Only the engine can identify an eligible offline channel. Another
   // connected primary cannot cooperate in closing that channel.
@@ -1891,6 +1908,33 @@ export function SettingsScreen({
         />
       );
     switch (item.row) {
+      case 'unit':
+        return (
+          <DisclosureRow
+            key="unit"
+            id="unit"
+            {...at}
+            glyph="swap"
+            label={words.holds.heading}
+            value={holds.words}
+            look={holds.look}
+            attention={holds.attention}
+            said={holds.said}
+            pip={holds.attention}
+            open={open === 'unit'}
+            back={back === 'unit'}
+            onToggle={toggle}
+          >
+            {open === 'unit' ? (
+              <UnitPanel
+                snapshot={snapshot}
+                hidden={hidden}
+                unit={unit}
+                symbol={symbol}
+              />
+            ) : null}
+          </DisclosureRow>
+        );
       case 'channelRecovery':
         return recoveryAdapter || hold ? (
           <DisclosureRow
@@ -2003,11 +2047,7 @@ export function SettingsScreen({
             id="primary"
             {...at}
             glyph="bolt"
-            label={
-              primariesAvailable
-                ? words.primaries.heading
-                : words.primary.heading
-            }
+            label={ranked ? words.primaries.heading : words.primary.heading}
             value={primary.words}
             look={primary.look}
             attention={primary.attention}
@@ -2018,7 +2058,7 @@ export function SettingsScreen({
             onToggle={toggle}
           >
             {open === 'primary' ? (
-              primariesAvailable ? (
+              ranked ? (
                 <PrimariesPanel
                   snapshot={snapshot}
                   feedback={<Outcome outcome={outcome} />}

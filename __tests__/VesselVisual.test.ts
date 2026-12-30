@@ -346,7 +346,9 @@ describe('in an asset', () => {
     });
     expect(visual.solid).toBeCloseTo(0.6, 5);
     expect(visual.unreachable).toBeCloseTo(0.3, 5);
-    expect(vesselVisual(split, undefined, false).reach).toBe('unplugged');
+    // A channel that is away keeps every unit within reach, so what is out of
+    // reach is not for that.
+    expect(vesselVisual(split, undefined, false).reach).toBe('held');
   });
 
   test('the least there can be on its way is still on its way', () => {

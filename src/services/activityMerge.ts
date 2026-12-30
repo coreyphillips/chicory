@@ -24,11 +24,19 @@ export const settledLightning = (row: Activity): boolean =>
   row.status === 'completed' && !!row.paymentHash && !row.txid;
 
 /**
+ * Units of an asset that came in and that the payer's node then took back on
+ * chain. It is the one way a settled payment ends, and it is for good.
+ */
+const takenBack = (row: Activity): boolean => !!row.asset?.lost;
+
+/**
  * `read`, plus every completed row of `known` that `read` leaves out, with a
  * settled Lightning payment kept over a read that shows its id as anything
- * less than completed. A kept row that another row carries the transaction
- * of is dropped, so an on-chain receive the engine moved onto its request
- * shows once. Newest first, as the engine orders its own rows.
+ * less than completed. One that was taken back is that from the first read
+ * that says so, and stays it whatever a later one says or leaves out. A kept
+ * row that another row carries the transaction of is dropped, so an on-chain
+ * receive the engine moved onto its request shows once. Newest first, as the
+ * engine orders its own rows.
  */
 export function mergeActivity(
   known: readonly Activity[],
@@ -40,12 +48,16 @@ export function mergeActivity(
     const was = before.get(row.id);
     if (was?.drain && row.drain)
       return was.drain.revision > row.drain.revision ? was : row;
-    return was && settledLightning(was) && row.status !== 'completed'
+    if (!was || takenBack(row)) return row;
+    return takenBack(was) ||
+      (settledLightning(was) && row.status !== 'completed')
       ? was
       : row;
   });
   const kept = known.filter(
-    row => (row.status === 'completed' || row.drain) && !byId.has(row.id),
+    row =>
+      (row.status === 'completed' || row.drain || takenBack(row)) &&
+      !byId.has(row.id),
   );
   const merged = [...out, ...kept];
   const drainTxids = new Set(merged.flatMap(row => row.drain?.txids ?? []));

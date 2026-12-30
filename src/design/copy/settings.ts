@@ -53,6 +53,29 @@ export const settings = {
     editServers: 'Edit servers',
   },
 
+  /** The row that says what the wallet holds, and what it opens. */
+  holds: {
+    heading: 'This wallet holds',
+    bitcoin: 'Bitcoin',
+    unnamed: 'An unknown asset',
+    /** Its value while the wallet switches between units. */
+    switching: 'Switching',
+    stopped: 'Switch needs attention',
+    name: 'Name',
+    ticker: 'Ticker',
+    id: 'Asset ID',
+    copyId: 'Copy asset ID',
+    copied: 'Asset ID copied',
+    /** What an asset is called is text that anybody can choose. */
+    nameProvesNothing:
+      'Anyone can use this name. The ID says which asset it is.',
+    gives: 'Gives',
+    gets: 'Gets',
+    blocks: 'Blocks',
+    blocksOf: (count: number, needed: number) => `${count} of ${needed}`,
+    onChain: 'On chain, outside your channel',
+  },
+
   recovery: {
     heading: 'Recovery phrase',
     /** The heading while the phrase is still to be saved. */

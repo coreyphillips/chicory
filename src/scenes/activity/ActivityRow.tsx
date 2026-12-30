@@ -66,6 +66,7 @@ import {
   railOf,
   ringFlags,
   ringVisual,
+  wentUnder,
 } from './visual';
 import type { AmountVisual } from './visual';
 
@@ -210,11 +211,8 @@ export const ActivityRow = React.memo(function ActivityRowItem({
     : copy.activity.row(item.title, amount, status);
   const note = privateNote || item.description;
   // What a switch gave stands before its note, on the one line a row has room
-  // for under its amount. Nothing went if the switch was not made.
-  const went =
-    hidden || look.struck || gave === undefined || !isKnown(gave)
-      ? undefined
-      : gave;
+  // for under its amount.
+  const went = wentUnder(gave, look, hidden);
   const after = note ? (
     <Text>
       {' · '}

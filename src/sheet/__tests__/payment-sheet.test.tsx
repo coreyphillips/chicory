@@ -9,7 +9,7 @@ import * as Keychain from 'react-native-keychain';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import { DemoWalletClient, EmbeddedWalletClient } from '@beignet/wallet-core';
-import type { SendResult } from '@beignet/wallet-core';
+import type { SendResult, WalletSnapshot } from '@beignet/wallet-core';
 import App from '../../../App';
 import { copy } from '../../design/copy';
 import * as DeviceWallet from '../../embedded/client';
@@ -20,6 +20,11 @@ import { SendScreen } from '../../screens/Send';
 import { defaultPreferences } from '../../services/networks';
 import { clearHeldRequests } from '../../stage/heldRequests';
 import { Stage } from '../../stage/Stage';
+import {
+  conversionOf,
+  inAssetOf,
+  snapshotOf,
+} from '../../../test-support/fixtures';
 import { find, meaning } from '../../../test-support/query';
 import PaymentSheet, { YIELD_MS } from '../PaymentSheet';
 import { forgetShared } from '../share';
@@ -421,6 +426,122 @@ describe('leaving it', () => {
     await settle();
     await open();
     expect(sheet.openWallet).toHaveBeenLastCalledWith(null);
+  });
+});
+
+/**
+ * Send here opens without the canvas, which closes every way into it for a
+ * wallet that can neither send nor receive (`closedBy`). The sheet asks the
+ * same, and leaves the reason to the app.
+ */
+describe('a wallet that can neither send nor receive', () => {
+  const saved = { id: 'saved', name: 'My saved wallet', network: 'mainnet' };
+  /** `read`, as the wallet this phone has saved. */
+  const own = (read: WalletSnapshot): WalletSnapshot => ({
+    ...read,
+    wallet: { ...read.wallet, ...saved } as WalletSnapshot['wallet'],
+    updatedAt: Date.now(),
+  });
+  const switching = () =>
+    snapshotOf({ assets: { conversion: conversionOf('confirming') } });
+  const inUsdt = () => inAssetOf();
+  /** The wallet says `read` from now on, and Send asks for it. */
+  const becomes = async (
+    { client }: ReturnType<typeof deviceClient>,
+    tree: ReactTestRenderer,
+    read: () => WalletSnapshot,
+  ) => {
+    client.snapshot = jest.fn(async () => own(read()));
+    await act(async () => sends(tree)[0].props.onRefresh());
+    await settle();
+  };
+
+  test.each<[string, () => WalletSnapshot]>([
+    ['holds an asset', inUsdt],
+    [
+      'holds an asset nobody names yet',
+      () => inAssetOf({ assets: { unit: 'unknown', assetBalance: null } }),
+    ],
+    ['switches', switching],
+  ])('leaves the link to the app while it %s', async (_name, read) => {
+    const { client } = deviceClient();
+    client.snapshot = jest.fn(async () => own(read()));
+    opened.mockResolvedValue(client);
+    const tree = await draw(<PaymentSheet request={LINK} />);
+    expect(sheet.openWallet.mock.calls).toEqual([[LINK]]);
+    expect(sends(tree).length).toBe(0);
+    expect(client.prepareSend).not.toHaveBeenCalled();
+  });
+
+  test('is left to the app from its last view, before it answers', async () => {
+    records.set(
+      `${SNAPSHOT}.saved`,
+      JSON.stringify({
+        version: 1,
+        walletId: 'saved',
+        snapshot: own(inUsdt()),
+      }),
+    );
+    const { client } = deviceClient();
+    client.startWallet = jest.fn(() => new Promise<void>(() => {}));
+    opened.mockResolvedValue(client);
+    const tree = await draw(<PaymentSheet request={LINK} />);
+    expect(sheet.openWallet.mock.calls).toEqual([[LINK]]);
+    expect(sends(tree).length).toBe(0);
+  });
+
+  test('takes a Send that is idle with it', async () => {
+    const phone = deviceClient();
+    opened.mockResolvedValue(phone.client);
+    const tree = await draw(<PaymentSheet request={LINK} />);
+    expect(hold(tree)).toBeDefined();
+    await becomes(phone, tree, switching);
+    expect(sends(tree).length).toBe(0);
+    expect(sheet.openWallet.mock.calls).toEqual([[LINK]]);
+    expect(phone.client.send).not.toHaveBeenCalled();
+  });
+
+  test('leaves a payment that is out its screen until the answer, and the app no link', async () => {
+    const phone = deviceClient();
+    let answer!: (result: SendResult) => void;
+    phone.client.send = jest.fn(
+      () =>
+        new Promise<SendResult>(resolve => {
+          answer = resolve;
+        }),
+    );
+    opened.mockResolvedValue(phone.client);
+    const tree = await draw(<PaymentSheet request={LINK} />);
+    const { balance } = sends(tree)[0].props;
+    await commit(tree);
+    await becomes(phone, tree, switching);
+    expect(sends(tree).length).toBe(1);
+    expect(sends(tree)[0].props.balance).toBe(balance);
+    expect(sheet.openWallet).not.toHaveBeenCalled();
+    await act(async () => answer(paid));
+    await settle();
+    expect(sends(tree).length).toBe(0);
+    expect(sheet.openWallet.mock.calls).toEqual([[null]]);
+  });
+
+  test('pays from here once it is back in bitcoin, whatever else it can hold', async () => {
+    const { client } = deviceClient();
+    client.snapshot = jest.fn(async () => {
+      const read = own(await new DemoWalletClient().snapshot());
+      return {
+        ...read,
+        wallet: { ...read.wallet, assets: true as const },
+        unit: null,
+        assetBalance: null,
+        conversion: null,
+        demo: false,
+      };
+    });
+    opened.mockResolvedValue(client);
+    const tree = await draw(<PaymentSheet request={LINK} />);
+    expect(sheet.openWallet).not.toHaveBeenCalled();
+    await commit(tree);
+    expect(client.send).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -3,6 +3,8 @@ import type { PropsWithChildren } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 import type { Activity } from '@beignet/wallet-core';
+import { isAsset, isKnown } from '../../amount';
+import type { Amount } from '../../amount';
 import { ReceiveReceipt } from '../../components/ReceiveReceipt';
 import { ReceiveRequestDetails } from '../../components/ReceiveRequestDetails';
 import { copy } from '../../design/copy';
@@ -19,6 +21,7 @@ import { announceSafety } from '../../motion/speech';
 import {
   RAIL_GLYPH,
   amountVisual,
+  amountsOf,
   figureOf,
   railOf,
   ringVisual,
@@ -26,7 +29,7 @@ import {
 import type { AmountVisual, RingVisual } from '../../scenes/activity/visual';
 import { useWalletNotes } from '../../scenes/activity/WalletNotes';
 import { PrivateNote } from '../../scenes/detail/PrivateNote';
-import { feeShown, ringWords } from '../../scenes/detail/model';
+import { feeOf, feeShown, ringWords } from '../../scenes/detail/model';
 import {
   DetailFlight,
   HEADER_GAP,
@@ -69,12 +72,19 @@ const TONES: Record<AmountVisual['tone'], string> = {
  * something: a fee of nothing, or one it could not read, means nothing on a
  * receive and read as a broken line (P10, 22-t4-detail).
  *
+ * All of it is in the unit the payment was made in, whatever the wallet holds
+ * now. A switch between bitcoin and an asset has what it got in the header, and
+ * a line each for the blocks it has while it waits for them and for what it
+ * gave. A payment in units, and a switch, has a chip for which asset it is.
+ *
  * The outcome is the ring's to say: its sentence is what a screen reader
  * hears. An unknown outcome is held honey, announced assertively once the
- * card has settled, and never shown as done; so is a reused address.
+ * card has settled, and never shown as done; so are a reused address and a
+ * switch that waits for somebody.
  *
  * A hidden balance stays hidden here too; tapping a row must not be the way
- * around the mask. References keep showing, they are not amounts.
+ * around the mask. References keep showing, they are not amounts. Which asset
+ * it is does not, as it does not beside the balance.
  */
 export function DetailScreen({
   item,
@@ -85,6 +95,7 @@ export function DetailScreen({
   onRefresh,
   onBusy,
   test = false,
+  record = false,
 }: {
   item: Activity;
   client?: WalletAdapter;
@@ -96,24 +107,28 @@ export function DetailScreen({
   onBusy?: (busy: boolean) => void;
   /** On a test network, whose ring is slate where it would be bloom. */
   test?: boolean;
+  /** Its request can no longer be paid here, and is only kept. */
+  record?: boolean;
 }) {
   const words = ringWords(item);
   const visual = ringVisual(item);
   const look = amountVisual(item);
-  useSafetyNotice(visual, words.label);
+  useSafetyNotice(visual, words.label, !!item.conversion);
   const flight = useContext(DetailFlight);
-  const [entering] = useState(() => headerIn(flight, item));
+  const [entering] = useState(() => headerIn(flight, item, hidden));
 
   const date = dateLabel(item.timestamp);
-  const fee = figureOf(item.feeSats, unit, symbol);
-  const feeUnknown = item.feeKnown === false;
-  const feeLabel = feeUnknown
-    ? copy.detail.feeUnavailable
-    : hidden
-    ? copy.detail.feeHidden(!!item.feeEstimated)
-    : item.feeEstimated
-    ? copy.detail.estimatedFee(item.feeSats)
-    : copy.detail.fee(item.feeSats);
+  const { amount, gave } = amountsOf(item);
+  const fee = feeOf(item);
+  const feeLabel =
+    fee === null
+      ? copy.detail.feeUnavailable
+      : hidden
+      ? copy.detail.feeHidden(!!item.feeEstimated)
+      : item.feeEstimated
+      ? copy.detail.estimatedFee(fee)
+      : copy.detail.fee(fee);
+  const face = { unit, symbol, hidden };
   const receipt =
     item.receiveStatus && item.receiveStatus.phase !== 'waiting'
       ? item.receiveStatus
@@ -166,11 +181,27 @@ export function DetailScreen({
       glyph: 'pin',
     });
   }
+  // What an asset is called is anybody's to choose; its ID says which it is.
+  for (const side of [amount, gave]) {
+    if (hidden || side === undefined || !isAsset(side)) continue;
+    if (side.unit === 'unknown') continue;
+    chips.push({
+      label: copy.detail.assetId,
+      value: side.unit.assetId,
+      glyph: 'hash',
+    });
+  }
 
   const { entries, keys, save } = useWalletNotes();
   const noteKey = keys.get(item.id);
   const editable = !!save && !!noteKey;
-  const memoIndex = showsFee ? 2 : 1;
+  // A switch has its lines between the date and the fee.
+  const { confirmations = 0, needed } =
+    (item.conversion?.phase === 'confirming' && item.conversion) || {};
+  const given = gave !== undefined && isKnown(gave) ? gave : undefined;
+  const gaveIndex = needed ? 2 : 1;
+  const feeIndex = given === undefined ? gaveIndex : gaveIndex + 1;
+  const memoIndex = showsFee ? feeIndex + 1 : feeIndex;
   let line = memoIndex + (item.description || editable ? 1 : 0);
   const memo = (withGlyph = true) =>
     item.description ? (
@@ -225,17 +256,24 @@ export function DetailScreen({
         ) : (
           <Reanimated.View entering={entering.amount}>
             <Odometer
-              sats={item.amountSats}
+              sats={amount}
               unit={unit}
               symbol={symbol}
               masked={hidden}
               variant="amountDetail"
               color={TONES[look.tone]}
-              sign={look.sign === '+' ? '+' : look.sign === '−' ? '-' : null}
+              sign={
+                // An amount that is not known went neither way.
+                !isKnown(amount)
+                  ? null
+                  : look.sign === '+'
+                  ? '+'
+                  : look.sign === '−'
+                  ? '-'
+                  : null
+              }
               accessibilityLabel={
-                hidden
-                  ? copy.detail.amountHidden
-                  : copy.detail.amount(item.amountSats)
+                hidden ? copy.detail.amountHidden : copy.detail.amount(amount)
               }
             />
           </Reanimated.View>
@@ -247,9 +285,38 @@ export function DetailScreen({
             {date}
           </Text>
         </Line>
+        {needed ? (
+          <Line
+            index={1}
+            glyph="orbit"
+            label={copy.detail.blocks(confirmations, needed)}
+          >
+            <Text style={styles.value} maxFontSizeMultiplier={LINE_CAP}>
+              {`${confirmations}/${needed}`}
+            </Text>
+          </Line>
+        ) : null}
+        {given !== undefined ? (
+          <Line
+            index={gaveIndex}
+            glyph="send"
+            label={
+              hidden
+                ? copy.detail.gaveHidden(item.status)
+                : copy.detail.gave(item.status, given)
+            }
+          >
+            {/* Nothing went in a switch that was not made. */}
+            <Figure amount={given} sign={look.struck ? '' : '−'} {...face} />
+          </Line>
+        ) : null}
         {showsFee ? (
-          <Line index={1} glyph={RAIL_GLYPH[railOf(item)]} label={feeLabel}>
-            {feeUnknown ? (
+          <Line
+            index={feeIndex}
+            glyph={RAIL_GLYPH[railOf(item)]}
+            label={feeLabel}
+          >
+            {fee === null ? (
               <Glyph name="question" size={20} color={palette.steam} />
             ) : (
               <>
@@ -258,23 +325,7 @@ export function DetailScreen({
                     ≈
                   </Text>
                 ) : null}
-                <Text style={styles.value} maxFontSizeMultiplier={LINE_CAP}>
-                  {hidden ? (
-                    MASK
-                  ) : fee.dim ? (
-                    <>
-                      {fee.value}
-                      <Text style={styles.dim}>{fee.dim}</Text> {fee.suffix}
-                    </>
-                  ) : fee.suffix ? (
-                    `${fee.value} ${fee.suffix}`
-                  ) : (
-                    <>
-                      <InlineSign prefix={fee.prefix} size={ROW_SIZE} />
-                      {fee.value}
-                    </>
-                  )}
-                </Text>
+                <Figure amount={fee} {...face} />
               </>
             )}
           </Line>
@@ -311,6 +362,7 @@ export function DetailScreen({
             onRefresh={onRefresh}
             onBusy={onBusy}
             test={test}
+            record={record}
           />
         </Reanimated.View>
       ) : null}
@@ -332,23 +384,68 @@ export function DetailScreen({
   );
 }
 
+/** An amount on a line of the detail: a fee, or what a switch gave. */
+function Figure({
+  amount,
+  sign = '',
+  unit,
+  symbol,
+  hidden,
+}: {
+  amount: Amount;
+  sign?: string;
+  unit: Unit;
+  symbol: boolean;
+  hidden: boolean;
+}) {
+  const { prefix, value, dim, suffix } = figureOf(amount, unit, symbol);
+  return (
+    <Text
+      // Units can have 20 digits and a name, more than a line has room for.
+      style={isAsset(amount) ? [styles.value, styles.long] : styles.value}
+      maxFontSizeMultiplier={LINE_CAP}
+    >
+      {hidden ? (
+        MASK
+      ) : dim ? (
+        <>
+          {`${sign}${value}`}
+          <Text style={styles.dim}>{dim}</Text> {suffix}
+        </>
+      ) : suffix ? (
+        `${sign}${value} ${suffix}`
+      ) : (
+        <>
+          {sign}
+          <InlineSign prefix={prefix} size={ROW_SIZE} />
+          {value}
+        </>
+      )}
+    </Text>
+  );
+}
+
 /**
  * The safety states a detail can show (REDESIGN.md rule 4): an unknown
- * outcome, which must never be paid again, and a reused address, which cannot
- * tell whose coins arrived. A screen reader hears the ring's words
- * assertively whenever the detail shows one, through `announceSafety`, so
- * the canvas's focus move as the card settles does not cut them short, and
- * nothing is said if the detail closes first (REDESIGN.md 9). One that
- * begins while the detail is open is felt at once too: held for the outcome,
- * a warning for the address.
+ * outcome, which must never be paid again, a reused address, which cannot
+ * tell whose coins arrived, and a switch that waits for somebody. A screen
+ * reader hears the ring's words assertively whenever the detail shows one,
+ * through `announceSafety`, so the canvas's focus move as the card settles
+ * does not cut them short, and nothing is said if the detail closes first
+ * (REDESIGN.md 9). One that begins while the detail is open is felt at once
+ * too: held for the outcome, a warning for the address. A switch that stops is
+ * felt by Home, whatever is in front of it.
  */
-function useSafetyNotice(visual: RingVisual, label: string) {
-  const state =
-    visual.pattern === 'held'
-      ? 'held'
-      : visual.glyph === 'twin'
-      ? 'reused'
-      : null;
+function useSafetyNotice(visual: RingVisual, label: string, isSwitch: boolean) {
+  const state = isSwitch
+    ? visual.pattern === 'held' || visual.glyph === 'alert'
+      ? 'stuck'
+      : null
+    : visual.pattern === 'held'
+    ? 'held'
+    : visual.glyph === 'twin'
+    ? 'reused'
+    : null;
   const was = useRef(state);
   useEffect(() => {
     if (!state) {
@@ -357,7 +454,7 @@ function useSafetyNotice(visual: RingVisual, label: string) {
     }
     if (state !== was.current) {
       if (state === 'held') haptics.held();
-      else haptics.warning();
+      else if (state === 'reused') haptics.warning();
     }
     was.current = state;
     return announceSafety(label, state);
@@ -407,6 +504,7 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   value: { ...typography.row, color: palette.cream },
+  long: { flexShrink: 1 },
   note: { flex: 1, color: palette.steam },
   dim: { color: palette.dust },
   chips: { gap: space.xs },

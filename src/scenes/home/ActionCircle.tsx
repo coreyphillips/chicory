@@ -51,6 +51,10 @@ export interface Morph {
  * warns, and starts the refresh that will open the gate again. Under Reduce
  * Motion the shake is a radish tint instead.
  *
+ * A wallet that can neither send nor receive (`closed`, the reason in words)
+ * turns it dust the same way, and the reason takes the place of the balance's.
+ * No refresh would help then, so its tap still acts, and is led to why.
+ *
  * Its props are named apart from the pressable's own, so a suite that finds
  * the control by its label reaches the one that holds the gate.
  *
@@ -69,6 +73,7 @@ export function ActionCircle({
   primary = false,
   test = false,
   stale,
+  closed = null,
   onAct,
   onRefresh,
   morph,
@@ -82,6 +87,8 @@ export function ActionCircle({
   /** A test network, where slate stands in for bloom. */
   test?: boolean;
   stale: boolean;
+  /** Why the wallet can neither send nor receive, in words, while it cannot. */
+  closed?: string | null;
   /** The action, given where the circle sits; absent while out of use. */
   onAct?: (origin?: Point) => void;
   /** Starts a refresh, for a tap on a gated circle. */
@@ -130,13 +137,14 @@ export function ActionCircle({
     onRefresh?.();
   }, [reduced, tint, nudge, onRefresh]);
 
+  const refuses = stale && !closed;
   const onPress = onAct
-    ? () => (stale ? refuse() : onAct(origin.current))
+    ? () => (refuses ? refuse() : onAct(origin.current))
     : undefined;
   const onPressIn = onAct
     ? () => {
         measure();
-        if (stale) return;
+        if (refuses) return;
         haptics.tap();
         press.set(withSpring(PRESSED, springs.snap));
       }
@@ -194,16 +202,18 @@ export function ActionCircle({
   const landed = to * scale;
   const line = strokeFor(to);
 
+  const why = closed ?? (stale ? copy.health.stale : null);
+  const dust = why !== null;
   const bloom = test ? palette.slate : palette.bloom;
-  const fill = stale ? 'transparent' : primary ? bloom : palette.mocha;
-  const ink = stale ? palette.dust : primary ? palette.ink : palette.cream;
+  const fill = dust ? 'transparent' : primary ? bloom : palette.mocha;
+  const ink = dust ? palette.dust : primary ? palette.ink : palette.cream;
   // Gated, the main control keeps a slate ring on a test network: the test
   // network is a safety state of its own (REDESIGN.md rule 4), and an old
   // balance must not hide it.
   const ring =
-    stale && primary && test
+    dust && primary && test
       ? palette.slate
-      : stale || !primary
+      : dust || !primary
       ? palette.husk
       : fill;
   const circle = (
@@ -212,9 +222,9 @@ export function ActionCircle({
         ref={view}
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityHint={hint}
-        accessibilityState={{ disabled: stale }}
-        accessibilityValue={stale ? { text: copy.health.stale } : undefined}
+        accessibilityHint={closed ? copy.home.opensSettings : hint}
+        accessibilityState={{ disabled: refuses }}
+        accessibilityValue={why ? { text: why } : undefined}
         onLayout={measure}
         onPress={onPress}
         onPressIn={onPressIn}
@@ -283,7 +293,7 @@ export function ActionCircle({
   // Only a gated circle whispers: a live one says what it does by doing it.
   // The whisper stays in place either way, so the gate never redraws it.
   return (
-    <Whisper label={copy.health.stale} enabled={stale}>
+    <Whisper label={why ?? copy.health.stale} enabled={dust}>
       {circle}
     </Whisper>
   );

@@ -25,6 +25,7 @@ import { ToastProvider } from '../components/Toast';
 import { copy } from '../design/copy';
 import { palette } from '../design/palette';
 import { WhisperProvider } from '../glyphs/Whisper';
+import { closedBy } from '../holding';
 import { anyPrimaryConnected, isTestNetwork } from '../scenes/home/visual';
 import { useOpening, usePrimaryExpected } from '../scenes/home/signals';
 import { LockScreen } from '../scenes/phases/Locked';
@@ -79,7 +80,8 @@ import type { SharedLock, SharedSession } from './share';
  * It pays from the app's own wallet when the app is open behind, and opens
  * the wallet itself when it is not (`share.ts`). Whatever it cannot do, such
  * as making a first wallet or paying from an Umbrel's, it hands to the app
- * along with the link.
+ * along with the link. So it does with a wallet that can neither send nor
+ * receive (`closedBy`), where the app says why.
  */
 export default function PaymentSheet({ request = '' }: { request?: string }) {
   return (
@@ -280,6 +282,13 @@ function Contents({
 
   const phase =
     session && lock ? derivePhase(phaseInput(lock, session)).kind : null;
+  const snapshot = session?.snapshot ?? null;
+  const closed = snapshot !== null && closedBy(snapshot) !== null;
+  // As on the canvas, a payment that is out stays until its answer, on the
+  // wallet it was made in.
+  const payable = useRef<typeof snapshot>(null);
+  if (!closed) payable.current = snapshot;
+  const shut = closed && !busy;
   const elsewhere =
     front &&
     !!lock &&
@@ -290,20 +299,20 @@ function Contents({
       phase === 'saved' ||
       phase === 'picker' ||
       phase === 'offline' ||
+      (phase === 'wallet' && shut) ||
       (phase === 'welcome' && !session?.connecting));
   const { link } = asked;
-  useEffect(() => {
-    if (elsewhere) openWallet(link);
-  }, [elsewhere, link]);
-
   // The app takes the link over, unless it has been paid, or may have been.
-  const openWhole = () => {
+  const unpaid = () => {
     const request = normalizePaymentLink(link);
     const spent =
-      heldRequest(request, session?.snapshot?.activity) ??
-      completedHere(request);
-    openWallet(spent ? null : link);
+      heldRequest(request, snapshot?.activity) ?? completedHere(request);
+    return spent ? null : link;
   };
+  const handed = shut ? unpaid() : link;
+  useEffect(() => {
+    if (elsewhere) openWallet(handed);
+  }, [elsewhere, handed]);
 
   let content: ReactNode;
   if (!front || !lock || lock.checking || elsewhere) {
@@ -320,7 +329,7 @@ function Contents({
         />
       </LayoutAnimationConfig>
     );
-  } else if (phase === 'wallet' && session?.client && session.snapshot) {
+  } else if (phase === 'wallet' && session?.client && payable.current) {
     content = (
       <Pay
         key={asked.key}
@@ -328,7 +337,7 @@ function Contents({
         request={normalizePaymentLink(link)}
         session={session}
         client={session.client}
-        snapshot={session.snapshot}
+        snapshot={payable.current}
         onBusy={setBusy}
       />
     );
@@ -354,7 +363,7 @@ function Contents({
           glyph="wallet"
           accessibilityLabel={copy.sheet.openWallet}
           accessibilityHint={copy.sheet.openWalletHint}
-          onPress={openWhole}
+          onPress={() => openWallet(unpaid())}
           disabled={fixed}
           size={44}
           ground={false}
