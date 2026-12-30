@@ -254,11 +254,17 @@ const agree: Step[] = (['down', 'complete'] as const).map(
   step => drive => drive.hold(words.hold('USDT'), step),
 );
 /** A hold on the price of that asset, and what the Umbrel answers. */
-const agreed = (name: string, start?: Conversion | Error) =>
-  switcher(name, inBitcoin, () => ({ price: priceOf(), start }), [
-    ...tapped,
-    ...agree,
-  ]);
+const agreed = (
+  name: string,
+  start?: Conversion | Error,
+  after?: () => WalletSnapshot,
+) =>
+  switcher(
+    name,
+    inBitcoin,
+    () => ({ price: priceOf(), start, after: after?.() }),
+    [...tapped, ...agree],
+  );
 
 const switches: Shot[] = [
   switcher('what is offered', inBitcoin),
@@ -310,7 +316,7 @@ const switches: Shot[] = [
   agreed('no answer to the hold yet'),
   agreed('that did not begin', refusal('SWITCH_CHANGED')),
   switcher('under way', switching('confirming')),
-  agreed('done', conversionOf('done')),
+  agreed('done', conversionOf('done'), holding()),
   agreed('not made', conversionOf('returned')),
   agreed('its result not known', conversionOf('uncertain')),
   switcher('that waits for somebody', switching('stuck')),

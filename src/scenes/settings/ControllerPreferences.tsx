@@ -111,7 +111,9 @@ export function ControllerPreferences({
             <GroupHeader title={copy.settings.wallet.heading} step={1} />
             <HoldsRow {...wallet} switching={switching} />
             {switching ? (
-              <Note tone="warning">{copy.settings.holds.atRisk}</Note>
+              <View style={styles.under}>
+                <Note tone="warning">{copy.settings.holds.atRisk}</Note>
+              </View>
             ) : null}
           </>
         ) : null}
@@ -188,4 +190,7 @@ export function ControllerPreferences({
   );
 }
 
-const styles = StyleSheet.create({ actions: { gap: space.sm } });
+const styles = StyleSheet.create({
+  actions: { gap: space.sm },
+  under: { marginTop: space.sm },
+});

@@ -21,6 +21,8 @@ export interface PairedUmbrel {
   offers?: AssetUnit[] | Error;
   price?: ConversionReview | Error;
   start?: Conversion | Error;
+  /** What the wallet is read as after a hold, if that is another. */
+  after?: WalletSnapshot;
   /** Whether it answers at all. */
   live?: boolean;
   /** Whether this phone may spend. */
@@ -57,6 +59,7 @@ function Preferences({
   offers,
   price,
   start,
+  after,
   live = true,
   spend = true,
 }: PairedUmbrel & { read: WalletSnapshot; hidden: boolean }) {
@@ -66,12 +69,17 @@ function Preferences({
     convert: () => told(start),
     getConversion: () => told<Conversion>(undefined),
   }));
+  const [snapshot, setSnapshot] = useState(read);
+  // The switch reads the wallet again once a hold is answered.
+  const [refresh] = useState(() => async () => {
+    if (after) setSnapshot(after);
+  });
   const { wallet, switching } = useSwitch({
     client,
-    snapshot: read,
+    snapshot,
     live,
     maySpend: spend,
-    refresh: nothing,
+    refresh,
     save: nothing,
   });
   return (

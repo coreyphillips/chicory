@@ -386,6 +386,7 @@ const GUARDED: GuardedState[] = [
       held: true,
       price: priceOf(),
       start: conversionOf(phase),
+      after: phase === 'done' ? holding() : undefined,
     }),
   ),
   ...(['confirming', 'stuck'] as const).map(phase =>

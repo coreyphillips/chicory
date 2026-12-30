@@ -50,9 +50,8 @@ const Blocked = ({ why }: { why: string }) => (
   <Note tone={why === words.waiting ? 'pending' : 'info'}>{why}</Note>
 );
 
-/** The ring round the hold, and the glyph in it. */
+/** The ring round the hold. */
 const RING = 104;
-const GLYPH = 28;
 
 /** What a unit is called on a control: an asset by its ticker or its ID. */
 const calledIn = (unit: AssetUnit | null, name: (unit: AssetUnit) => string) =>
@@ -70,7 +69,7 @@ const calledIn = (unit: AssetUnit | null, name: (unit: AssetUnit) => string) =>
  * has run out, or while the wallet does not answer, there is no hold. The one
  * that was made turns to an orbit until the wallet has answered it.
  *
- * It is keyed by the review, so a new one starts with its figures whole.
+ * It is keyed by the review, so the ring of a new one starts whole.
  */
 function Price({
   review,
@@ -183,7 +182,7 @@ function Price({
               busy={starting}
               test={test}
             >
-              <Glyph name="swap" size={GLYPH} color={palette.ink} />
+              <Glyph name="swap" size={32} color={palette.cream} />
             </HoldButton>
           </View>
           <Text
@@ -271,12 +270,15 @@ function Targets({
   const others = offers?.filter(({ assetId }) => assetId !== heldId) ?? [];
   const row = (unit: AssetUnit | null) => {
     const to = unit?.assetId ?? null;
+    const label = calledIn(unit, unitLabel);
+    // One without a ticker goes by its ID, which is not said twice.
+    const id = unit && !label.includes(unit.shortId) ? unit.shortId : null;
     return (
       <Row
         key={to}
-        label={calledIn(unit, unitLabel)}
-        detail={unit ? words.asset(unit.name, unit.shortId) : undefined}
-        said={unit ? words.assetSaid(unit.name, unit.shortId) : undefined}
+        label={label}
+        detail={unit ? words.asset(unit.name, id) : undefined}
+        said={unit ? words.assetSaid(unit.name, id) : undefined}
         accessibilityLabel={words.see(calledIn(unit, unitName))}
         accessibilityHint={words.seeHint}
         busy={asking === to}
@@ -291,7 +293,11 @@ function Targets({
       <Text accessibilityRole="header" style={styles.heading}>
         {words.heading}
       </Text>
-      {blocked ? <Blocked why={blocked} /> : <Body>{words.intro}</Body>}
+      {blocked ? (
+        <Blocked why={blocked} />
+      ) : held || others.length > 0 ? (
+        <Body>{words.intro}</Body>
+      ) : null}
       {refused ? <Note tone="error">{refused.message}</Note> : null}
       {held ? row(null) : null}
       {others.map(row)}

@@ -389,18 +389,40 @@ describe('the row and what it opens', () => {
     expect(canHold(TO_BITCOIN)).toBe(true);
   });
 
+  test('an asset without a ticker goes by its ID, which is said once', async () => {
+    const [named, plain] = ['Plain Coin', null].map((name, index) =>
+      assetUnitOf({ assetId: hex(5_000 + index, 32), name, ticker: null }),
+    );
+    umbrel.offers = [named, plain];
+    await look();
+    const lines = visibleText(page);
+    for (const { shortId } of [named, plain]) {
+      expect(lines.filter(line => line.includes(shortId))).toEqual([
+        `#${shortId}`,
+      ]);
+    }
+    expect(drawn()).toContain('Plain Coin');
+    const said = ({ shortId }: AssetUnit) =>
+      control(words.see(`asset ${shortId}`)).accessibilityValue?.text;
+    expect([said(named), said(plain)]).toEqual(['Plain Coin', undefined]);
+  });
+
   test('says when nothing is offered, and why nobody can say it', async () => {
     umbrel.offers = [];
     await look();
     expect(drawn()).toContain(words.none);
+    // There is nothing to tap.
+    expect(drawn()).not.toContain(words.intro);
     await row();
     umbrel.offers = coded('PEER_UNREACHABLE');
     await row();
     expect(drawn()).toContain(assetMessage('PEER_UNREACHABLE'));
     expect(drawn()).not.toContain(words.none);
+    expect(drawn()).not.toContain(words.intro);
     umbrel.offers = [usdt];
     await press(page, words.retry);
     expect(drawn()).not.toContain(assetMessage('PEER_UNREACHABLE'));
+    expect(drawn()).toContain(words.intro);
     expect(find(page, SEE_USDT)).toBeDefined();
   });
 
@@ -552,7 +574,9 @@ describe('the price', () => {
         return { remove: () => steps.splice(steps.indexOf(step), 1) } as never;
       });
     const back = async () => {
-      await act(async () => steps[steps.length - 1]());
+      await act(async () => {
+        steps[steps.length - 1]();
+      });
       await pass(SECOND);
     };
     const inSettings = () => !!find(page, 'Close');
@@ -657,6 +681,11 @@ describe('the price', () => {
     expect(drawn()).toContain(assetMessage('agreeing'));
     expect(find(page, SEE_USDT)).toBeUndefined();
     expect(times('convert')).toBe(0);
+    // It was for what the wallet held before, so it is not shown again.
+    umbrel.wallet = inBitcoin();
+    await pass(READ);
+    await press(page, SEE_USDT);
+    expect(times('quoteConversion')).toBe(2);
   });
 });
 

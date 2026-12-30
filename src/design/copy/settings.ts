@@ -91,11 +91,16 @@ export const settings = {
     intro: 'Tap one to see its price. Nothing is switched yet.',
     see: (unit: string) => `See the price of ${unit}`,
     seeHint: 'Asks your primary node.',
-    /** An asset in the list: its name stands apart from the rest of the line. */
-    asset: (name: string | null, id: string) =>
-      name ? `\u{2068}${name}\u{2069} \u{B7} #${id}` : `#${id}`,
-    assetSaid: (name: string | null, id: string) =>
-      name ? `${name}, asset ${id}` : `Asset ${id}`,
+    /**
+     * What an asset in the list has besides what it is called there: its name,
+     * which stands apart from the rest of the line, and its ID.
+     */
+    asset: (name: string | null, id: string | null) =>
+      [name && `\u{2068}${name}\u{2069}`, id && `#${id}`]
+        .filter(Boolean)
+        .join(' \u{B7} '),
+    assetSaid: (name: string | null, id: string | null) =>
+      [name, id && `asset ${id}`].filter(Boolean).join(', '),
     asking: 'Asking your primary node what it offers.',
     askingPrice: 'Asking your primary node for its price.',
     none: 'Your primary node offers no assets right now.',

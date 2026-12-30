@@ -670,7 +670,10 @@ export function Row({
   const slot = useGlyphSize(ROW_GLYPH);
   const inactive = disabled || busy;
   const name = (
-    <Text {...wholeWords(label)} style={styles.rowLabel}>
+    <Text
+      {...wholeWords(label)}
+      style={detail ? styles.rowName : styles.rowLabel}
+    >
       {label}
     </Text>
   );
@@ -1665,6 +1668,8 @@ const styles = StyleSheet.create({
   },
   rowGlyph: { alignItems: 'center' },
   rowLabel: { ...type.body, color: palette.cream, flex: 1 },
+  // The same over a detail, which it stays close to.
+  rowName: { ...type.body, color: palette.cream },
   rowWords: { flex: 1 },
   rowDetail: { fontSize: 14, lineHeight: 20, color: palette.steam },
 
