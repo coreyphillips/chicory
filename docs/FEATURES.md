@@ -40,6 +40,7 @@ The phone can open wallets that run on an Umbrel beside its own. The README has 
 - **One tap to any of them.** Settings has a row for each in the phone's own wallet, and for each of the others in a paired one. A single pairing reads "Open paired Umbrel wallet". Several go by name, with the network added where two would read the same, and then the start of the wallet's ID. Home, Send and Receive show the same name at the top.
 - **The next launch opens the wallet that was open.** If the phone cannot read which one that was, it opens the paired wallet that it can read, and says which one it is.
 - **Forget pairing** takes the open wallet's pairing off the phone, with its saved balance, notifications and private notes. The others stay, and the phone's own wallet opens.
+- **A paired wallet that holds an asset** shows its balance and its payments in that asset. This version cannot send or receive one yet, and Settings says so.
 - **Payment notifications** work for one paired wallet at a time. Tapping one while another wallet is open leaves that wallet open.
 
 ## Amounts and the balance

@@ -33,7 +33,7 @@ import {
   snapshotOf,
 } from '../test-support/fixtures';
 import { mount } from '../test-support/guard';
-import { allText, drawnIn, visibleText } from '../test-support/query';
+import { allText, drawnIn, find, visibleText } from '../test-support/query';
 
 /**
  * The history of a wallet that has held more than bitcoin: each payment in the
@@ -346,6 +346,8 @@ describe("a payment's detail", () => {
       ['Payment hash', sent.paymentHash],
       ['Asset ID', usdt.assetId],
     ]);
+    expect(find(tree, 'Copy payment hash')).toBeDefined();
+    expect(find(tree, 'Copy asset ID')).toBeDefined();
     await leave(tree);
     tree = await detail(switchOf('done'));
     expect(chips(tree)).toContainEqual(['Asset ID', usdt.assetId]);

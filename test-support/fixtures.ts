@@ -479,6 +479,8 @@ function chipShown(value: string, full = false): string {
 /** The references a payment can show, as written and as the app shortens them. */
 function referencesOf(item: Activity): string[] {
   const request = item.receiveRequest;
+  const { gives, gets } = item.conversion ?? {};
+  const units = [item.asset?.unit, gives?.unit, gets?.unit];
   return [
     item.reference,
     item.txid,
@@ -489,6 +491,7 @@ function referencesOf(item: Activity): string[] {
     request?.address,
     request?.paymentHash,
     ...(item.receiveStatus?.txids ?? []),
+    ...units.map(unit => (unit && unit !== 'unknown' ? unit.assetId : null)),
   ].flatMap(value =>
     value
       ? [value, compact(value), chipShown(value), chipShown(value, true)]
