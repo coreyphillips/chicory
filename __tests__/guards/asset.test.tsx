@@ -21,6 +21,7 @@ import {
   guardData,
   inAssetOf,
   requestOf,
+  shutFor,
   snapshotOf,
 } from '../../test-support/fixtures';
 import { guard, mount } from '../../test-support/guard';
@@ -204,14 +205,20 @@ const canvas = (
   read: WalletSnapshot,
   {
     settings = false,
+    receive = false,
     tickers = TICKERS,
     ...drawn
-  }: Drawn & { settings?: boolean; tickers?: string[] } = {},
+  }: Drawn & {
+    settings?: boolean;
+    receive?: boolean;
+    tickers?: string[];
+  } = {},
 ): GuardedState => ({
-  name: `${settings ? 'settings' : 'home'}: ${name}`,
+  name: `${settings ? 'settings' : receive ? 'receive' : 'home'}: ${name}`,
   render: async () => {
     const tree = await mount(<OnCanvas read={read} {...drawn} />);
     if (settings) await act(async () => stage.actions.openUnit());
+    if (receive) await act(async () => stage.actions.openReceive());
     return tree;
   },
   data: dataOf([...read.activity]),
@@ -231,6 +238,7 @@ const switching = (
     assets: { conversion: conversionOf(phase, over) },
   });
 const notReady = { code: 'NOT_READY', message: 'Not ready yet.' };
+const primaryAway = shutFor('PEER_UNREACHABLE', { wallet: MAINNET });
 
 const words = copy.settings.switching;
 const OFFERS = [
@@ -305,6 +313,8 @@ const GUARDED: GuardedState[] = [
     'an asset nobody names yet',
     holding({ assets: { unit: 'unknown', assetBalance: null } }),
   ),
+  canvas('an asset whose primary is away', primaryAway),
+  canvas('an asset', holding(), { receive: true }),
   canvas('a switch under way', switching('confirming')),
   canvas('a switch under way, hidden', switching('confirming'), {
     hidden: true,
@@ -328,6 +338,7 @@ const GUARDED: GuardedState[] = [
   ),
   canvas('an asset', holding(), { settings: true }),
   canvas('an asset, hidden', holding(), { settings: true, hidden: true }),
+  canvas('an asset whose primary is away', primaryAway, { settings: true }),
   canvas('a switch under way', switching('confirming'), { settings: true }),
   canvas('a switch that waits for somebody', switching('stuck'), {
     settings: true,

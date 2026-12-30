@@ -1,10 +1,13 @@
 import type {
   Activity,
+  AssetUnit,
   FundingHold,
   ReceiveRequest,
   ReceiveRequestDetails,
   ReceiveStatus,
 } from '@beignet/wallet-core';
+import { isLess, isPositive } from '../../amount';
+import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import type { GlyphName } from '../../design/glyphs';
 import { PETALS, PETAL_LENGTHS, petalAngle } from '../../glyphs/Bloom';
@@ -12,6 +15,7 @@ import { QR_CARD_GONE } from '../../glyphs/QrBloom';
 import type { QrState } from '../../glyphs/QrBloom';
 import { springStep } from '../../motion/springMath';
 import { durations, overlap, springs } from '../../motion/tokens';
+import { unitsOf } from '../keypad/keys';
 
 /**
  * What Receive shows for each state, as pure answers (REDESIGN.md 6,
@@ -35,12 +39,30 @@ export function typedSats(amount: string): number {
   return /^\d+$/.test(digits) ? Number(digits) : 0;
 }
 
+/** What is typed: sats, or units of the asset the wallet holds. */
+const typedAmount = (amount: string, asset: AssetUnit | null): Amount =>
+  asset
+    ? { unit: asset, units: unitsOf(amount, asset) ?? '0' }
+    : typedSats(amount);
+
+/**
+ * What a quote or a request asks for: sats, or units of an asset, or null
+ * where the sender chooses.
+ */
+export const askedOf = ({
+  unit,
+  units,
+  amountSats,
+}: Pick<ReceiveRequest, 'unit' | 'units' | 'amountSats'>): Amount | null =>
+  unit ? { unit, units: units ?? null } : amountSats;
+
 /**
  * What the strip over the amount says. `any` is an infinity: the sender
  * chooses. `required` is a sprout: the primary makes a channel just in time,
- * so there has to be an amount to size it. `offline` is the moon and the cap
- * an offline receive can take, with the amount `over` it refused and one
- * `under` the floor not yet enough.
+ * so there has to be an amount to size it, and a price for an asset is for one
+ * amount. `offline` is the moon and the cap an offline receive can take, with
+ * the amount `over` it refused and one `under` the floor not yet enough. An
+ * asset has a cap too, of what can arrive now.
  */
 export interface AmountCue {
   kind: 'any' | 'required' | 'offline';
@@ -51,21 +73,24 @@ export interface AmountCue {
 
 export function amountCue({
   amount,
+  asset = null,
   required,
   offline,
   cap,
 }: {
   amount: string;
+  asset?: AssetUnit | null;
   required: boolean;
   offline: boolean;
-  cap?: number;
+  cap?: Amount;
 }): AmountCue {
-  const sats = typedSats(amount);
+  const typed = typedAmount(amount, asset);
+  const empty = !isPositive(typed);
   return {
     kind: offline ? 'offline' : required ? 'required' : 'any',
-    empty: sats === 0,
-    over: offline && cap !== undefined && sats > cap,
-    under: offline && sats > 0 && sats < OFFLINE_MIN_SATS,
+    empty,
+    over: (offline || !!asset) && cap !== undefined && isLess(cap, typed),
+    under: offline && !empty && isLess(typed, OFFLINE_MIN_SATS),
   };
 }
 
@@ -218,17 +243,22 @@ const PROVIDER_CAP = /funds at most (\d+) sats for one receive/i;
 /** Codes for an amount the engine will not take for a receive. */
 const AMOUNT_REFUSED = new Set(['INVALID_AMOUNT', 'RECEIVE_FEE_TOO_HIGH']);
 
+/** The same of an asset, where another amount is all it takes. */
+const UNITS_REFUSED = new Set(['PRIMARY_LIMIT', 'RATE_TOO_COARSE']);
+
 /**
  * A refusal as Receive says it (REDESIGN.md 6, Engine errors): the ones it
  * knows in its own words, with the amounts in them formatted as amounts,
  * and anything else in the engine's words. The provider's cap arrived as
  * "the provider funds at most 1000000 sats for one receive" (P10, 19).
- * `amount` marks a refusal of the amount itself. The engine's own words go
- * to the diagnostic log whatever is said.
+ * `amount` marks a refusal of the amount itself, sats or `inUnits` of an
+ * asset. The engine's own words go to the diagnostic log whatever is said.
  */
 export function receiveRefusal(
   message: string,
   code?: string,
+  inUnits = false,
+  capped = false,
 ): { said: string; amount: boolean } {
   const cap = message.match(PROVIDER_CAP);
   if (cap) {
@@ -238,8 +268,25 @@ export function receiveRefusal(
   // engine's reason for each.
   if (code === 'NO_PRIMARY_AVAILABLE')
     return { said: `${copy.receive.noPrimary} ${message}`.trim(), amount: false };
-  return { said: message, amount: !!code && AMOUNT_REFUSED.has(code) };
+  // Less than the most that can arrive: the primary keeps some of it aside for
+  // a price or a request that nobody has used yet.
+  if (capped && code === 'INSUFFICIENT_INBOUND')
+    return { said: copy.receive.unitsHeld, amount: false };
+  return {
+    said: message,
+    amount:
+      !!code &&
+      (AMOUNT_REFUSED.has(code) || (inUnits && UNITS_REFUSED.has(code))),
+  };
 }
+
+/** The primary away, or none able to take the receive, which passes. */
+const PRIMARY_AWAY = new Set([
+  'PRIMARY_DOWN',
+  'NO_PRIMARY_AVAILABLE',
+  // The same of a wallet that holds an asset.
+  'PEER_UNREACHABLE',
+]);
 
 /**
  * How Receive shows a refusal (REDESIGN.md 6, Engine errors). The primary
@@ -267,9 +314,7 @@ export function refusalLook(
       haptic: 'warning',
       shake: false,
     };
-  // Every primary away, or none able to take the receive, is the same
-  // passing state as the one primary away.
-  return code === 'PRIMARY_DOWN' || code === 'NO_PRIMARY_AVAILABLE'
+  return code && PRIMARY_AWAY.has(code)
     ? { tone: 'honey', glyph: 'unplug', haptic: 'warning', shake: false }
     : { tone: 'radish', glyph: 'bang', haptic: 'error', shake: true };
 }
@@ -285,8 +330,9 @@ export function remainderSats(
 
 /**
  * The receipt's ring (REDESIGN.md 5, Received celebration): full when the
- * payment is complete, a sage arc of what arrived over what was asked when
- * it is partial, and an orbit while it confirms on chain.
+ * payment is complete, or was and is taken back, a sage arc of what arrived
+ * over what was asked when it is partial, and an orbit while it confirms on
+ * chain.
  */
 export interface ReceiptRing {
   kind: 'full' | 'split' | 'orbit';
@@ -301,7 +347,9 @@ export function receiptRing(
   status: Pick<ReceiveStatus, 'phase' | 'receivedSats'>,
   amountSats: number | null,
 ): ReceiptRing {
-  if (status.phase === 'completed') return { kind: 'full', share: 1 };
+  if (status.phase === 'completed' || status.phase === 'failed') {
+    return { kind: 'full', share: 1 };
+  }
   if (status.phase === 'partial' && amountSats) {
     const share = Math.min(1, Math.max(0, status.receivedSats / amountSats));
     return { kind: 'split', share };

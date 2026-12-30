@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
+import { assetMessage } from '@beignet/wallet-core';
+import type { AssetUnit } from '@beignet/wallet-core';
 import { AmountField } from '../../components/AmountField';
+import type { AssetAmount } from '../../amount';
 import { copy } from '../../design/copy';
 import { palette } from '../../design/palette';
 import { riseIn, sceneOut } from '../../motion/presets';
@@ -56,12 +59,18 @@ const PINNED_MIN = CONTROL * 3;
  * amount the engine refuses, past what the primary node funds for one
  * receive say, turns radish and shakes as it is refused, and the way on is
  * dimmed until another amount is entered.
+ *
+ * In an asset an amount is always needed, and past what can arrive of it now
+ * (`most`) it turns radish as past the cap. There is nothing to choose from
+ * under it: the presets are sats.
  */
 export function FormStep({
+  asset = null,
   amount,
   onAmount,
   cue,
   cap,
+  most,
   amountMessage,
   note,
   onNote,
@@ -82,10 +91,13 @@ export function FormStep({
   focus,
   symbol = false,
 }: {
+  /** What the amount is entered in, in place of sats. */
+  asset?: AssetUnit | null;
   amount: string;
   onAmount: (next: string) => void;
   cue: Cue;
   cap?: number;
+  most?: AssetAmount;
   /** What the engine said when it asked for an amount. */
   amountMessage: string;
   note: string;
@@ -137,7 +149,12 @@ export function FormStep({
           onPress={() => onNoteOpen(!noteOpen)}
         />
       </View>
-      <AmountCue cue={cue} cap={cap} message={amountMessage || undefined} />
+      <AmountCue
+        cue={cue}
+        cap={cap}
+        most={most}
+        message={amountMessage || undefined}
+      />
       <View style={[styles.side, styles.end]}>
         {offlineOffered ? (
           <OfflineSwitch
@@ -173,13 +190,16 @@ export function FormStep({
         </Reanimated.View>
       ) : null}
       <AmountField
+        asset={asset}
         value={amount}
         onChangeText={onAmount}
-        presets={PRESETS}
+        presets={asset ? undefined : PRESETS}
         busy={busy}
         hint={
           refusedAmount
             ? error?.message
+            : asset && cue.over
+            ? assetMessage('INSUFFICIENT_INBOUND')
             : cue.kind === 'any' && cue.empty
             ? copy.amount.any
             : undefined

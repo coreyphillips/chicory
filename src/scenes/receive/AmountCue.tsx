@@ -1,9 +1,13 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Reanimated from 'react-native-reanimated';
+import { assetMessage } from '@beignet/wallet-core';
+import { unitsText } from '../../amount';
+import type { AssetAmount } from '../../amount';
 import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import { palette } from '../../design/palette';
+import { fitUnits } from '../../glyphs/fitUnits';
 import { Whisper } from '../../glyphs/Whisper';
 import { riseIn, sceneOut } from '../../motion/presets';
 import { number, space, type as typography } from '../../theme';
@@ -12,12 +16,21 @@ import { Pulse } from './loops';
 import type { AmountCue as Cue } from './model';
 import { useBloom } from './tone';
 
+/** An asset's cap: its size, how far that grows, and what stands beside it. */
+const CAP = typography.meta.fontSize;
+const CAP_SCALE = 1.4;
+const SPROUT = 20;
+/** The page's edges, the pencil and the moon's side, and the strip's own. */
+const BESIDE =
+  2 * (space.xl + TARGET + space.sm) + 2 * space.sm + SPROUT + space.xs;
+
 /**
  * What the amount means, as a glyph over it (REDESIGN.md 6, Receive): a
  * sprout while an amount is still needed for a channel made just in time,
  * gone once one is entered, and the
  * moon and the cap an offline receive can take, radish past it and dust
- * below the floor. The amount itself shows the rest: an infinity while the
+ * below the floor. An asset has the sprout and its own cap, `most`, which
+ * stays. The amount itself shows the rest: an infinity while the
  * sender may choose, a dust 0 and a caret while one is needed, and the
  * shake when it is refused (`AmountFace`).
  *
@@ -26,14 +39,19 @@ import { useBloom } from './tone';
 export function AmountCue({
   cue,
   cap,
+  most,
   message,
 }: {
   cue: Cue;
   cap?: number;
+  /** The most of an asset that can arrive now. */
+  most?: AssetAmount;
   /** What the engine said when it asked for an amount. */
   message?: string;
 }) {
   const { bloom } = useBloom();
+  const { width, fontScale } = useWindowDimensions();
+  const units = most ? unitsText(most) : null;
   let label: string | undefined;
   let hint: string | undefined;
   let face: React.ReactNode = null;
@@ -66,6 +84,32 @@ export function AmountCue({
             </Text>
           </>
         ) : null}
+      </>
+    );
+  } else if (most && units !== null) {
+    label = cue.over
+      ? assetMessage('INSUFFICIENT_INBOUND')
+      : copy.receive.upTo(most);
+    hint = cue.empty ? copy.receive.enterAmount : undefined;
+    const fit = fitUnits(`≤ ${units}`, most.unit, {
+      figure: CAP,
+      unit: CAP,
+      room: width - BESIDE,
+      scale: Math.min(fontScale, CAP_SCALE),
+    });
+    const color = cue.over ? palette.radish : palette.steam;
+    face = (
+      <>
+        {cue.empty ? <Glyph name="sprout" size={SPROUT} color={bloom} /> : null}
+        {['≤', `${units} ${fit.label}`].map(text => (
+          <Text
+            key={text}
+            style={[styles.cap, { color, fontSize: fit.size }]}
+            maxFontSizeMultiplier={CAP_SCALE}
+          >
+            {text}
+          </Text>
+        ))}
       </>
     );
   } else if (cue.kind === 'required' && cue.empty) {

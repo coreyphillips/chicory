@@ -123,9 +123,9 @@ const ROW_HEIGHT = HOME.row;
  *
  * A wallet that holds an asset shows it in the asset's units, which have one
  * face, so a tap on the balance does nothing. What it holds may not be known,
- * and is then drawn as an old balance is. While it can neither send nor
- * receive (`closedBy`) the circles are dust and lead to why, and while it
- * switches between units the pill is the switch's (`SwitchVessel`).
+ * and is then drawn as an old balance is. A circle for what it cannot do now
+ * (`closedBy`) is dust and leads to why, and while it switches between units
+ * the pill is the switch's (`SwitchVessel`).
  */
 export function HomeScreen({
   snapshot,
@@ -240,9 +240,12 @@ export function HomeScreen({
   const pull = progress?.pull;
   const armed = useSharedValue(false);
   const pop = useSharedValue(1);
-  const closed = closedBy(snapshot, hidden);
-  const small = gated || closed !== null;
-  const gate = useSharedValue(small ? GATED : 1);
+  const sendClosed = closedBy(snapshot, 'send', hidden);
+  const receiveClosed = closedBy(snapshot, 'receive', hidden);
+  // The stale gate, or a wallet that is closed for what a circle opens, shrinks
+  // that circle.
+  const sendGate = useGate(gated || sendClosed !== null);
+  const receiveGate = useGate(gated || receiveClosed !== null);
   // Where the row's middle and the Send and Receive circles are across it,
   // so a launching circle knows how far it has to travel to the centre, and,
   // on the canvas, where each circle rests in the window, so it travels to
@@ -266,14 +269,6 @@ export function HomeScreen({
   // its part of the vessel, and the tile under it.
   const hold = holdVisual(snapshot);
   const tight = paneRoom !== null && tightHome(paneRoom, !!hold);
-
-  // The stale gate, or a wallet that is closed for payments, shrinks the
-  // circles. It is kept here rather than in each circle, which is drawn anew
-  // as the gate closes, so the change is seen.
-  useEffect(() => {
-    const to = small ? GATED : 1;
-    gate.set(reduced ? to : withSpring(to, springs.snap));
-  }, [small, reduced, gate]);
 
   useEffect(() => {
     const to = miniLanding(launching);
@@ -357,7 +352,6 @@ export function HomeScreen({
   const size = PRIMARY_CONTROL * (lands?.scale ?? 1);
   const row = {
     bar,
-    gate,
     middle,
     veil,
     landing,
@@ -365,10 +359,17 @@ export function HomeScreen({
     travels,
     size,
   };
-  const sendLaunch = useLaunchStyle(row, 'send', sendAt, sendRest.place);
-  const scanLaunch = useLaunchStyle(row, null);
+  const sendLaunch = useLaunchStyle(
+    row,
+    sendGate,
+    'send',
+    sendAt,
+    sendRest.place,
+  );
+  const scanLaunch = useLaunchStyle(row, sendGate, null);
   const receiveLaunch = useLaunchStyle(
     row,
+    receiveGate,
     'receive',
     receiveAt,
     receiveRest.place,
@@ -705,7 +706,7 @@ export function HomeScreen({
                     label={copy.home.send}
                     hint={copy.home.sendHint}
                     stale={gated}
-                    closed={closed}
+                    closed={sendClosed}
                     onAct={whileLive(onSend)}
                     onRefresh={refresh}
                     morph={morphOf(sendToward)}
@@ -728,7 +729,7 @@ export function HomeScreen({
                   primary
                   test={test}
                   stale={gated}
-                  closed={closed}
+                  closed={sendClosed}
                   onAct={whileLive(onScan)}
                   onRefresh={refresh}
                 />
@@ -756,7 +757,7 @@ export function HomeScreen({
                         : copy.home.receiveHint
                     }
                     stale={gated}
-                    closed={closed}
+                    closed={receiveClosed}
                     onAct={whileLive(onReceive)}
                     onRefresh={refresh}
                     morph={morphOf(receiveToward)}
@@ -796,7 +797,22 @@ function useWindowPlace() {
 }
 
 /**
- * One circle of the action row, shrunk by the stale `gate`, and posed and
+ * How small a circle is drawn: less than its size while it is `held` back. It
+ * is kept here rather than in the circle, which is drawn anew as its gate
+ * closes, so the change is seen.
+ */
+function useGate(held: boolean) {
+  const { reduced } = useMotionPrefs();
+  const gate = useSharedValue(held ? GATED : 1);
+  useEffect(() => {
+    const to = held ? GATED : 1;
+    gate.set(reduced ? to : withSpring(to, springs.snap));
+  }, [held, reduced, gate]);
+  return gate;
+}
+
+/**
+ * One circle of the action row, shrunk by its `gate`, and posed and
  * faded on the way to `launching` (REDESIGN.md 7, T1 and T2). `own` is the
  * scene the circle opens, if any, and `at` its centre across the row, whose
  * middle is `middle`. On the canvas `rest` is where the circle rests in the
@@ -807,7 +823,6 @@ function useWindowPlace() {
 function useLaunchStyle(
   {
     bar,
-    gate,
     middle,
     veil,
     landing,
@@ -816,7 +831,6 @@ function useLaunchStyle(
     size,
   }: {
     bar: SharedValue<number>;
-    gate: SharedValue<number>;
     middle: SharedValue<number>;
     veil?: SharedValue<number>;
     landing: Landing | null;
@@ -826,6 +840,7 @@ function useLaunchStyle(
     /** How big the control the tapped circle grows into is drawn. */
     size: number;
   },
+  gate: SharedValue<number>,
   own: Launch | null,
   at?: SharedValue<number>,
   rest?: SharedValue<Place>,

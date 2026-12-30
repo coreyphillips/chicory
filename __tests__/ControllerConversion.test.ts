@@ -1,15 +1,25 @@
 import { Buffer } from 'buffer';
 import 'react-native-url-polyfill/auto';
 import { DEMO_ASSETS, assetMessage } from '@beignet/wallet-core';
-import type { Conversion, ConversionReview } from '@beignet/wallet-core';
+import type {
+  Conversion,
+  ConversionReview,
+  ReceiveQuote,
+} from '@beignet/wallet-core';
 import type { ControllerProfile } from '../src/services/controllerSelection';
 import { createControllerTransport } from '../src/services/controllerTransport';
 import { controllerWallet } from '../src/services/controllerWallet';
+import {
+  requestOf,
+  unitsQuoteOf,
+  unitsRequestOf,
+} from '../test-support/fixtures';
 
 /**
  * The switch between bitcoin and an asset, asked of a wallet that lives on an
  * Umbrel. It moves all the wallet holds, so its start is money: a reply that
  * is lost says nothing about whether it began, and nothing starts it again.
+ * And when a price ends, there and for a request in the asset.
  */
 
 const key = 'Z'.repeat(43) + '=';
@@ -216,6 +226,59 @@ describe('a price, where the clock of this phone is not that of the Umbrel', () 
     const { request, wallet } = paired();
     request.mockResolvedValueOnce(review);
     await expect(wallet.quoteConversion({ to: null })).resolves.toEqual(review);
+  });
+});
+
+describe('a request for an asset, where the clocks differ', () => {
+  test.each([
+    ['ahead', 10 * MINUTE],
+    ['behind', -10 * MINUTE],
+  ])(
+    'ends by this phone, %s, as its price does, which goes back as it was given',
+    async (_name, behind) => {
+      // It takes no permission to spend.
+      const { request, wallet } = paired(() => false);
+      request.mockResolvedValueOnce(read(behind));
+      await wallet.snapshot();
+      const there = NOW - behind;
+      const given = unitsQuoteOf({ expiresAt: there + MINUTE });
+      const made = unitsRequestOf({
+        createdAt: there,
+        expiresAt: there + 10 * MINUTE,
+      });
+      request.mockResolvedValueOnce(given).mockResolvedValueOnce(made);
+      const price = await wallet.quoteReceive({ amountUnits: '1250' });
+      expect(price).toEqual({ ...given, expiresAt: NOW + MINUTE });
+      await expect(wallet.receive(price)).resolves.toEqual({
+        ...made,
+        createdAt: NOW,
+        expiresAt: NOW + 10 * MINUTE,
+      });
+      const { args } = request.mock.calls[2][0];
+      expect(JSON.stringify(args)).toBe(JSON.stringify([given]));
+    },
+  );
+
+  test('and one for bitcoin is what the Umbrel says, as before', async () => {
+    const { request, wallet } = paired();
+    request.mockResolvedValueOnce(read(10 * MINUTE));
+    await wallet.snapshot();
+    const quote: ReceiveQuote = {
+      id: 'quote-0002',
+      amountSats: 5_012,
+      description: '',
+      feeSats: 0,
+      netSats: 5_012,
+      expiresAt: NOW + MINUTE,
+      warnings: [],
+    };
+    const made = requestOf();
+    request.mockResolvedValueOnce(quote).mockResolvedValueOnce(made);
+    await expect(wallet.quoteReceive({ amountSats: 5_012 })).resolves.toBe(
+      quote,
+    );
+    await expect(wallet.receive(quote)).resolves.toBe(made);
+    expect(request.mock.calls[2][0].args[0]).toBe(quote);
   });
 });
 

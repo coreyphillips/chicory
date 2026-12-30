@@ -5,6 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { act } from 'react-test-renderer';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
+import { assetMessage } from '@beignet/wallet-core';
 import type { FundingHold, WalletSnapshot } from '@beignet/wallet-core';
 import { copy } from '../../../design/copy';
 import { haptics } from '../../../design/haptics';
@@ -20,6 +21,7 @@ import {
   hex,
   inAssetOf,
   primaryOf,
+  shutFor,
   snapshotOf,
 } from '../../../../test-support/fixtures';
 import { mount } from '../../../../test-support/guard';
@@ -36,15 +38,19 @@ import { SettingsLayer } from '../SettingsLayer';
 /**
  * The row of Settings that says what a wallet holds, on both of its pages: it is
  * there only when there is something to say of an asset, says which one it is, how
- * a switch stands and why nothing can be paid, and hides its amounts with the
- * balance. What an asset wallet has no use for is not offered.
+ * a switch stands and why nothing can be sent or received, and hides its amounts
+ * with the balance. What an asset wallet has no use for is not offered.
  */
 
 const words = copy.settings.holds;
 const usdt = assetUnitOf();
 const bare = assetUnitOf({ name: null, ticker: null });
 const GROUPED = usdt.assetId.match(/.{4}/g)!.join(' ');
-const assetError = { code: 'NOT_READY', message: 'Not ready yet.' };
+const assetError = {
+  code: 'ASSETS_TIMEOUT',
+  message: assetMessage('ASSETS_TIMEOUT'),
+};
+const CANNOT_SEND = 'This version of Chicory cannot send USDT yet.';
 
 const client = () =>
   ({
@@ -210,11 +216,28 @@ describe('the row', () => {
 });
 
 describe('what it opens', () => {
-  test('says why nothing can be paid, and which asset it is', async () => {
+  test('says what cannot be done now, each reason once, and which asset it is', async () => {
+    const drawn = async (snapshot: WalletSnapshot) => {
+      const tree = await open(snapshot);
+      const seen = visibleText(tree).join('\n');
+      await leave(tree);
+      return seen;
+    };
+    const away = assetMessage('PEER_UNREACHABLE');
+    expect(await drawn(shutFor('PEER_UNREACHABLE'))).toContain(
+      `${CANNOT_SEND} ${away}`,
+    );
+    const switched = conversionOf('confirming').message;
+    for (const [snapshot, reason] of [
+      [inAssetOf(), CANNOT_SEND],
+      [switching('confirming'), switched],
+    ] as const) {
+      expect((await drawn(snapshot)).split(reason)).toHaveLength(2);
+    }
     const tree = await open(inAssetOf());
     expect(visibleText(tree)).toEqual(
       expect.arrayContaining([
-        'This version of Chicory cannot send or receive USDT yet.',
+        CANNOT_SEND,
         'Test Dollar',
         words.ticker,
         GROUPED,
@@ -244,10 +267,7 @@ describe('what it opens', () => {
       }),
     );
     const seen = visibleText(tree);
-    expect(seen).toContain(assetError.message);
-    expect(seen).toContain(
-      'This version of Chicory cannot send or receive this asset yet.',
-    );
+    expect(seen.filter(text => text === assetError.message)).toHaveLength(1);
     expect(seen).not.toContain(words.id);
     await leave(tree);
   });
@@ -285,7 +305,7 @@ describe('what it opens', () => {
     ]);
     expect(visibleText(tree).filter(text => text === words.id)).toHaveLength(2);
     // This wallet is in bitcoin, so it can pay.
-    expect(meaning(tree)).not.toContain('cannot send or receive');
+    expect(meaning(tree)).not.toContain('cannot send');
     await leave(tree);
     // The ID of the asset the wallet holds is there once.
     const holding = await open(inAssetOf({ assets: { assetsOnChain } }));
@@ -422,12 +442,16 @@ describe('being led to it', () => {
     const warned = jest.spyOn(haptics, 'warning');
     warned.mockClear();
     const refused: Asked = { row: 'unit', refused: true };
-    const tree = await settings(inAssetOf(), refused, primaries);
+    const tree = await settings(
+      shutFor('PEER_UNREACHABLE'),
+      refused,
+      primaries,
+    );
     expect(find(tree, words.heading)!.props.accessibilityState).toMatchObject({
       expanded: true,
     });
     expect(landing(primaries).props.children).toBe(
-      'This version of Chicory cannot send or receive USDT yet.',
+      `${CANNOT_SEND} ${assetMessage('PEER_UNREACHABLE')}`,
     );
     expect(warned).toHaveBeenCalledTimes(1);
     await leave(tree);
@@ -493,8 +517,15 @@ describe('the page of a paired wallet', () => {
   });
 
   test.each<[string, WalletSnapshot, boolean, string]>([
-    ['only look at an asset', inAssetOf(), false, 'View only'],
+    ['only look at a switch', switching('confirming'), false, 'View only'],
     ['look and receive', snapshotOf(), false, 'View and receive'],
+    ['look and receive an asset', inAssetOf(), false, 'View and receive'],
+    [
+      'receive again once its primary is back',
+      shutFor('PEER_UNREACHABLE'),
+      false,
+      'View and receive',
+    ],
     ['spend', inAssetOf(), true, 'Send and receive'],
   ])(
     'says what a phone that may %s has',

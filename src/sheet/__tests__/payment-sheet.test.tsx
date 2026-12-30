@@ -431,10 +431,10 @@ describe('leaving it', () => {
 
 /**
  * Send here opens without the canvas, which closes every way into it for a
- * wallet that can neither send nor receive (`closedBy`). The sheet asks the
- * same, and leaves the reason to the app.
+ * wallet that cannot send (`closedBy`). The sheet asks the same, and leaves the
+ * reason to the app.
  */
-describe('a wallet that can neither send nor receive', () => {
+describe('a wallet that cannot send', () => {
   const saved = { id: 'saved', name: 'My saved wallet', network: 'mainnet' };
   /** `read`, as the wallet this phone has saved. */
   const own = (read: WalletSnapshot): WalletSnapshot => ({

@@ -43,14 +43,16 @@ export function useReceiveStatus(
     let inFlight = false;
     /** A payment settled while a read was out, so its answer may predate it. */
     let again = false;
-    let completed = false;
+    /** How it ended, and then it is polled no more. */
+    let over: 'completed' | 'failed' | null = null;
     let detected = false;
     let failures = 0;
-    async function run() {
+    /** `paidToo`: units that came can still be taken back on chain. */
+    async function run(paidToo = false) {
       if (
         stopped ||
         inFlight ||
-        completed ||
+        (paidToo ? over === 'failed' : over) ||
         AppState.currentState === 'background' ||
         AppState.currentState === 'inactive'
       )
@@ -72,9 +74,10 @@ export function useReceiveStatus(
             ? previous
             : { request: request!, client, status },
         );
-        if (status.phase === 'completed') {
-          completed = true;
-          callback.current();
+        // Units that were taken back stay so.
+        if (status.phase === 'completed' || status.phase === 'failed') {
+          if (over !== status.phase) callback.current();
+          over = status.phase;
         } else if (!detected && status.phase !== 'waiting') {
           detected = true;
           callback.current();
@@ -85,7 +88,7 @@ export function useReceiveStatus(
         failures += 1;
         // A single missed read is not news. The last observation stays on
         // screen and the next tick is two seconds away.
-        if (stopped || (!ambiguous && failures < FAILURE_LIMIT)) return;
+        if (stopped || over || (!ambiguous && failures < FAILURE_LIMIT)) return;
         setResult(previous => ({
             request: request!,
             client,
@@ -113,7 +116,7 @@ export function useReceiveStatus(
     run();
     const timer = setInterval(run, 2000);
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') run();
+      if (state === 'active') run(!!request.unit);
     });
     const unsubscribe = subscribePayments(() => {
       if (inFlight) again = true;

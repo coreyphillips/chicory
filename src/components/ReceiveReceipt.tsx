@@ -10,6 +10,7 @@ import Reanimated, {
 import type { SharedValue } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import type { ReceiveStatus } from '@beignet/wallet-core';
+import type { Amount } from '../amount';
 import { copy } from '../design/copy';
 import { Glyph } from '../design/glyphs';
 import { palette } from '../design/palette';
@@ -18,6 +19,7 @@ import { CopyChip } from '../glyphs/CopyChip';
 import { Odometer } from '../glyphs/Odometer';
 import { curves } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
+import { Strike } from '../scenes/activity/ActivityRow';
 import { DrawnArc, DrawnGlyph } from '../scenes/receive/draw';
 import type { Focus } from '../scenes/receive/focus';
 import { Spin } from '../scenes/receive/loops';
@@ -49,6 +51,9 @@ export const RECEIPT_MARK = 120;
  * only part of it has, and an orbit while it confirms on chain; the amount
  * that arrived under it; and for a Bitcoin receipt, each transaction as a
  * chip with a small ring that closes once it confirms.
+ *
+ * Units of an asset that arrived and were taken back on chain are a radish
+ * rewind, with the amount struck out, as Activity has them.
  *
  * `room` is the square the request's code filled: the mark sits at its
  * centre, where the code's card lands, with the amount under it.
@@ -101,16 +106,22 @@ export function ReceiveReceipt({
   const ring = receiptRing(status, amountSats);
   const completed = status.phase === 'completed';
   const partial = status.phase === 'partial';
-  const said = (value: number) =>
+  const lost = status.phase === 'failed';
+  const received: Amount = status.asset ?? status.receivedSats;
+  const said = (value: Amount) =>
     hidden ? copy.amount.hidden : copy.amount.spoken(value);
 
   const title = completed
     ? copy.receive.received
+    : lost
+    ? copy.detail.takenBack
     : partial
     ? copy.receive.partial
     : copy.receive.detected;
   const detail = completed
-    ? copy.receive.receivedSats(said(status.receivedSats))
+    ? copy.receive.receivedSats(said(received))
+    : lost
+    ? said(received)
     : partial
     ? amountSats != null
       ? copy.receive.partialSplit(said(status.receivedSats), said(amountSats))
@@ -134,18 +145,20 @@ export function ReceiveReceipt({
   }, [celebrate, completed, play, flash]);
 
   // The amount counts up from nothing once the ring has started to draw.
-  const [counted, setCounted] = useState(play ? 0 : status.receivedSats);
+  const [counted, setCounted] = useState<Amount>(() =>
+    play ? (status.asset ? { ...status.asset, units: '0' } : 0) : received,
+  );
   useEffect(() => {
     if (!play) {
-      setCounted(status.receivedSats);
+      setCounted(received);
       return;
     }
     const timer = setTimeout(
-      () => setCounted(status.receivedSats),
+      () => setCounted(received),
       CELEBRATION.count.delay,
     );
     return () => clearTimeout(timer);
-  }, [play, status.receivedSats]);
+  }, [play, received]);
 
   const transactions = bitcoin
     ? receiptTransactions(status).map(({ txid, confirmed }) => (
@@ -245,7 +258,8 @@ export function ReceiveReceipt({
           kind={ring.kind}
           share={ring.share}
           completed={completed}
-          center={bitcoin ? 'chain' : 'bolt'}
+          lost={lost}
+          center={lost ? 'rewind' : bitcoin ? 'chain' : 'bolt'}
           play={play}
         />
         <View
@@ -259,10 +273,13 @@ export function ReceiveReceipt({
             symbol={symbol}
             masked={hidden}
             variant={celebrate ? 'amount' : 'line'}
-            color={completed ? palette.sage : palette.cream}
+            color={
+              completed ? palette.sage : lost ? palette.dust : palette.cream
+            }
             sign="+"
             duration={play ? CELEBRATION.count.duration : undefined}
           />
+          {lost ? <Strike struck /> : null}
           {partial && amountSats != null ? (
             <View style={styles.of}>
               <View style={styles.rule} />
@@ -291,6 +308,7 @@ function Ring({
   kind,
   share,
   completed,
+  lost,
   center,
   play,
 }: {
@@ -298,7 +316,8 @@ function Ring({
   kind: 'full' | 'split' | 'orbit';
   share: number;
   completed: boolean;
-  center: 'chain' | 'bolt';
+  lost: boolean;
+  center: 'chain' | 'bolt' | 'rewind';
   play: boolean;
 }) {
   const arc = useSharedValue(play ? 0 : share);
@@ -377,9 +396,8 @@ function Ring({
   // Send's check is 56 on its 120pt disc; the other glyphs a little less.
   const glyph = Math.round(size * (completed ? 0.47 : 0.37));
   const box = { width: size, height: size };
-  const sage = (
-    <DrawnArc size={size} stroke={stroke} color={palette.sage} share={arc} />
-  );
+  const tone = lost ? palette.radish : palette.sage;
+  const rim = <DrawnArc size={size} stroke={stroke} color={tone} share={arc} />;
   return (
     <View style={box}>
       {/* Done, it is Send's done disc, cream with an ink check, rimmed in
@@ -424,12 +442,12 @@ function Ring({
             transform={`rotate(-90 ${c} ${c})`}
           />
         ) : null}
-        {kind === 'orbit' ? null : sage}
+        {kind === 'orbit' ? null : rim}
       </Svg>
       {kind === 'orbit' ? (
         <Spin style={StyleSheet.absoluteFill}>
           <Svg width={size} height={size}>
-            {sage}
+            {rim}
           </Svg>
         </Spin>
       ) : null}
@@ -447,7 +465,7 @@ function Ring({
           <Glyph
             name={kind === 'split' ? 'receive' : center}
             size={glyph}
-            color={kind === 'split' ? palette.honey : palette.sage}
+            color={kind === 'split' ? palette.honey : tone}
           />
         )}
       </View>

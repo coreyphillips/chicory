@@ -1,16 +1,17 @@
 import React, { useEffect, useRef } from 'react';
 import type { ComponentRef, ReactNode } from 'react';
 import { AccessibilityInfo, StyleSheet, View } from 'react-native';
+import type { AssetUnit } from '@beignet/wallet-core';
 import { copy } from '../design/copy';
 import { AmountReadout } from '../scenes/keypad/AmountReadout';
-import { digitsOnly, grouped } from '../scenes/keypad/keys';
+import { grouped, keyedText } from '../scenes/keypad/keys';
 import type { AmountTone } from '../scenes/keypad/keys';
 import { usePaneActive } from '../stage/panes/Pane';
 import { space } from '../theme';
 import { Chip } from './ui';
 
 /**
- * Satoshi entry, on the amount keypad (REDESIGN.md 10.3).
+ * Satoshi entry, or an asset's units, on the amount keypad (REDESIGN.md 10.3).
  *
  * The old field advertised `e.g. 10,000` while `parseSats` refuses anything but
  * digits, so following the placeholder produced "Enter a whole number of sats."
@@ -21,6 +22,10 @@ import { Chip } from './ui';
  * Entry stays in satoshis even when balances are displayed in BTC. A decimal
  * amount field would put float parsing in the money path for the sake of a
  * display preference; the core's exact BigInt helpers are for rendering.
+ *
+ * With an `asset` the keypad has its point and its decimals, and what is
+ * reported is the text that was keyed, such as `1234.5`, whose exact units
+ * `unitsOf` gives.
  *
  * There is no system keyboard. `label`, `placeholder` and `hint` are spoken
  * rather than drawn, and presets are chips labelled with their amount alone.
@@ -48,7 +53,8 @@ const TONES: Record<'honey' | 'radish' | 'dust', AmountTone> = {
 };
 
 export function AmountField({
-  label = copy.amount.field,
+  asset = null,
+  label = copy.amount.fieldIn(asset),
   value,
   onChangeText,
   placeholder,
@@ -62,6 +68,8 @@ export function AmountField({
   shake,
   symbol = false,
 }: {
+  /** What is entered, in place of sats. */
+  asset?: AssetUnit | null;
   label?: string;
   value: string;
   onChangeText: (next: string) => void;
@@ -78,7 +86,7 @@ export function AmountField({
   symbol?: boolean;
 }) {
   const live = usePaneActive();
-  const digits = digitsOnly(value);
+  const digits = keyedText(value, asset);
   const readout = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (autoFocus && readout.current) {
@@ -89,8 +97,11 @@ export function AmountField({
     <AmountReadout
       ref={readout}
       accessibilityLabel={label}
-      value={grouped(digits)}
-      onChangeText={live ? next => onChangeText(digitsOnly(next)) : undefined}
+      asset={asset}
+      value={grouped(digits, asset)}
+      onChangeText={
+        live ? next => onChangeText(keyedText(next, asset)) : undefined
+      }
       placeholder={placeholder}
       hint={hint}
       editable={editable}

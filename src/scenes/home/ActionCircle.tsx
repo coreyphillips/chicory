@@ -51,7 +51,7 @@ export interface Morph {
  * warns, and starts the refresh that will open the gate again. Under Reduce
  * Motion the shake is a radish tint instead.
  *
- * A wallet that can neither send nor receive (`closed`, the reason in words)
+ * A wallet that cannot do what it opens now (`closed`, the reason in words)
  * turns it dust the same way, and the reason takes the place of the balance's.
  * No refresh would help then, so its tap still acts, and is led to why.
  *
@@ -87,7 +87,7 @@ export function ActionCircle({
   /** A test network, where slate stands in for bloom. */
   test?: boolean;
   stale: boolean;
-  /** Why the wallet can neither send nor receive, in words, while it cannot. */
+  /** Why the wallet cannot do what this opens, in words, while it cannot. */
   closed?: string | null;
   /** The action, given where the circle sits; absent while out of use. */
   onAct?: (origin?: Point) => void;

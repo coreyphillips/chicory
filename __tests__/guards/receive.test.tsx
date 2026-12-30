@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { act } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
+import { assetMessage } from '@beignet/wallet-core';
 import type {
   Activity,
   ReceiveQuote,
@@ -19,12 +20,16 @@ import type { TapStatus } from '../../src/services/tapReader';
 import type { WalletAdapter } from '../../src/services/wallet';
 import {
   NOW,
+  assetUnitOf,
   everyActivity,
   guardData,
   hex,
   receiptOf,
   requestOf,
   snapshotOf,
+  unitsQuoteOf,
+  unitsReceiptOf,
+  unitsRequestOf,
 } from '../../test-support/fixtures';
 import { guard, mount } from '../../test-support/guard';
 import type { GuardedState } from '../../test-support/guard';
@@ -222,6 +227,42 @@ const receipt = (status: ReceiveStatus, props = {}) =>
 
 const reused = Object.assign(new Error(copy.receive.reusedAddress), {
   code: 'AMBIGUOUS_RECEIVE_ADDRESS',
+});
+
+const usdt = assetUnitOf();
+const nameless = assetUnitOf({ name: null, ticker: null });
+const inAnAsset = {
+  asset: usdt,
+  receivableUnits: '50000',
+  receivableSats: undefined,
+  offlineReceivableSats: undefined,
+};
+const units =
+  (digits: string, ticker = 'USDT'): Step =>
+  tree =>
+    enterAmount(tree, digits, copy.amount.fieldIn(assetUnitOf({ ticker })));
+const toPrice = [units('12.5'), tap(copy.receive.continue)];
+const toInvoice = [...toPrice, tap(copy.receive.create)];
+
+/** A state of a wallet that holds an asset, whose request is an invoice. */
+const asset = (
+  name: string,
+  over: Parameters<typeof clientOf>[0] = {},
+  steps: Drive[] = [],
+  props: ScreenProps = {},
+): GuardedState => ({
+  ...state(
+    `an asset: ${name}`,
+    receive(
+      clientOf({ quote: unitsQuoteOf(), request: unitsRequestOf(), ...over }),
+      steps,
+      { ...inAnAsset, ...props },
+    ),
+  ),
+  tickers: ['USDT', `#${nameless.shortId}`],
+});
+const refusedAs = (code: string) => ({
+  quoteError: Object.assign(new Error(assetMessage(code)), { code }),
 });
 
 /** Money that arrived over Lightning, which a reused address leaves standing. */
@@ -592,6 +633,42 @@ const GUARDED: GuardedState[] = [
     receipt(receiptOf('completed'), { symbol: true, unit: 'btc' }),
     ['0.00010000'],
   ),
+
+  // In a wallet that holds an asset.
+  asset('an amount required'),
+  asset('an amount entered', {}, [units('12.5')]),
+  asset('more than can arrive', {}, [units('500.01')]),
+  asset('nobody knows what can arrive', {}, [], { receivableUnits: null }),
+  asset('nobody has given it a ticker', {}, [], { asset: nameless }),
+  asset('stale', {}, [], { disabled: true }),
+  asset('an amount refused', refusedAs('PRIMARY_LIMIT'), toPrice),
+  asset('the primary node away', refusedAs('PEER_UNREACHABLE'), toPrice),
+  asset('no price', refusedAs('PEER_GAVE_NO_PRICE'), toPrice),
+  asset('a price', {}, toPrice),
+  asset(
+    'a price with a fee, sats as ₿',
+    { quote: unitsQuoteOf({ openingFeeUnits: '30', netUnits: '1220' }) },
+    toPrice,
+    { symbol: true },
+  ),
+  asset('a price expired', {}, [...toPrice, wait(MINUTE + 1_000)]),
+  asset('a price, stale', {}, [...toPrice, stale]),
+  asset('a request', {}, toInvoice),
+  asset('a request, sats as ₿', {}, toInvoice, { symbol: true }),
+  asset('a request lifted', {}, [...toInvoice, tap(copy.receive.qr)]),
+  asset(
+    'a request expired',
+    { request: unitsRequestOf({ expiresAt: NOW + MINUTE }) },
+    [...toInvoice, wait(MINUTE + 1_000)],
+  ),
+  ...(['completed', 'failed'] as const).flatMap(phase => {
+    const name = phase === 'failed' ? 'units taken back' : 'units received';
+    const status = unitsReceiptOf(phase);
+    return [
+      asset(name, { status }, [...toInvoice, wait(1_000)]),
+      asset(`${name}, hidden`, { status }, toInvoice, { hidden: true }),
+    ];
+  }),
 
   // A request as a payment's detail keeps it.
   detail('a detail, awaiting payment', payments['request pending']),

@@ -506,6 +506,27 @@ test('tracking ignores a replaced request response, never overlaps, and pauses i
   await act(async () => tree.unmount());
 });
 
+test('a paid request is read no more, also once the app is back', async () => {
+  const listen = jest.mocked(AppState.addEventListener);
+  listen.mockClear();
+  const getReceiveStatus = jest
+    .fn()
+    .mockResolvedValue({ ...pending, phase: 'completed' });
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(
+      <Watch client={adapter({ getReceiveStatus })} active={request} />,
+    );
+  });
+  await act(async () => {
+    listen.mock.calls.forEach(([, listener]) => listener('active'));
+    jest.advanceTimersByTime(10_000);
+  });
+  expect(text(tree)).toContain('completed');
+  expect(getReceiveStatus).toHaveBeenCalledTimes(1);
+  await act(async () => tree.unmount());
+});
+
 test('ambiguous-address error clears an earlier Bitcoin receipt rather than reporting success', async () => {
   const getReceiveStatus = jest
     .fn()

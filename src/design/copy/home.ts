@@ -132,11 +132,11 @@ export const home = {
   receiveHint: 'Creates a request others can pay.',
   scan: 'Scan a payment request',
   scanHint: 'Opens the camera to read a QR code.',
-  /** Why the three are closed while the wallet holds an asset. */
-  cannotPay: (asset: string) =>
-    `This version of Chicory cannot send or receive ${
-      asset || 'this asset'
-    } yet.`,
+  /** Why nothing can be sent while the wallet holds an asset. */
+  cannotSend: (asset: string) =>
+    `This version of Chicory cannot send ${asset || 'this asset'} yet.`,
+  /** Why nothing can arrive while the primary holds none of the asset here. */
+  full: 'This wallet cannot receive any more right now.',
   /** What they do then, and the pill while the wallet switches. */
   opensSettings: 'Opens Settings.',
   settings: 'Settings',

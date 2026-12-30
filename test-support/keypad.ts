@@ -33,7 +33,8 @@ export function amountValue(
 }
 
 /**
- * Enters `digits` as the amount labelled `label`, replacing what was there.
+ * Enters `digits` as the amount labelled `label`, replacing what was there: an
+ * asset's with its point, as `12.5` for `Amount in USDT`.
  *
  * On the keypad this presses backspace until the amount is empty, then each
  * digit key in turn, the way a person would. Without a keypad it types into
@@ -62,6 +63,9 @@ export async function enterAmount(
     await press(tree, copy.keypad.backspace);
   }
   for (const key of digits) {
-    await press(tree, copy.keypad.digits[Number(key)]);
+    await press(
+      tree,
+      key === '.' ? copy.amount.point : copy.keypad.digits[Number(key)],
+    );
   }
 }

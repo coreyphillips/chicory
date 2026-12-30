@@ -8,6 +8,7 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import type { ReceiveRequest, ReceiveStatus } from '@beignet/wallet-core';
+import { isAsset } from '../../amount';
 import { RECEIPT_MARK, ReceiveReceipt } from '../../components/ReceiveReceipt';
 import { copy } from '../../design/copy';
 import { Glyph, HISTORY_GLYPH } from '../../design/glyphs';
@@ -30,6 +31,7 @@ import { curves } from '../../motion/tokens';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { MASK, radius, space, type as typography } from '../../theme';
 import type { Unit } from '../../theme';
+import { AskedUnits } from './AskedUnits';
 import {
   CONTROL_ROW,
   ErrorPip,
@@ -45,6 +47,7 @@ import type { Refused, RequestFace } from './model';
 import type { Presenting } from './presenting';
 import { useBloom, useTestNetwork } from './tone';
 import {
+  askedOf,
   lateAt,
   remainderSats,
   requestRailLabel,
@@ -462,7 +465,10 @@ function PresentMark({
   );
 }
 
-/** What the request is for, and how it can be paid. */
+/**
+ * What the request is for, and how it can be paid. One for an asset is for its
+ * units, and under them are the sats its payer sees.
+ */
 function About({
   request,
   face,
@@ -477,6 +483,8 @@ function About({
   focus?: Focus;
 }) {
   const { bloom } = useBloom();
+  const asked = askedOf(request);
+  const asset = asked && isAsset(asked) ? asked : null;
   const rails = requestRails(request);
   const how = [
     requestRailLabel(rails),
@@ -502,12 +510,18 @@ function About({
         ref={focus}
         accessible
         accessibilityLabel={copy.receive.yours(
-          request.amountSats
-            ? copy.amount.spoken(request.amountSats)
-            : copy.receive.anyAmount,
+          asked ? copy.amount.spoken(asked) : copy.receive.anyAmount,
+          asset && request.amountSats,
         )}
       >
-        {request.amountSats ? (
+        {asset ? (
+          <AskedUnits
+            amount={asset}
+            payerSats={request.amountSats}
+            variant="line"
+            symbol={symbol}
+          />
+        ) : request.amountSats ? (
           <Text style={styles.amount} maxFontSizeMultiplier={1.4}>
             {inlineAmount(request.amountSats, 'sats', symbol, LINE)}
           </Text>

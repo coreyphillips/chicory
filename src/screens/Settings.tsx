@@ -17,7 +17,6 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { validatePrimaryUri } from '@beignet/wallet-core';
 import type { Network, WalletSnapshot } from '@beignet/wallet-core';
-import { closedBy } from '../holding';
 import { RecoveryPhraseBody } from '../components/RecoveryPhrase';
 import type { PhraseLanding } from '../components/RecoveryPhrase';
 import type { PairedRow } from '../components/WalletLocationContext';
@@ -1749,7 +1748,9 @@ export function SettingsScreen({
   }
 
   const saysHolding = saysUnit(snapshot);
-  const closed = closedBy(snapshot) !== null;
+  // An asset is not paid by itself and the wallet is not emptied of one, nor is
+  // anything while it switches.
+  const closed = !!snapshot.unit || !!snapshot.conversion;
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
   const umbrel = !!onScanUmbrel;
