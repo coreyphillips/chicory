@@ -77,6 +77,7 @@ export function closedBy(
     return assetMessage(assetReceive?.reason ?? 'INVALID_RESPONSE');
   }
   if (way === 'send') return copy.home.cannotSend(masked ? '' : unitName(unit));
+  if (assetReceive?.reason === 'INSUFFICIENT_INBOUND') return copy.home.full;
   return assetReceive?.reason ? assetMessage(assetReceive.reason) : null;
 }
 

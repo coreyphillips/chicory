@@ -39,6 +39,9 @@ export const receive = {
   offlineRange,
   offlineOver: (cap: number) =>
     `An offline receive can take up to ${sats(cap)} right now.`,
+  /** Under that cap, and refused all the same. */
+  unitsHeld:
+    'Part of what you can receive is still set aside for an earlier price or request, for ten minutes at most. Try a smaller amount, or try again later.',
   /** An asset's cap, over the amount. */
   upTo: (most: Amount) => `You can receive up to ${spoken(most)} right now.`,
   stale: 'Balance not confirmed recently. Refresh before creating a request.',

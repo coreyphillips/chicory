@@ -111,6 +111,17 @@ const sleep = (ms: number) => {
   jest.setSystemTime(Date.now() + ms);
   return pass(SECOND);
 };
+/** Asked before the screen opens, brings the app back to the front of it. */
+const returning = () => {
+  const heard = jest.spyOn(AppState, 'addEventListener');
+  heard.mockClear();
+  return async () => {
+    await act(async () =>
+      heard.mock.calls.forEach(([, listener]) => listener('active')),
+    );
+    await pass(10 * SECOND);
+  };
+};
 
 const toPrice = async (tree: ReactTestRenderer, amount = '12.5') => {
   await enterAmount(tree, amount, FIELD);
@@ -218,6 +229,25 @@ describe('the amount', () => {
     await leave(tree);
   });
 
+  test('keeps the most to itself while the balance is hidden, and holds to it', async () => {
+    const tree = await screen(clientOf(), { hidden: true });
+    for (const [typed, over] of [
+      ['', false],
+      ['500.01', true],
+      ['500', false],
+    ] as const) {
+      if (typed) await enterAmount(tree, typed, FIELD);
+      expect(strip(tree)).toBeUndefined();
+      expect(labelled(tree, /up to/).length).toBe(0);
+      expect(labelled(tree, copy.amount.required)).toHaveLength(typed ? 0 : 1);
+      expect(labelled(tree, FIELD)[0].props.accessibilityHint).toBe(
+        over ? assetMessage('INSUFFICIENT_INBOUND') : undefined,
+      );
+      expect(waits(tree, words.continue)).toBe(!typed || over);
+    }
+    await leave(tree);
+  });
+
   test('is asked for where nobody knows how much can arrive', async () => {
     const client = clientOf();
     const tree = await screen(client, { receivableUnits: null });
@@ -295,6 +325,42 @@ describe('the price', () => {
     expect(client.quoteReceive).toHaveBeenCalledTimes(1);
     await leave(tree);
   });
+
+  test.each([
+    [
+      'the answer to Create is lost',
+      'CONTROLLER_OFFLINE',
+      'Cannot reach this Umbrel wallet. Check its connection and try again.',
+    ],
+    [
+      'the Umbrel has restarted since',
+      'INVALID_REVIEW',
+      'Review this receive request again.',
+    ],
+  ])(
+    'goes back to the amount when %s, and a tap asks for another',
+    async (_name, code, said) => {
+      const client = clientOf();
+      client.receive.mockRejectedValueOnce(
+        Object.assign(new Error(said), { code }),
+      );
+      const tree = await screen(client);
+      await toRequest(tree);
+      expect(alerts(tree)).toEqual([said]);
+      expect(labelled(tree, FIELD)[0].props.accessibilityValue).toEqual({
+        text: '12.5 USDT',
+      });
+      await pass(5 * MINUTE);
+      expect(client.quoteReceive).toHaveBeenCalledTimes(1);
+      expect(client.receive).toHaveBeenCalledTimes(1);
+      await press(tree, words.continue);
+      await press(tree, words.create);
+      expect(client.quoteReceive).toHaveBeenCalledTimes(2);
+      expect(each(tree, QrBloom)).toHaveLength(1);
+      expect(alerts(tree)).toEqual([]);
+      await leave(tree);
+    },
+  );
 
   /** Ten ways to receive once, and how many prices each asks the primary for. */
   test.each<[string, (tree: ReactTestRenderer) => Promise<void>, number]>([
@@ -391,7 +457,7 @@ describe('what the wallet refuses', () => {
     return { client, tree };
   };
 
-  test.each(['INSUFFICIENT_INBOUND', 'PRIMARY_LIMIT', 'RATE_TOO_COARSE'])(
+  test.each(['PRIMARY_LIMIT', 'RATE_TOO_COARSE'])(
     '%s is of the amount, and waits for another',
     async code => {
       const { client, tree } = await refused(code);
@@ -408,6 +474,40 @@ describe('what the wallet refuses', () => {
       await leave(tree);
     },
   );
+
+  test('units that an earlier price holds may be free at any time, so the way on stays open', async () => {
+    let left = 50_000;
+    const client = clientOf();
+    const priced = client.quoteReceive.getMockImplementation()!;
+    // The primary keeps the units of a price aside for ten minutes.
+    client.quoteReceive.mockImplementation(async (...[ask]: any[]) => {
+      if (Number(ask.amountUnits) > left) throw refusal('INSUFFICIENT_INBOUND');
+      left -= Number(ask.amountUnits);
+      return priced();
+    });
+    const tree = await screen(client);
+    await toPrice(tree, '300');
+    await pass(MINUTE + SECOND);
+    await press(tree, words.refreshQuote);
+    expect(alerts(tree)).toEqual([words.unitsHeld]);
+    expect(waits(tree, words.continue)).toBe(false);
+    left = 50_000;
+    await pass(10 * MINUTE);
+    expect(client.quoteReceive).toHaveBeenCalledTimes(2);
+    await press(tree, words.continue);
+    expect(find(tree, words.create)).toBeDefined();
+    await leave(tree);
+  });
+
+  test('and where nobody knew the most, it is not said that any are held', async () => {
+    const { tree } = await refused('INSUFFICIENT_INBOUND', {
+      receivableUnits: undefined,
+    });
+    await toPrice(tree);
+    expect(alerts(tree)).toEqual([assetMessage('INSUFFICIENT_INBOUND')]);
+    expect(waits(tree, words.continue)).toBe(false);
+    await leave(tree);
+  });
 
   test('a primary that is away is honey, felt as a warning, and asked again by a tap', async () => {
     const warned = jest.spyOn(haptics, 'warning');
@@ -606,6 +706,50 @@ describe('what arrived', () => {
     expect(getReceiveStatus).toHaveBeenCalledTimes(reads);
     await leave(tree);
   });
+
+  test('is asked for once more each time the app is back, in case it was taken back since', async () => {
+    const comeBack = returning();
+    const onRefresh = jest.fn();
+    const { tree, getReceiveStatus } = await arrives(
+      unitsReceiptOf('completed'),
+      { onRefresh },
+    );
+    await pass(SECOND);
+    getReceiveStatus.mockClear();
+    onRefresh.mockClear();
+    const felt = [
+      jest.spyOn(haptics, 'warning'),
+      jest.spyOn(haptics, 'incoming'),
+    ];
+    const said = jest.spyOn(spoken, 'announce');
+
+    // Still there, and then nobody to ask: it stands, and nothing is said.
+    await comeBack();
+    getReceiveStatus.mockRejectedValue(refusal('NETWORK_ERROR'));
+    await comeBack();
+    expect(getReceiveStatus).toHaveBeenCalledTimes(2);
+    expect(mark(tree).props.accessibilityLabel).toBe(
+      'Payment received. 12.50 USDT received.',
+    );
+    expect(alerts(tree)).toEqual([]);
+    expect(said).not.toHaveBeenCalled();
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    getReceiveStatus.mockResolvedValue(unitsReceiptOf('failed'));
+    await comeBack();
+    expect(mark(tree).props.accessibilityLabel).toBe(
+      `${copy.detail.takenBack} 12.50 USDT`,
+    );
+    expect(said.mock.calls.map(([text]) => text)).toEqual([
+      copy.detail.takenBack,
+    ]);
+    expect(felt.map(({ mock }) => mock.calls.length)).toEqual([1, 0]);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    // That is the end of it.
+    await comeBack();
+    expect(getReceiveStatus).toHaveBeenCalledTimes(3);
+    await leave(tree);
+  });
 });
 
 describe('with wallet-core itself, as the preview runs it', () => {
@@ -635,6 +779,19 @@ describe('with wallet-core itself, as the preview runs it', () => {
     expect(meaning(tree)).toContain('Payment received. 12.50 DEMO received.');
     await pass(SECOND);
     expect(drawn(tree)).toEqual([expect.objectContaining({ units: '1250' })]);
+    await leave(tree);
+  });
+
+  test('one that is taken back after it was paid says so once the app is back', async () => {
+    const comeBack = returning();
+    const tree = await started('lost');
+    await pass(8 * SECOND);
+    expect(meaning(tree)).toContain('Payment received. 12.50 DEMO received.');
+    await pass(MINUTE);
+    expect(meaning(tree)).toContain('Payment received. 12.50 DEMO received.');
+    await comeBack();
+    expect(meaning(tree)).toContain(`${copy.detail.takenBack} 12.50 DEMO`);
+    expect(meaning(tree)).not.toContain('Payment received.');
     await leave(tree);
   });
 

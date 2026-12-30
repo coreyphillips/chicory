@@ -362,7 +362,12 @@ export function ReceiveScreen({
   function refuse(e: unknown, shake = true): Refused {
     const raw = message(e);
     const code = codeOf(e);
-    const { said, amount: refusedAmount } = receiveRefusal(raw, code, !!asset);
+    const { said, amount: refusedAmount } = receiveRefusal(
+      raw,
+      code,
+      !!asset,
+      most?.units != null,
+    );
     // Receive has gone since: written down, and nothing felt or said over
     // the screen that came next.
     if (!mounted.current) {
@@ -716,7 +721,7 @@ export function ReceiveScreen({
               }}
               cue={cue}
               cap={pendingOffline.current ? undefined : offlineReceivableSats}
-              most={most}
+              most={hidden ? undefined : most}
               amountMessage={amountMessage}
               note={description}
               onNote={setDescription}

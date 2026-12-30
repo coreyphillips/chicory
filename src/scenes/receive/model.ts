@@ -244,11 +244,7 @@ const PROVIDER_CAP = /funds at most (\d+) sats for one receive/i;
 const AMOUNT_REFUSED = new Set(['INVALID_AMOUNT', 'RECEIVE_FEE_TOO_HIGH']);
 
 /** The same of an asset, where another amount is all it takes. */
-const UNITS_REFUSED = new Set([
-  'INSUFFICIENT_INBOUND',
-  'PRIMARY_LIMIT',
-  'RATE_TOO_COARSE',
-]);
+const UNITS_REFUSED = new Set(['PRIMARY_LIMIT', 'RATE_TOO_COARSE']);
 
 /**
  * A refusal as Receive says it (REDESIGN.md 6, Engine errors): the ones it
@@ -262,6 +258,7 @@ export function receiveRefusal(
   message: string,
   code?: string,
   inUnits = false,
+  capped = false,
 ): { said: string; amount: boolean } {
   const cap = message.match(PROVIDER_CAP);
   if (cap) {
@@ -271,6 +268,10 @@ export function receiveRefusal(
   // engine's reason for each.
   if (code === 'NO_PRIMARY_AVAILABLE')
     return { said: `${copy.receive.noPrimary} ${message}`.trim(), amount: false };
+  // Less than the most that can arrive: the primary keeps some of it aside for
+  // a price or a request that nobody has used yet.
+  if (capped && code === 'INSUFFICIENT_INBOUND')
+    return { said: copy.receive.unitsHeld, amount: false };
   return {
     said: message,
     amount:

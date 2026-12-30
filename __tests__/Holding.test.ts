@@ -131,6 +131,10 @@ describe('whether it can pay and be paid', () => {
       // It may pass, so what is open for it stays.
       expect(isShut(shut)).toBe(false);
     }
+    // Nobody named an amount here, so none is too much.
+    expect(closedBy(shutFor('INSUFFICIENT_INBOUND'), 'receive')).toBe(
+      'This wallet cannot receive any more right now.',
+    );
     const poor = assetBalanceOf({ receivableUnits: '0', availableUnits: '0' });
     expect(
       closedBy(inAssetOf({ assets: { assetBalance: poor } }), 'receive'),
