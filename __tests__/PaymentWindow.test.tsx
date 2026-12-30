@@ -354,9 +354,11 @@ describe('the window', () => {
       const said = await saidOf(
         came('a', { asset: { unit: usdt, units: '1250' } }),
         came('bb', { asset: { unit: usdt, units: null } }),
+        // Known, and still only part of what came in.
+        came('ccc', { asset: { unit: euro, units: '50' } }),
       );
       expect(said).toEqual([
-        [copy.home.notice.received(2), copy.home.notice.receivedHidden],
+        [copy.home.notice.received(3), copy.home.notice.receivedHidden],
       ]);
       window.received.mockClear();
       await move('active');

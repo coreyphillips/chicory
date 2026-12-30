@@ -1,14 +1,21 @@
 /**
- * A wallet in an asset (REDESIGN.md 5), over what wallet-core's demo client
- * holds of one: the balance over its split, the keypad that enters an amount,
- * and Activity's rows, one of them a switch from bitcoin. No screen shows an
- * asset yet, so each is put together here as its screen puts it together.
+ * A wallet in an asset, and one that switches between units (REDESIGN.md 5 and
+ * 6). First the screens as the app's own stage draws them, over the shared
+ * fixtures. Then the parts at their extremes, over what wallet-core's demo
+ * client holds of an asset: the balance over its split, the keypad that enters
+ * an amount, and Activity's rows, one of them a switch from bitcoin, each put
+ * together here as its screen puts it together.
  */
 import React, { useEffect, useState } from 'react';
 import type { ComponentProps, ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { DEMO_ASSETS, DemoWalletClient } from '@beignet/wallet-core';
-import type { AssetUnit, WalletSnapshot } from '@beignet/wallet-core';
+import type {
+  Activity,
+  AssetUnit,
+  Conversion,
+  WalletSnapshot,
+} from '@beignet/wallet-core';
 import type { Amount, AssetAmount } from '../../src/amount';
 import { copy } from '../../src/design/copy';
 import { Odometer } from '../../src/glyphs/Odometer';
@@ -19,9 +26,19 @@ import { amountsOf } from '../../src/scenes/activity/visual';
 import { AmountReadout } from '../../src/scenes/keypad/AmountReadout';
 import { HOME } from '../../src/stage/layout';
 import { space } from '../../src/theme';
+import {
+  activityOf,
+  assetUnitOf,
+  conversionOf,
+  inAssetOf,
+  requestOf,
+} from '../../test-support/fixtures';
+import { MAINNET, onMainnet, present } from './fakes';
 import { changing, glyph, touched } from './glyphs';
 import { press } from './shots';
 import type { Shot, Step } from './shots';
+import { hideBalance, open, wallet } from './staged';
+import type { OnWallet } from './staged';
 
 const [DOLLAR] = DEMO_ASSETS;
 /** As many decimals and as long a name as the figures have to share a line with. */
@@ -43,6 +60,136 @@ const of = (
   units: string | null,
   unit: AssetAmount['unit'] = DOLLAR,
 ): AssetAmount => ({ unit, units });
+
+// The screens.
+
+const USDT = assetUnitOf();
+const UNNAMED = assetUnitOf({ name: null, ticker: null });
+
+/** A switch of `phase` as Activity has it. */
+const switchRow = (
+  phase: Conversion['phase'],
+  status: Activity['status'],
+  over: Parameters<typeof activityOf>[2] = {},
+): Activity =>
+  activityOf('transfer', status, {
+    title: 'Switching to an asset',
+    amountSats: 50_000,
+    feeSats: 420,
+    feeEstimated: status !== 'completed',
+    reference: 'switch:1',
+    conversion: conversionOf(phase),
+    ...over,
+  });
+const units = (count: string, over: Partial<Activity['asset']> = {}) => ({
+  asset: { unit: USDT, units: count, ...over },
+  feeKnown: false,
+});
+const ROWS = {
+  received: activityOf('received', 'completed', {
+    ...units('125050'),
+    description: 'Lunch with Sam',
+  }),
+  sent: activityOf('sent', 'completed', {
+    ...units('900', { feeUnits: '5' }),
+    seed: 1,
+  }),
+  back: activityOf('received', 'failed', {
+    ...units('700', { lost: true }),
+    seed: 2,
+  }),
+  request: activityOf('request', 'pending', {
+    ...units('4200'),
+    seed: 3,
+    receiveRequest: requestOf({ unit: USDT, units: '4200' }),
+  }),
+  done: switchRow('done', 'completed', { seed: 4 }),
+  not: switchRow('returned', 'failed', { seed: 5 }),
+  bitcoin: activityOf('received', 'completed', { seed: 6 }),
+};
+const STORY = Object.values(ROWS);
+
+/** The wallet that holds 1,745.80 USDT, read just now. */
+const holding =
+  (assets: Partial<WalletSnapshot> = {}, activity = STORY) =>
+  () =>
+    present(inAssetOf({ wallet: MAINNET, activity, assets }));
+/** A bitcoin wallet in a switch of `phase` to that asset. */
+const switching = (phase: Conversion['phase']) => () =>
+  onMainnet({
+    assets: { conversion: conversionOf(phase) },
+    activity: [
+      switchRow(phase, phase === 'uncertain' ? 'uncertain' : 'pending'),
+      ROWS.bitcoin,
+    ],
+  });
+
+/** A whole screen over the wallet that `read` answers, made as it comes up. */
+const screen = (
+  name: string,
+  read: () => WalletSnapshot,
+  over: () => OnWallet = () => ({}),
+) => wallet(name, () => ({ snapshot: read(), ...over() }));
+const detail = (name: string, item: Activity, steps?: Step[]) =>
+  screen(name, holding(), () => ({
+    open: [open.detail(present(item))],
+    steps,
+  }));
+const activity = () => ({ open: [open.activity()] });
+/** Settings on the row that says what the wallet holds. */
+const row = (): OnWallet => ({
+  open: [{ type: 'open', scene: { name: 'settings', row: 'unit' } }],
+});
+
+const screens: Shot[] = [
+  screen('home in an asset', holding()),
+  screen('home in an asset, hidden', holding(), () => ({
+    steps: [hideBalance],
+  })),
+  screen(
+    'home in an asset, not known',
+    holding({
+      assetBalance: null,
+      assetError: { code: 'NOT_READY', message: 'Not ready yet.' },
+    }),
+  ),
+  screen(
+    'home in an asset without a name',
+    holding({ unit: UNNAMED }, [ROWS.bitcoin]),
+  ),
+  screen('home, switching', switching('confirming')),
+  screen('home, a switch that waits for somebody', switching('stuck')),
+  screen('home, a switch nobody knows the end of', switching('uncertain')),
+  screen('home, switched', switching('confirming'), () => ({
+    later: [holding()()],
+  })),
+  screen('activity of a wallet that has switched', holding(), activity),
+  screen('activity of a wallet that has switched, hidden', holding(), () => ({
+    ...activity(),
+    steps: [hideBalance],
+  })),
+  screen(
+    'activity, a switch that waits for somebody',
+    switching('stuck'),
+    activity,
+  ),
+  detail('detail in an asset, received', ROWS.received),
+  detail('detail in an asset, sent', ROWS.sent),
+  detail('detail in an asset, taken back', ROWS.back),
+  detail('detail in an asset, a request', ROWS.request),
+  detail('detail in an asset, hidden', ROWS.sent, [hideBalance]),
+  detail('detail of a switch', ROWS.done),
+  detail('detail of a switch under way', switchRow('confirming', 'pending')),
+  detail('detail of a switch that waits', switchRow('stuck', 'pending')),
+  detail('detail of a switch that was not made', ROWS.not),
+  screen('settings, what a wallet in an asset holds', holding(), row),
+  screen('settings, a switch', switching('confirming'), row),
+  screen('settings, a switch that waits', switching('stuck'), row),
+  // The stage leads whoever asks to pay to the row that says why not.
+  screen('settings, in place of a payment', holding(), () => ({
+    open: [open.send()],
+  })),
+];
 
 type Draw = (read: WalletSnapshot) => ReactElement;
 
@@ -284,7 +431,12 @@ const activities: Shot[] = [
   )),
 ];
 
-export const ASSETS: Shot[] = [...wallets, ...keypads, ...activities];
+export const ASSETS: Shot[] = [
+  ...screens,
+  ...wallets,
+  ...keypads,
+  ...activities,
+];
 
 const styles = StyleSheet.create({
   balance: { alignSelf: 'stretch', alignItems: 'center', gap: HOME.gap },
