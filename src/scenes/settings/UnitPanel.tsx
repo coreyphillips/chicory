@@ -25,12 +25,20 @@ export interface UnitPanelProps {
 /**
  * Why nothing can be sent or received. Drawn as Settings arrives, for whoever
  * was led here by a payment that cannot be made, it is where a screen reader
- * lands.
+ * lands, and also where it is what the person's own hold brought (`landed`).
  */
-function Reason({ tone, children }: { tone: NoteTone; children: string }) {
+function Reason({
+  tone,
+  landed,
+  children,
+}: {
+  tone: NoteTone;
+  landed: boolean;
+  children: string;
+}) {
   const line = usePrimary();
   return (
-    <Note line={line} tone={tone}>
+    <Note line={landed ? undefined : line} focus={landed} tone={tone}>
       {children}
     </Note>
   );
@@ -67,7 +75,8 @@ export function UnitPanel({
   hidden,
   unit: face,
   symbol,
-}: UnitPanelProps) {
+  landed = false,
+}: UnitPanelProps & { landed?: boolean }) {
   const { unit, conversion, assetsOnChain, assetError } = snapshot;
   const closed = closedBy(snapshot);
   const held = unit && unit !== 'unknown' ? unit : null;
@@ -85,6 +94,7 @@ export function UnitPanel({
           tone={
             !conversion ? 'info' : isStopped(conversion) ? 'warning' : 'pending'
           }
+          landed={landed}
         >
           {closed}
         </Reason>

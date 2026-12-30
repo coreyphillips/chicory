@@ -74,6 +74,68 @@ export const settings = {
     blocks: 'Blocks',
     blocksOf: (count: number, needed: number) => `${count} of ${needed}`,
     onChain: 'On chain, outside your channel',
+    /** For good, under the row of a paired wallet that can hold an asset. */
+    atRisk:
+      "The money in this wallet's channel lives on your Umbrel's disk alone. If the disk is lost, or you uninstall Chicory there, restore Umbrel from a backup or move it, that money is lost. Take it out first, and keep small amounts here.",
+  },
+
+  /**
+   * The switch between bitcoin and an asset, under what the wallet holds, for
+   * someone who has never heard of one. What a code or a phase means is said in
+   * wallet-core's sentence, as it comes.
+   */
+  switching: {
+    heading: 'Switch to',
+    bitcoin: 'Bitcoin',
+    /** What a tap on one of them does, and what it does not. */
+    intro: 'Tap one to see its price. Nothing is switched yet.',
+    see: (unit: string) => `See the price of ${unit}`,
+    seeHint: 'Asks your primary node.',
+    /** An asset in the list: its name stands apart from the rest of the line. */
+    asset: (name: string | null, id: string) =>
+      name ? `\u{2068}${name}\u{2069} \u{B7} #${id}` : `#${id}`,
+    assetSaid: (name: string | null, id: string) =>
+      name ? `${name}, asset ${id}` : `Asset ${id}`,
+    asking: 'Asking your primary node what it offers.',
+    askingPrice: 'Asking your primary node for its price.',
+    none: 'Your primary node offers no assets right now.',
+    retry: 'Try again',
+    gone: 'Your primary node no longer offers this asset. It may still take it back for bitcoin.',
+    throughBitcoin: 'To hold another asset, switch to bitcoin first.',
+    viewOnly: 'This phone needs spending permission on Umbrel to switch.',
+    waiting: 'Waiting for Umbrel to answer. You can switch once it does.',
+
+    gets: 'Gets about',
+    fee: 'Network fee',
+    keeps: 'Stays as bitcoin',
+    receives: 'Can receive after it',
+    keepsNote:
+      'What stays as bitcoin is still yours. Payments need some of it. The wallet does not show it while it holds an asset.',
+    compare:
+      'A name proves nothing, and another ID can look alike. Compare the whole ID with the one from its issuer.',
+    setByPrimary:
+      'Your primary node sets this price. Chicory cannot say whether it is a good one.',
+    /** What of the fee the asset does not cover, on a switch to bitcoin. */
+    feeFromBalance: (amount: string) =>
+      `The asset does not cover the whole fee. The bitcoin in this wallet pays ${amount} of it.`,
+    nothingBack:
+      'You get nothing for this switch. It is still worth making: after it you can use this wallet in bitcoin again.',
+    wait: 'The switch needs three blocks. That takes about half an hour, sometimes much longer. Until then you cannot send or receive. It goes on while Chicory is closed.',
+    hold: (unit: string) => `Switch to ${unit}`,
+    holdHint: 'Hold to switch.',
+    /** What the hold says it commits, before its warnings. */
+    said: (gives: string, gets: string, fee: string) =>
+      `Gives ${gives}. Gets about ${gets}. Network fee ${fee}.`,
+    lasts: (seconds: number) => `This price runs out in ${seconds}s.`,
+    over: 'This price has run out. It was not used.',
+    again: 'Ask for a new price',
+    notNow: 'Not now',
+
+    nothing: (why: string) => `Nothing was switched. ${why}`,
+    check: 'Check again',
+    /** A channel that has to be closed, on a phone that cannot. */
+    closeThere:
+      'This phone cannot close the channel. Chicory on your Umbrel can.',
   },
 
   recovery: {

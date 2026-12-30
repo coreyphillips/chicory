@@ -6,10 +6,12 @@ import { closedBy } from '../../holding';
 import { AppLockRow } from '../../screens/Settings';
 import type { useControllerReceiptAlerts } from '../../services/controllerReceiptAlerts';
 import { space } from '../../theme';
+import type { Switching } from '../../useSwitch';
 import { useSettingsHost } from './host';
 import { DisclosureRow, GroupHeader, ROW_GLYPH, ToggleRow } from './hub';
 import { nextOpen, saysUnit, unitWords } from './hubModel';
 import type { HubRow } from './hubModel';
+import { SwitchPanel } from './SwitchPanel';
 import { UnitPanel } from './UnitPanel';
 import type { UnitPanelProps } from './UnitPanel';
 import {
@@ -22,8 +24,11 @@ import {
   useGlyphSize,
 } from './ui';
 
-/** What a paired wallet holds, as the row of Settings that says it. */
-function HoldsRow(wallet: UnitPanelProps) {
+/** What a paired wallet holds, as the row of Settings that says and changes it. */
+function HoldsRow({
+  switching,
+  ...wallet
+}: UnitPanelProps & { switching?: Switching }) {
   const { asked = null } = useSettingsHost();
   const [open, setOpen] = useState<HubRow | null>(asked);
   const toggle = useCallback(
@@ -46,7 +51,11 @@ function HoldsRow(wallet: UnitPanelProps) {
       open={open === 'unit'}
       onToggle={toggle}
     >
-      {open === 'unit' ? <UnitPanel {...wallet} /> : null}
+      {open !== 'unit' ? null : switching ? (
+        <SwitchPanel {...wallet} switching={switching} />
+      ) : (
+        <UnitPanel {...wallet} />
+      )}
     </DisclosureRow>
   );
 }
@@ -55,6 +64,7 @@ export function ControllerPreferences({
   name,
   network,
   wallet,
+  switching,
   canSpend,
   available,
   supportsDetails,
@@ -65,6 +75,8 @@ export function ControllerPreferences({
   network: string;
   /** What the wallet last said it holds, once it has. */
   wallet?: UnitPanelProps;
+  /** Its switch between bitcoin and an asset, where it can hold one. */
+  switching?: Switching;
   canSpend?: boolean;
   available?: boolean;
   supportsDetails: boolean;
@@ -94,10 +106,13 @@ export function ControllerPreferences({
             }
           />
         </Section>
-        {wallet && saysUnit(wallet.snapshot) ? (
+        {wallet && (switching || saysUnit(wallet.snapshot)) ? (
           <>
             <GroupHeader title={copy.settings.wallet.heading} step={1} />
-            <HoldsRow {...wallet} />
+            <HoldsRow {...wallet} switching={switching} />
+            {switching ? (
+              <Note tone="warning">{copy.settings.holds.atRisk}</Note>
+            ) : null}
           </>
         ) : null}
         <GroupHeader title="This phone" step={1} />
