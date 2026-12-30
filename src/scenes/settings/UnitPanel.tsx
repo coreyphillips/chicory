@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
+import { assetMessage } from '@beignet/wallet-core';
 import type { AssetUnit, WalletSnapshot } from '@beignet/wallet-core';
 import { isKnown } from '../../amount';
 import type { Amount } from '../../amount';
@@ -67,9 +68,10 @@ function Asset({ unit }: { unit: AssetUnit }) {
 /**
  * What "This wallet holds" opens in Settings: why nothing can be sent, or
  * received, while that is so, how a switch between units stands, which asset
- * the wallet holds, and the units of any that lie on chain, outside the
- * channel. Its amounts are hidden with the balance; which asset it is stays,
- * since that is what the row is there to say.
+ * the wallet holds, how many payments its bitcoin still carries, and the units
+ * of any that lie on chain, outside the channel. Its amounts are hidden with
+ * the balance; which asset it is stays, since that is what the row is there to
+ * say.
  */
 export function UnitPanel({
   snapshot,
@@ -79,8 +81,17 @@ export function UnitPanel({
   landed = false,
 }: UnitPanelProps & { landed?: boolean }) {
   const { unit, conversion, assetsOnChain, assetError } = snapshot;
+  // Every payment sent takes bitcoin along for good. Once there is none for
+  // another, that is said beside whatever else stops the wallet.
+  const more = conversion
+    ? null
+    : snapshot.assetBalance?.sendablePayments ?? null;
   // One reason is one sentence, whatever it stops.
-  const reasons = [closedBy(snapshot, 'send'), closedBy(snapshot, 'receive')];
+  const reasons = [
+    closedBy(snapshot, 'send'),
+    closedBy(snapshot, 'receive'),
+    more === 0 ? assetMessage('CHANNEL_BITCOIN_SHORT') : null,
+  ];
   const closed = [...new Set(reasons)].filter(Boolean).join(' ');
   const held = unit && unit !== 'unknown' ? unit : null;
   const line = (label: string, amount: Amount) => (
@@ -126,6 +137,7 @@ export function UnitPanel({
         <Note>{assetError.message}</Note>
       ) : null}
       {held ? <Asset unit={held} /> : null}
+      {more ? <Note>{words.along(hidden ? null : more)}</Note> : null}
       {assetsOnChain?.map(({ unit: asset, units }) => (
         <React.Fragment key={asset.assetId}>
           {line(words.onChain, { unit: asset, units })}

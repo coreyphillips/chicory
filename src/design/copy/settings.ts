@@ -1,4 +1,5 @@
 import type { FundingHold } from '@beignet/wallet-core';
+import { number } from '../../theme';
 import { sats } from './shared';
 
 /** What was cancelled: a deposit, a payment, or a transfer when nothing tells which. */
@@ -74,6 +75,15 @@ export const settings = {
     blocks: 'Blocks',
     blocksOf: (count: number, needed: number) => `${count} of ${needed}`,
     onChain: 'On chain, outside your channel',
+    /** What a payment in an asset takes besides, and how many `more` it lasts. */
+    along: (more: number | null) =>
+      `Each payment you send also uses up a little of this wallet's bitcoin.${
+        more === null
+          ? ''
+          : ` There is enough for ${
+              more === 1 ? 'one' : `about ${number(more)}`
+            } more.`
+      }`,
     /** For good, under the row of a paired wallet that can hold an asset. */
     atRisk:
       "The money in this wallet's channel lives on your Umbrel's disk alone. If the disk is lost, or you uninstall Chicory there, restore Umbrel from a backup or move it, that money is lost: the recovery phrase does not bring it back. Take it out on your Umbrel first, and keep small amounts here.",

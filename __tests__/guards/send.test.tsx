@@ -2,7 +2,9 @@ import React from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { act } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
+import { assetMessage } from '@beignet/wallet-core';
 import type { SendResult, SendReview } from '@beignet/wallet-core';
+import { copy } from '../../src/design/copy';
 import { chipText } from '../../src/glyphs/CopyChip';
 import { FeeSlider } from '../../src/scenes/send/FeeSlider';
 import {
@@ -19,12 +21,16 @@ import type { WalletAdapter } from '../../src/services/wallet';
 import { clearHeldRequests, holdRequest } from '../../src/stage/heldRequests';
 import {
   activityOf,
+  assetUnitOf,
   guardData,
   hex,
   snapshotOf,
+  unitsReviewOf,
+  unitsSentOf,
 } from '../../test-support/fixtures';
 import { guard, mount } from '../../test-support/guard';
 import type { GuardedState } from '../../test-support/guard';
+import { hashOf, invoiceOf } from '../../test-support/invoice';
 import { enterAmount } from '../../test-support/keypad';
 import { activate } from '../../test-support/query';
 
@@ -168,6 +174,65 @@ const paying = (result: Promise<SendResult>) => ({
   prepareSend: jest.fn().mockResolvedValue(quote()),
   send: jest.fn().mockReturnValue(result),
 });
+
+const usdt = assetUnitOf();
+const nameless = assetUnitOf({ name: null, ticker: null });
+/** An invoice for 5,012 sats, and one for as much as its payer likes. */
+const NAMED = invoiceOf({ sats: 5_012, network: 'mainnet' });
+const OPEN = invoiceOf({ seed: 1, network: 'mainnet' });
+const inUnits = (over: Partial<SendReview> = {}) => ({
+  prepareSend: async () =>
+    unitsReviewOf({ expiresAt: Date.now() + 60_000, ...over }),
+});
+
+type Step = (tree: ReactTestRenderer) => Promise<unknown>;
+const units =
+  (digits: string): Step =>
+  tree =>
+    enterAmount(tree, digits, copy.amount.fieldIn(usdt));
+// What is asked may never be answered here, so no press is waited on.
+const review: Step = tree =>
+  act(async () => {
+    control(tree, copy.send.review).props.onPress();
+  });
+const hold: Step = tree => activate(tree, 'Send 12.50 USDT');
+
+/** A state of a wallet that holds an asset, in which `request` is paid. */
+const asset = (
+  name: string,
+  request: string,
+  steps: Step[] = [],
+  client: object = {},
+  props: Drawn = {},
+): GuardedState => ({
+  name: `an asset: ${name}`,
+  render: async () => {
+    const tree = await draw({
+      client: { ...inUnits(), ...client },
+      initialRequest: request,
+      asset: usdt,
+      sendableUnits: '170000',
+      balance: undefined,
+      activity: [],
+      ...props,
+    });
+    for (const step of steps) await step(tree);
+    return tree;
+  },
+  data: guardData(snapshot, [shortRequest(request), chipText(hashOf(0))]),
+  tickers: ['USDT', `#${nameless.shortId}`],
+});
+const refusedAs = (code: string) => ({
+  prepareSend: async () => {
+    throw Object.assign(new Error(assetMessage(code)), { code });
+  },
+});
+/** The payment of the invoice that names its amount, in the history. */
+const inHistory = (status: SendResult['status']) =>
+  activityOf('sent', status, {
+    paymentHash: hashOf(0),
+    asset: unitsSentOf(status).asset,
+  });
 
 const onChip = guardData(snapshot, [shortRequest(ADDRESS)]);
 const onReview = guardData(snapshot, [shortRequest(ADDRESS), NOTE]);
@@ -646,6 +711,85 @@ const GUARDED: GuardedState[] = [
       }),
     data: onResult,
   },
+
+  // In a wallet that holds an asset.
+  asset('an address', ADDRESS),
+  asset('an amount the invoice names', NAMED),
+  asset('an amount required', OPEN),
+  asset('an amount keyed in', OPEN, [units('12.5')]),
+  asset('more than can be sent', OPEN, [units('1700.01')]),
+  asset(
+    'nobody knows what can be sent',
+    OPEN,
+    [units('12.5')],
+    {},
+    { sendableUnits: null },
+  ),
+  asset('nobody has given it a ticker', OPEN, [], {}, { asset: nameless }),
+  asset('stale', NAMED, [], {}, { disabled: true }),
+  asset('preparing', NAMED, [review], { prepareSend: never }),
+  asset(
+    'an amount its fee does not fit on',
+    OPEN,
+    [units('1700'), review],
+    refusedAs('INSUFFICIENT_OUTBOUND'),
+  ),
+  asset(
+    'an invoice for too much',
+    NAMED,
+    [review],
+    refusedAs('INSUFFICIENT_OUTBOUND'),
+  ),
+  asset(
+    'an invoice the primary node does not pay',
+    NAMED,
+    [review],
+    refusedAs('PRIMARY_LIMIT'),
+  ),
+  asset(
+    'the primary node away',
+    NAMED,
+    [review],
+    refusedAs('PEER_UNREACHABLE'),
+  ),
+  asset('no price', NAMED, [review], refusedAs('PEER_GAVE_NO_PRICE')),
+  asset('a review', NAMED, [review]),
+  asset('a review, sats as ₿', NAMED, [review], {}, { symbol: true }),
+  asset('a review, hidden', NAMED, [review], {}, { masked: true }),
+  asset(
+    'a review of a payment that takes no bitcoin along',
+    NAMED,
+    [review],
+    inUnits({ carrierSats: 0 }),
+  ),
+  asset(
+    'a review whose price has run out',
+    NAMED,
+    [review],
+    inUnits({ expiresAt: Date.now() - 1 }),
+  ),
+  asset('sending', NAMED, [review, hold], { send: never }),
+  ...(['completed', 'pending', 'failed', 'uncertain'] as const).flatMap(
+    status => {
+      const send = async () => unitsSentOf(status);
+      const steps = [review, hold];
+      return [
+        asset(status, NAMED, steps, { send }),
+        asset(`${status}, hidden`, NAMED, steps, { send }, { masked: true }),
+      ];
+    },
+  ),
+  ...[false, true].map(masked =>
+    asset(
+      `a held request with its payment in the history${
+        masked ? ', hidden' : ''
+      }`,
+      NAMED,
+      [],
+      {},
+      { masked, activity: [inHistory('uncertain')], onDetail: jest.fn() },
+    ),
+  ),
 ];
 
 // Auto-pay is one value the whole app shares, so a state that turns it on

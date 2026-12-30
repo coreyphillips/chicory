@@ -83,7 +83,11 @@ type Costs = Pick<
 >;
 
 /** What a payment cost, in what it was made in, or null when nobody knows. */
-export function feeOf({ asset, feeSats, feeKnown }: Costs): Amount | null {
+export function feeOf({
+  asset,
+  feeSats,
+  feeKnown,
+}: Pick<Costs, 'asset' | 'feeSats' | 'feeKnown'>): Amount | null {
   if (!asset) return feeKnown === false ? null : feeSats;
   return asset.feeUnits === undefined
     ? null

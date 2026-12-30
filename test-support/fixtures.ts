@@ -20,6 +20,8 @@ import type {
   ReceiveRequest,
   ReceiveRequestDetails,
   ReceiveStatus,
+  SendResult,
+  SendReview,
   WalletRecord,
   WalletSnapshot,
 } from '@beignet/wallet-core';
@@ -216,19 +218,33 @@ export function inAssetOf(
   };
 }
 
+/** What stops one way alone. Anything else stops both. */
+const STOPS_SENDING = [
+  'INSUFFICIENT_OUTBOUND',
+  'CHANNEL_BITCOIN_SHORT',
+  'CHANNEL_PAYMENTS_FULL',
+];
+const STOPS_RECEIVING = ['INSUFFICIENT_INBOUND', 'PEER_CHANNEL_BITCOIN_SHORT'];
+
 /**
- * A wallet in that asset which can receive nothing now, for `reason`. One whose
- * primary node is away says that of the node too.
+ * A wallet in that asset which can send or receive nothing now, or neither, for
+ * `reason`. One whose primary node is away says that of the node too.
  */
 export const shutFor = (
   reason: string,
   over: Parameters<typeof inAssetOf>[0] = {},
-): WalletSnapshot =>
-  inAssetOf({
+): WalletSnapshot => {
+  const stopped = { maxUnits: '0', reason };
+  return inAssetOf({
     ...over,
     primary: { connected: reason !== 'PEER_UNREACHABLE', ...over.primary },
-    assets: { assetReceive: { maxUnits: '0', reason }, ...over.assets },
+    assets: {
+      ...(STOPS_RECEIVING.includes(reason) ? {} : { assetSend: stopped }),
+      ...(STOPS_SENDING.includes(reason) ? {} : { assetReceive: stopped }),
+      ...over.assets,
+    },
   });
+};
 
 /**
  * One ranked primary, at `rank`, connected and ready with a channel, the
@@ -357,6 +373,55 @@ export const unitsReceiptOf = (
       ...asset,
     },
   });
+
+/**
+ * What paying an invoice for 5,012 sats costs that wallet, as wallet-core
+ * reviews it: 12.50 USDT, at most 0.02 on top, and 355 of its own sats.
+ */
+export const unitsReviewOf = (over: Partial<SendReview> = {}): SendReview => ({
+  id: 'units-payment',
+  destination: `lnbcrt50120n1p${hex(320, 120)}`,
+  description: '',
+  amountSats: 5_012,
+  feeSats: 0,
+  feeLabel: 'Maximum fee',
+  totalSats: 5_012,
+  unit: assetUnitOf(),
+  units: '1250',
+  feeUnits: '2',
+  totalUnits: '1252',
+  carrierSats: 355,
+  route: 'lightning',
+  paymentHash: hex(600),
+  expiresAt: NOW + 60_000,
+  warnings: [],
+  ...over,
+});
+
+const SENT: Record<SendResult['status'], string> = {
+  completed: 'Payment sent.',
+  pending: 'Payment submitted. Follow its progress in Activity.',
+  failed: 'The payment did not go through. Nothing was sent.',
+  uncertain:
+    'The payment result is unknown. Check Activity before sending again.',
+};
+
+/** What that payment came to. */
+export const unitsSentOf = (
+  status: SendResult['status'],
+  over: Partial<SendResult> = {},
+): SendResult => ({
+  id: 'units-payment',
+  status,
+  amountSats: 5_012,
+  feeSats: 0,
+  feeKnown: false,
+  feeEstimated: false,
+  paymentHash: hex(600),
+  asset: { unit: assetUnitOf(), units: '1250', feeUnits: '2' },
+  message: SENT[status],
+  ...over,
+});
 
 /**
  * What a request has received: nothing yet, part, some confirming, all, or

@@ -8,7 +8,8 @@ import { copy } from '../../../design/copy';
 import { Odometer } from '../../../glyphs/Odometer';
 import { SendScreen } from '../../../screens/Send';
 import type { WalletAdapter } from '../../../services/wallet';
-import { activate, press } from '../../../../test-support/query';
+import { unitsReviewOf } from '../../../../test-support/fixtures';
+import { activate, drawnIn, press } from '../../../../test-support/query';
 import { Amount } from '../Amount';
 import { rateText, reviewFigures } from '../model';
 import {
@@ -100,6 +101,25 @@ const layout = (node: ReactTestInstance, width: number) =>
       nativeEvent: { layout: { x: 0, y: 0, width, height: 26 } },
     });
   });
+
+/** The sum's room, and the sum in it, which tell how wide they are laid out. */
+const measured = (tree: ReactTestRenderer) => {
+  const host = (test: (node: ReactTestInstance) => boolean) =>
+    tree.root.find(
+      node =>
+        typeof node.type === 'string' &&
+        typeof node.props.onLayout === 'function' &&
+        test(node),
+    );
+  return {
+    room: host(node => style(node).alignSelf === 'stretch'),
+    sum: host(
+      node =>
+        style(node).alignSelf === 'center' &&
+        style(node).alignItems === 'stretch',
+    ),
+  };
+};
 
 /** The labels of the elements a screen reader stops on, in tree order. */
 function perceived(tree: ReactTestRenderer): string[] {
@@ -218,27 +238,13 @@ test('the rate drops under the fee once the sum with its column would be wider t
 test('a sum measured too wide for its room sets the rate under the fee, right to the amounts, and no line holds the column', async () => {
   const tree = await draw(<ReviewLines review={rated} unit="btc" />);
   const figures = reviewFigures(rated);
-  const host = (test: (node: ReactTestInstance) => boolean) =>
-    tree.root.find(
-      node =>
-        typeof node.type === 'string' &&
-        typeof node.props.onLayout === 'function' &&
-        test(node),
-    );
-  const room = () => host(node => style(node).alignSelf === 'stretch');
-  const sum = () =>
-    host(
-      node =>
-        style(node).alignSelf === 'center' &&
-        style(node).alignItems === 'stretch',
-    );
   const ghost = () =>
     rates(tree.root).find(text => typeof text.props.onLayout === 'function')!;
   // The room, the ghost rate, and the sum laid out with its column: one
   // point too wide.
-  await layout(room(), 342);
+  await layout(measured(tree).room, 342);
   await layout(ghost(), 57);
-  await layout(sum(), 343);
+  await layout(measured(tree).sum, 343);
   let lines = linesOf(tree, figures);
   for (const line of lines) expect(rates(line)).toEqual([]);
   const [shown] = rates(tree.root).filter(text => style(text).opacity !== 0);
@@ -256,9 +262,9 @@ test('a sum measured too wide for its room sets the rate under the fee, right to
   expect(hostParent(lines[1]) === block).toBe(false);
   // Laid out without the column, the sum is narrower; given more room, the
   // rate goes back up beside the fee.
-  await layout(sum(), 274);
+  await layout(measured(tree).sum, 274);
   expect(rates(lines[0])).toEqual([]);
-  await layout(room(), 400);
+  await layout(measured(tree).room, 400);
   lines = linesOf(tree, figures);
   for (const line of lines) {
     expect(rates(line).map(text => text.props.children)).toContain(WIDEST_RATE);
@@ -268,6 +274,31 @@ test('a sum measured too wide for its room sets the rate under the fee, right to
   expect(
     rates(tree.root).filter(text => style(text).opacity !== 0),
   ).toHaveLength(1);
+  await act(async () => tree.unmount());
+});
+
+test('the sats that go along with units hold their own column, beside the fee and under it, so no rounding breaks them in two', async () => {
+  const inUnits = unitsReviewOf();
+  const tree = await draw(<ReviewLines review={inUnits} symbol />);
+  const lines = () => linesOf(tree, reviewFigures(inUnits));
+  const sats = (node: ReactTestInstance) =>
+    node.findAllByType(Text).filter(text => drawnIn(text) === '₿355');
+  /** The one that is seen, which is in the flow, and measured. */
+  const shown = () => {
+    const seen = sats(tree.root).filter(text => style(text).opacity !== 0);
+    expect(seen).toHaveLength(1);
+    expect(style(seen[0]).position).toBeUndefined();
+    expect(seen[0].props.onLayout).toBeInstanceOf(Function);
+    return seen[0];
+  };
+  // Beside the fee, with their room kept on the total's line as well.
+  expect(lines().map(line => sats(line).length)).toEqual([1, 1]);
+  await layout(measured(tree).room, 342);
+  await layout(shown(), 40);
+  await layout(measured(tree).sum, 343);
+  // One point too wide, so they are under it.
+  expect(lines().map(line => sats(line).length)).toEqual([0, 0]);
+  expect(style(hostParent(shown())).alignItems).toBe('flex-end');
   await act(async () => tree.unmount());
 });
 

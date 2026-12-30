@@ -30,7 +30,7 @@ import {
 } from '../services/facePreference';
 import type { Face } from '../services/facePreference';
 import { useBalanceVisibility } from '../services/useBalanceVisibility';
-import { closedBy, isShut } from '../holding';
+import { assetIdOf, closedBy, isShut } from '../holding';
 import type { Way } from '../holding';
 import { beginTransition } from '../motion/idle';
 import { dropAway, riseFrom } from '../motion/presets';
@@ -329,13 +329,20 @@ export function Canvas({
   // old while the app was away waits for its first read the same way.
   const coming = session.connecting || !!session.resuming;
   const opening = useOpening(stale, coming);
+  // Send and Receive each draw the last wallet they could be used in (`slotOf`).
+  const payable = useRef({ send: snapshot, receive: snapshot });
   // What the wallet cannot do now (`closedBy`). A reason that passes by itself,
-  // as a primary that is away does, stops a new Receive and leaves an open one:
-  // somebody may be paying its request.
-  const sendClosed = closedBy(snapshot, 'send') !== null;
-  const receiveClosed =
-    closedBy(snapshot, 'receive') !== null &&
-    (isShut(snapshot) || scene.name !== 'receive');
+  // as a primary that is away does, stops a new Send or Receive and leaves an
+  // open one, and a scan that is up for one: somebody may be paying its request.
+  const closes = (way: Way, open: boolean) =>
+    closedBy(snapshot, way) !== null && (isShut(snapshot) || !open);
+  const scans = overlay?.name === 'scan' && overlay.target === 'home';
+  const sendClosed =
+    closes('send', scene.name === 'send' || scans) ||
+    // A payment that is out stays on the wallet it was made in.
+    (state.busy &&
+      assetIdOf(payable.current.send.unit) !== assetIdOf(snapshot.unit));
+  const receiveClosed = closes('receive', scene.name === 'receive');
   // Counted here too, for as long as the wallet is drawn, so a Send opened
   // now knows a primary that has been away a while from one just gone. No
   // channel of an asset, or of a switch, is waited for.
@@ -366,10 +373,9 @@ export function Canvas({
     const closed = { send: sendClosed, receive: receiveClosed };
     dispatch({ type: 'close', closed });
   }, [send, receive, sendClosed, receiveClosed, dispatch]);
-  // Send and Receive each draw the last wallet they could be used in. One that
-  // goes as the wallet closes, or stays for the answer to a payment that is
-  // out, would take the sats under an asset's units for what it can spend.
-  const payable = useRef({ send: snapshot, receive: snapshot });
+  // One that goes as the wallet closes, or stays for the answer to a payment
+  // that is out, would take the sats under an asset's units for what it can
+  // spend.
   if (!sendClosed) payable.current.send = snapshot;
   if (!receiveClosed) payable.current.receive = snapshot;
   const slotOf = (way: Way): RegionProps =>

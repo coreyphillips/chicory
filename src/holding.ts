@@ -4,7 +4,6 @@ import type {
   Conversion,
   WalletSnapshot,
 } from '@beignet/wallet-core';
-import { unitName } from './amount';
 import type { Amount } from './amount';
 import { copy } from './design/copy';
 
@@ -58,31 +57,27 @@ export const isShut = ({ unit, conversion }: Standing): boolean =>
 
 /**
  * Why nothing can be sent, or received, in words, or null while it can. In an
- * asset it is what wallet-core says stops it, and this version has no Send for
- * one, since wallet-core prepares a payment from such a wallet in units, which
- * that screen would show as sats.
+ * asset it is what wallet-core says stops it, and never read from the balance.
  *
- * Whatever opens either screen asks this first. `masked` leaves out which asset
- * it is, as a hidden balance does.
+ * Whatever opens either screen asks this first.
  */
 export function closedBy(
-  snapshot: Standing & Pick<WalletSnapshot, 'assetReceive'>,
+  snapshot: Standing & Pick<WalletSnapshot, 'assetSend' | 'assetReceive'>,
   way: Way,
-  masked = false,
 ): string | null {
-  const { unit, conversion, assetReceive } = snapshot;
+  const { unit, conversion, assetSend, assetReceive } = snapshot;
   if (conversion) return conversion.message;
   if (!unit) return null;
-  if (unit === 'unknown') {
-    return assetMessage(assetReceive?.reason ?? 'INVALID_RESPONSE');
-  }
-  if (way === 'send') return copy.home.cannotSend(masked ? '' : unitName(unit));
-  if (assetReceive?.reason === 'INSUFFICIENT_INBOUND') return copy.home.full;
-  return assetReceive?.reason ? assetMessage(assetReceive.reason) : null;
+  const reason = (way === 'send' ? assetSend : assetReceive)?.reason;
+  if (unit === 'unknown') return assetMessage(reason ?? 'INVALID_RESPONSE');
+  // Nobody named an amount here, so none is too much.
+  if (reason === 'INSUFFICIENT_OUTBOUND' || reason === 'INSUFFICIENT_INBOUND')
+    return copy.home.full(way);
+  return reason ? assetMessage(reason) : null;
 }
 
 /** Which asset, or null for bitcoin. */
-const assetIdOf = (unit: WalletSnapshot['unit']) =>
+export const assetIdOf = (unit: WalletSnapshot['unit']) =>
   !unit || unit === 'unknown' ? unit || null : unit.assetId;
 
 /**

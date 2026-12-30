@@ -1,12 +1,19 @@
-import { MAX_FEE_RATE, parsePayment } from '@beignet/wallet-core';
+import {
+  MAX_FEE_RATE,
+  assetMessage,
+  parsePayment,
+} from '@beignet/wallet-core';
 import type {
   Activity,
+  AssetUnit,
   FeeRates,
   FundingHold,
+  ParsedPayment,
   SendResult,
   SendReview,
   WalletSnapshot,
 } from '@beignet/wallet-core';
+import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import { chipText } from '../../glyphs/chipText';
 import type { GlyphName } from '../../design/glyphs';
@@ -85,17 +92,27 @@ export function reviewRail(review: SendReview): {
 export interface ReviewFigure {
   key: 'fee' | 'expected' | 'total';
   signs: string;
-  sats: number;
+  sats: Amount;
   /**
    * The rate the fee was priced at, whole sats per virtual byte, on a rated
    * review's fee line; drawn beside the fee as `rateText` says it.
    */
   rate?: number;
+  /**
+   * The sats of the wallet's own bitcoin that a payment in units takes along
+   * for good, on its fee line: they come on top as the fee does, and are drawn
+   * beside it.
+   */
+  along?: number;
   /** What a screen reader calls the line, as the engine and old screen did. */
   label: string;
   /** How its amount is read out. */
   value: string;
 }
+
+/** What a review pays: sats, or units of the asset it is paid with. */
+export const paysIn = ({ unit, units, amountSats }: SendReview): Amount =>
+  unit ? { unit, units: units ?? null } : amountSats;
 
 export function isPayAllReview(review: SendReview): review is SendReview & {
   minRecipientSats: number;
@@ -196,11 +213,41 @@ export function feeRange(
 export const REQUOTE_BEAT_MS = 160;
 
 /**
+ * The sum of a payment in units. The bitcoin that goes along stands on the
+ * fee's line and not in the total, since two units have no sum.
+ */
+function unitsFigures(review: SendReview, unit: AssetUnit): ReviewFigure[] {
+  const { feeUnits, totalUnits, carrierSats: along } = review;
+  const fee = { unit, units: feeUnits ?? null };
+  const total = { unit, units: totalUnits ?? null };
+  return [
+    {
+      key: 'fee',
+      signs: '+ ≤',
+      sats: fee,
+      ...(along ? { along } : {}),
+      label: review.feeLabel || copy.send.fee,
+      value: along
+        ? copy.send.feeAndBitcoin(fee, along)
+        : copy.amount.spoken(fee),
+    },
+    {
+      key: 'total',
+      signs: '=',
+      sats: total,
+      label: copy.send.totalWithFee,
+      value: copy.amount.spoken(total),
+    },
+  ];
+}
+
+/**
  * What a payment will cost, as the review lays it out (REDESIGN.md 6,
  * Send): `+ ≤` the most the fee can be, `≈` what the route priced should
  * cost when there is an estimate, and `=` the most it all comes to.
  */
 export function reviewFigures(review: SendReview): ReviewFigure[] {
+  if (review.unit) return unitsFigures(review, review.unit);
   if (isPayAllReview(review))
     return [
       {
@@ -273,6 +320,7 @@ export function reviewWords(review: SendReview): string {
   const rest = figures.filter(figure => figure.key !== 'total');
   return [...total, ...rest]
     .map(figure => `${figure.label} ${figure.value}`)
+    .concat(review.unit ? copy.send.recipientGets(review.amountSats) : [])
     .concat(review.warnings)
     .map(sentence)
     .join(' ');
@@ -442,6 +490,8 @@ const UNCERTAIN = new Set([
   'RESULT_UNCERTAIN',
   'UNCERTAIN',
   'ALREADY_SUBMITTED',
+  // What the asset module says of an invoice that was paid, or may have been.
+  'ALREADY_PAID',
 ]);
 
 export const errorCode = (error: unknown): string => {
@@ -457,7 +507,7 @@ export const isUncertain = (error: unknown) => UNCERTAIN.has(errorCode(error));
  * payment for it is already out: that request is held.
  */
 export const alreadySubmitted = (error: unknown) =>
-  errorCode(error) === 'ALREADY_SUBMITTED';
+  ['ALREADY_SUBMITTED', 'ALREADY_PAID'].includes(errorCode(error));
 
 /** A failure of `code` with the engine's `message`, drawn as the rest say. */
 function failureOf(
@@ -478,6 +528,39 @@ function failureOf(
   };
 }
 
+/** The parser's codes for a request that is whole, and is no invoice. */
+const OTHER_WAYS = new Set([
+  'LNURL_UNSUPPORTED',
+  'LIGHTNING_ADDRESS_UNSUPPORTED',
+  'SILENT_PAYMENT_UNSUPPORTED',
+  'BOLT12_REQUEST_UNSUPPORTED',
+]);
+
+/**
+ * Why a wallet that holds an asset cannot pay what `request` asks for, in
+ * wallet-core's words, or null. It pays Lightning invoices only, bare or in a
+ * link, and wallet-core refuses all else by its text alone. This is the same
+ * rule, so nobody keys an amount for an address, and no pubky is looked up.
+ */
+function noInvoice(
+  request: string,
+  payment: ParsedPayment | null,
+): string | null {
+  const asked =
+    payment?.kind === 'onchain' ? payment.lightning ?? payment : payment;
+  const otherWay =
+    asked?.kind === 'onchain' ||
+    asked?.kind === 'bolt12' ||
+    (asked?.kind === 'invalid' && OTHER_WAYS.has(asked.code)) ||
+    pubkyOf(request) !== null;
+  if (!otherWay) return null;
+  // A link can have an invoice in it that the parser leaves out.
+  const leftOut =
+    payment?.kind === 'onchain' &&
+    payment.warnings.some(({ code }) => code === 'LN_PAYLOAD_UNPARSEABLE');
+  return assetMessage(`PAYMENT_UNSUPPORTED${leftOut ? ' link' : ''}`);
+}
+
 /**
  * Why a request cannot be paid, read as it is entered (pasted, scanned,
  * brought by a link, or typed and left) by the parser the engine reads it
@@ -485,10 +568,21 @@ function failureOf(
  * never takes the accepted look: it stays in the well with a cross
  * (REDESIGN.md 6, Engine errors). When the wallet's network is known, it
  * also rejects requests for a different network at entry. A pubky
- * is not refused: it is taken, and looked up (`lookupFailure`).
+ * is not refused: it is taken, and looked up (`lookupFailure`). A wallet that
+ * holds an asset (`inAsset`) refuses all but invoices (`noInvoice`).
  */
-export function requestRefusal(request: string, network?: string): Failure | null {
+export function requestRefusal(
+  request: string,
+  network?: string,
+  inAsset = false,
+): Failure | null {
   const payment = parsed(request, network);
+  const why = inAsset ? noInvoice(request, payment) : null;
+  if (why) {
+    return failureOf('PAYMENT_UNSUPPORTED', why, 'request', 'radish', [
+      'cross',
+    ]);
+  }
   if (payment?.kind !== 'invalid' || pubkyOf(request)) return null;
   return failureOf(payment.code, payment.message, 'request', 'radish', [
     'cross',
@@ -547,14 +641,35 @@ export function reviewWaiting(
  * amount has one. Home draws the circle that lands on the review in this
  * look (`launchLook` in stage/layout), so the two agree.
  */
-export function reviewOpensLive(request: string, network?: string): boolean {
+export function reviewOpensLive(
+  request: string,
+  network?: string,
+  inAsset = false,
+): boolean {
   return (
     reviewWaiting(
       request,
-      requestRefusal(request, network) !== null,
+      requestRefusal(request, network, inAsset) !== null,
       fixedAmount(request, network) ?? 0,
     ) === null
   );
+}
+
+/** Codes for an invoice that a wallet with an asset cannot pay. */
+const UNITS_REQUEST_REFUSED = new Set([
+  'PAYMENT_UNSUPPORTED',
+  'BAD_INVOICE',
+  'OWN_INVOICE',
+]);
+/** Codes for an amount it cannot price, which an invoice may have named. */
+const UNITS_AMOUNT_REFUSED = new Set(['RATE_TOO_COARSE', 'PRIMARY_LIMIT']);
+
+/** How an amount of an asset stands as it is refused. */
+export interface UnitsAsked {
+  /** The invoice names its amount, so no other can be keyed. */
+  named: boolean;
+  /** Without a fee the wallet could send it. */
+  fits: boolean;
 }
 
 export function sendFailure(
@@ -565,6 +680,8 @@ export function sendFailure(
     balance?: Balance;
     hold?: FundingHold;
     addressMax?: boolean;
+    /** Set in a wallet that holds an asset, whose refusals are its own. */
+    units?: UnitsAsked;
   },
 ): Failure {
   const code = errorCode(error);
@@ -589,6 +706,23 @@ export function sendFailure(
     );
   if (REFUSED.has(code) || REFUSED_FAMILY.test(code)) {
     return failure('request', 'radish', ['cross']);
+  }
+  const { units } = context;
+  if (units) {
+    const amount = UNITS_AMOUNT_REFUSED.has(code);
+    if (UNITS_REQUEST_REFUSED.has(code) || (amount && units.named))
+      return failure('request', 'radish', ['cross']);
+    if (amount) return failure('amount', 'radish', ['bang']);
+    if (code === 'INSUFFICIENT_OUTBOUND') {
+      const said = failure('amount', 'radish', ['bang']);
+      return units.fits
+        ? { ...said, message: `${said.message} ${copy.send.feeOnTop}` }
+        : said;
+    }
+    if (code === 'PEER_UNREACHABLE')
+      return failure('control', 'honey', ['unplug']);
+    if (code === 'QUOTE_CHANGED')
+      return failure('control', 'honey', ['refresh']);
   }
   if (code === 'INSUFFICIENT_FUNDS') {
     // Honey and a clock say waiting will help, so only while money on its

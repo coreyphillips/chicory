@@ -13,15 +13,17 @@ import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { HostInstance } from 'react-native';
 import Reanimated, { useSharedValue } from 'react-native-reanimated';
 import Clipboard from '@react-native-clipboard/clipboard';
-import { parseSats } from '@beignet/wallet-core';
+import { assetMessage, parseSats } from '@beignet/wallet-core';
 import type {
   Activity,
+  AssetUnit,
   MaxQuote,
   SendInput,
   SendResult,
   SendReview,
   WalletSnapshot,
 } from '@beignet/wallet-core';
+import { costOf, isAsset, isLess } from '../amount';
 import { Scanner } from '../components/Scanner';
 import { Chip } from '../components/ui';
 import { copy } from '../design/copy';
@@ -45,9 +47,10 @@ import {
 import { announceSafety } from '../motion/speech';
 import { durations, overlap } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
+import { feeOf } from '../scenes/detail/model';
 import { useAppActive } from '../scenes/home/useAppActive';
 import { AmountReadout } from '../scenes/keypad/AmountReadout';
-import { digitsOnly, grouped } from '../scenes/keypad/keys';
+import { grouped, keyedText, unitsOf } from '../scenes/keypad/keys';
 import type { AmountTone } from '../scenes/keypad/keys';
 import { Amount } from '../scenes/send/Amount';
 import {
@@ -87,6 +90,7 @@ import {
   isPayAllReview,
   isRatedReview,
   lookupFailure,
+  paysIn,
   previewReview,
   rateRefusal,
   resultVisual,
@@ -188,7 +192,7 @@ type Followed =
        */
       paid?: Pick<
         Activity,
-        'amountSats' | 'feeSats' | 'feeKnown' | 'feeEstimated'
+        'amountSats' | 'feeSats' | 'feeKnown' | 'feeEstimated' | 'asset'
       >;
     };
 
@@ -297,6 +301,12 @@ function quoteExpired(): () => void {
  * been seen to complete, or to go out on chain, where the history follows
  * it (`confirming` in scenes/send/model), and `onDetail` opens the payment
  * a held request is waiting on.
+ *
+ * In a wallet that holds an `asset` the same steps pay a Lightning invoice with
+ * it: the amount is keyed in its units, or locked in the sats that the invoice
+ * names, and the review, the result and the held ring are in units. Nothing
+ * else is taken, no amount in sats is ever handed over, and only a tap asks for
+ * a price.
  */
 export function SendScreen({
   client,
@@ -324,6 +334,8 @@ export function SendScreen({
   network = 'mainnet',
   leaving = false,
   single = false,
+  asset = null,
+  sendableUnits = null,
   ref,
 }: {
   client: WalletAdapter;
@@ -388,8 +400,16 @@ export function SendScreen({
    * review is asked for at once. The review still waits for the hold.
    */
   single?: boolean;
+  /** The asset that the wallet holds and pays with, in place of bitcoin. */
+  asset?: AssetUnit | null;
+  /**
+   * The most of it that can be sent, with no fee taken off, or null while it is
+   * not known.
+   */
+  sendableUnits?: string | null;
   ref?: Ref<SendHandle>;
 }) {
+  const inAsset = asset !== null;
   const live = usePaneActive();
   const foreground = useAppActive();
   const launchLanding = useLaunchLanding();
@@ -424,7 +444,8 @@ export function SendScreen({
   // and one the parser refuses stays in the well with its cross, so it never
   // takes the accepted look first.
   const [collapsed, setCollapsed] = useState(
-    () => initialRequest !== '' && !requestRefusal(initialRequest, network),
+    () =>
+      initialRequest !== '' && !requestRefusal(initialRequest, network, inAsset),
   );
   // Without the overlay, the camera is a view inside this screen, so a typed
   // request or amount survives a scan that is cancelled or replaces it.
@@ -475,6 +496,9 @@ export function SendScreen({
   const [rail, setRail] = useState<GlyphName>('bolt');
   // What the history has since shown of a result broadcasting on chain.
   const [followed, setFollowed] = useState<Followed | null>(null);
+  // The last payment in units that was held here, for its held ring to show
+  // until the history does.
+  const [out, setOut] = useState<SendReview | null>(null);
   // When the result showing came, for how long it is followed.
   const shownAt = useRef(0);
   // When the payment showing went out, which the history is read against.
@@ -502,7 +526,7 @@ export function SendScreen({
   const askAgain = useRef<ReturnType<typeof setTimeout> | null>(null);
   const composeBusy = busy || queued || parked;
   const [failure, setFailure] = useState<Failure | null>(() =>
-    requestRefusal(initialRequest, network),
+    requestRefusal(initialRequest, network, inAsset),
   );
   // Each refusal of the amount shakes it, the same one again included.
   const [amountShakes, setAmountShakes] = useState(0);
@@ -547,6 +571,21 @@ export function SendScreen({
     () => fixedAmount(request, network),
     [request, network],
   );
+  // What is keyed is in the asset, unless the request has named its sats.
+  const keyedIn = fixedSats === null ? asset : null;
+  const units = keyedIn && unitsOf(amount, keyedIn);
+  /** Whether `some` of the asset is more than is known to be there to send. */
+  const isTooMuch = (some: string | null | undefined) =>
+    !!asset &&
+    isLess(
+      { unit: asset, units: sendableUnits },
+      { unit: asset, units: some ?? null },
+    );
+  // As of the last render, for a review that comes a minute later.
+  const tooMuch = useRef(isTooMuch);
+  useLayoutEffect(() => {
+    tooMuch.current = isTooMuch;
+  });
   // A request is checked once it is taken, as a chip, rather than letter by
   // letter as it is typed; prepare checks again, so one reviewed straight
   // from the well is held all the same. Read afresh on every render, and
@@ -576,6 +615,7 @@ export function SendScreen({
   // Whether a review has anything to go back and change.
   const editable = !single || fixedSats === null;
   const canChooseMax =
+    !asset &&
     collapsed &&
     fixedSats === null &&
     !disabled &&
@@ -905,6 +945,10 @@ export function SendScreen({
       askNow.current();
     }
   }, [availableSats, amount, failure, fixedSats, parked]);
+  // An amount refused for being more than there is may fit once there is more.
+  useEffect(() => {
+    setFailure(last => (last?.code === 'INSUFFICIENT_OUTBOUND' ? null : last));
+  }, [sendableUnits]);
   useLayoutEffect(() => {
     const armed = autoFor.current;
     if (armed === null || !review || spent) return;
@@ -1240,7 +1284,10 @@ export function SendScreen({
     unpark();
     letAutoGo();
     dropLookup();
-    const eligibleSource = !client.controllerScope && autoPaySource(scanSource, autoPayNow());
+    const eligibleSource =
+      !asset &&
+      !client.controllerScope &&
+      autoPaySource(scanSource, autoPayNow());
     if (eligibleSource && autoPayCandidate(code)) {
       autoFor.current = {
         request: code,
@@ -1255,7 +1302,7 @@ export function SendScreen({
     dropQuote();
     changeRequest(code);
     setScanning(false);
-    const refused = requestRefusal(code, network);
+    const refused = requestRefusal(code, network, inAsset);
     if (refused) {
       refuse(refused);
       return false;
@@ -1361,7 +1408,7 @@ export function SendScreen({
     // refusal stands until the request changes.
     const again = key !== null && failure?.code === 'PUBKY_LOOKUP_FAILED';
     if (failure?.target === 'request' && !again) return;
-    const refused = requestRefusal(request, network);
+    const refused = requestRefusal(request, network, inAsset);
     if (refused) {
       refuse(refused);
       return;
@@ -1426,6 +1473,12 @@ export function SendScreen({
         balance,
         hold,
         addressMax: forAddressMax,
+        units: asset
+          ? {
+              named: fixedSats !== null,
+              fits: !!units && sendableUnits !== null && !isTooMuch(units),
+            }
+          : undefined,
       }),
       landing,
     );
@@ -1496,13 +1549,20 @@ export function SendScreen({
   /**
    * What the engine is asked to price: the request, an amount or max, and
    * the rate chosen for it, if one is. Left out when none is, the engine
-   * prices at its own normal.
+   * prices at its own normal. In an asset it is the request, and the units
+   * keyed for one that names no amount.
    */
   function sendInput(
     rate: number | null = feeRate,
     max = latestDraft.current.maxFor === payment,
   ): SendInput {
     const digits = latestDraft.current.amount;
+    if (asset) {
+      return {
+        request: request.trim(),
+        ...(keyedIn ? { amountUnits: unitsOf(digits, keyedIn) } : {}),
+      };
+    }
     return {
       request: request.trim(),
       ...(max
@@ -1812,6 +1872,11 @@ export function SendScreen({
         }
       }
       if (!current()) return;
+      // The wallet refuses these itself. Should it not, no hold is offered.
+      if (tooMuch.current(next.totalUnits)) {
+        const code = 'INSUFFICIENT_OUTBOUND';
+        throw Object.assign(new Error(assetMessage(code)), { code });
+      }
       unpark();
       adopt(next);
     } catch (e) {
@@ -1885,6 +1950,7 @@ export function SendScreen({
     }
     const paying = request;
     const quote = review;
+    if (quote.unit) setOut(quote);
     // The request is held before the payment goes out, and nothing the
     // history shows lets it go until this call answers, so however Send is
     // left from here, and however the request comes back, it is never paid
@@ -1921,6 +1987,7 @@ export function SendScreen({
           amountSats: quote.amountSats,
           feeSats: quote.feeSats,
           feeEstimated: true,
+          asset: costOf(quote),
           message: errorMessage(e),
         };
       } else {
@@ -1967,12 +2034,13 @@ export function SendScreen({
           status: 'failed',
           amountSats: quote.amountSats,
           feeSats: 0,
+          asset: costOf(quote),
           message: errorMessage(refusal),
         },
       );
     } else if (outcome) {
       show(outcome);
-    } else if (code === 'QUOTE_EXPIRED') {
+    } else if (code === 'QUOTE_EXPIRED' || code === 'QUOTE_CHANGED') {
       // The engine refused the quote, so nothing went out on it.
       setSpent(false);
       setExpired(true);
@@ -2131,6 +2199,9 @@ export function SendScreen({
     const paid = (!followed?.broadcast && followed?.paid) || result;
     const failed = status === 'failed';
     const uncertain = status === 'uncertain';
+    const fee = feeOf(paid);
+    // A payment in units names the most its fee can be until it is through.
+    const reviewed = paid.asset ? status !== 'completed' : paid.feeEstimated;
     // The engine's answer said a payment the history then showed failed or
     // unknown was submitted, which it no longer speaks for.
     const message =
@@ -2171,7 +2242,7 @@ export function SendScreen({
           />
           <Reanimated.View entering={landing(0)}>
             <Amount
-              sats={paid.amountSats}
+              sats={paid.asset ?? paid.amountSats}
               unit={unit}
               symbol={symbol}
               masked={masked}
@@ -2182,28 +2253,34 @@ export function SendScreen({
             entering={landing(1)}
             accessible
             accessibilityLabel={
-              paid.feeEstimated ? copy.send.reviewedFee : copy.send.feePaid
+              reviewed ? copy.send.reviewedFee : copy.send.feePaid
             }
             accessibilityValue={{
               text:
-                paid.feeKnown === false
+                fee === null
                   ? copy.send.feeUnavailable
-                  : copy.amount.spoken(paid.feeSats),
+                  : masked && isAsset(fee)
+                  ? copy.amount.hidden
+                  : copy.amount.spoken(fee),
             }}
             style={styles.fee}
           >
             <Glyph name={rail} size={16} color={palette.steam} />
             <Text style={styles.feeText} maxFontSizeMultiplier={LINE_SCALE}>
-              {paid.feeEstimated ? '+ ≈' : '+'}
+              {reviewed ? '+ ≈' : '+'}
             </Text>
-            {paid.feeKnown === false ? (
+            {fee === null ? (
               <Glyph name="question" size={16} color={palette.steam} />
             ) : (
-              <Text style={styles.feeText} maxFontSizeMultiplier={LINE_SCALE}>
+              <Text
+                style={styles.feeText}
+                maxFontSizeMultiplier={LINE_SCALE}
+                {...(isAsset(fee) && fitted)}
+              >
                 {masked
                   ? MASK
                   : inlineAmount(
-                      paid.feeSats,
+                      fee,
                       unit,
                       symbol,
                       typography.line.fontSize,
@@ -2249,8 +2326,14 @@ export function SendScreen({
     );
   } else if (held) {
     const heldItem = held.item;
-    // A payment this screen sent shows what it sent, amount typed or not.
-    const shown = heldItem?.amountSats ?? fixedSats ?? (Number(amount) || null);
+    // Until the history shows the payment: what this screen sent, in units, or
+    // what the request names or was keyed for it.
+    const sent = out && paymentHashOf(request) === out.paymentHash && costOf(out);
+    const shown =
+      heldItem?.asset ??
+      heldItem?.amountSats ??
+      (sent || fixedSats) ??
+      (keyedIn ? units && { unit: keyedIn, units } : Number(amount) || null);
     const ring = heldVisual(held.status, resolved);
     const paid = held.status === 'completed';
     // Paid for good, or seen to complete here for a request that may be
@@ -2319,10 +2402,9 @@ export function SendScreen({
             <Amount
               ref={summary}
               sats={
-                isPayAllReview(shown)
-                  ? shown.minRecipientSats
-                  : shown.amountSats
+                isPayAllReview(shown) ? shown.minRecipientSats : paysIn(shown)
               }
+              gets={shown.unit ? shown.amountSats : undefined}
               minimum={isPayAllReview(shown)}
               hint={
                 review.max ? copy.send.maxKept(review.keptSats ?? 0) : undefined
@@ -2390,7 +2472,7 @@ export function SendScreen({
               accessibilityLabel={
                 shown.max
                   ? copy.send.sendMax
-                  : copy.send.sendSats(shown.amountSats)
+                  : copy.send.sendSats(paysIn(shown))
               }
               summary={[
                 route ? pubkyWords(route.pubky, route.options[route.at]) : null,
@@ -2434,13 +2516,23 @@ export function SendScreen({
       (opening ||
         (primaryExpected &&
           (!primaryConnected || channelsWaiting(balance, hold))));
+    const over = isTooMuch(units);
     const tone: AmountTone = maxSelected
       ? 'plain'
       : amountFailure
       ? failureTone(amountFailure)
+      : over
+      ? 'over-total'
       : settling
       ? 'plain'
       : amountTone(shownSats, balance, hold);
+    // Why an amount of an asset cannot be sent, before a price is asked for or
+    // after one was: the review then waits for another amount, since asking
+    // again would only cost another price.
+    const refusedUnits =
+      asset &&
+      (amountFailure?.message ??
+        (over ? assetMessage('INSUFFICIENT_OUTBOUND') : null));
     // What the review waits for, if anything: a request, one that can be
     // paid, and an amount. Until then it is drawn and told as disabled.
     const waiting = looking
@@ -2453,11 +2545,15 @@ export function SendScreen({
           request,
           failure?.target === 'request',
           Number(shownAmount) || 0,
-        );
+        ) ?? refusedUnits;
     const hint = [
       fixedSats === null ? null : copy.amount.fixed,
-      amountWords(tone, Number(shownAmount) || 0, balance, hold),
-      amountFailure?.message,
+      ...(asset
+        ? [refusedUnits]
+        : [
+            amountWords(tone, Number(shownAmount) || 0, balance, hold),
+            amountFailure?.message,
+          ]),
     ]
       .filter(Boolean)
       .join(' ');
@@ -2465,12 +2561,13 @@ export function SendScreen({
       <>
         <AmountReadout
           ref={readout}
-          accessibilityLabel={copy.amount.field}
-          value={grouped(shownAmount)}
+          accessibilityLabel={copy.amount.fieldIn(keyedIn)}
+          asset={keyedIn}
+          value={grouped(shownAmount, keyedIn)}
           onChangeText={
             live
               ? text => {
-                  changeAmount(digitsOnly(text));
+                  changeAmount(keyedText(text, keyedIn));
                   if (amountFailure) setFailure(null);
                 }
               : undefined
@@ -2650,3 +2747,14 @@ const styles = StyleSheet.create({
   unseen: { opacity: 0 },
   feeText: { ...typography.line, color: palette.steam },
 });
+
+/**
+ * How a fee in units is set, which can be too long for its row. It goes smaller
+ * then: a number that is broken in two reads as another one.
+ */
+const fitted = {
+  style: [styles.feeText, { flexShrink: 1 }],
+  numberOfLines: 1,
+  adjustsFontSizeToFit: true,
+  minimumFontScale: 0.5,
+};

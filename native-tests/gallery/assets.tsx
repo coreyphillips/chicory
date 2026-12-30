@@ -1,12 +1,12 @@
 /**
  * A wallet in an asset, and one that switches between units (REDESIGN.md 5 and
  * 6). First the screens as the app's own stage draws them, over the shared
- * fixtures, with Receive in units, and all that makes a switch from Settings on a
- * phone that is paired with such a wallet. Then the parts at their extremes, over
- * what wallet-core's demo
- * client holds of an asset: the balance over its split, the keypad that enters
- * an amount, and Activity's rows, one of them a switch from bitcoin, each put
- * together here as its screen puts it together.
+ * fixtures, with Send and Receive in units, and all that makes a switch from
+ * Settings on a phone that is paired with such a wallet. Then the parts at their
+ * extremes, over what wallet-core's demo client holds of an asset: the balance
+ * over its split, the keypad that enters an amount, and Activity's rows, one of
+ * them a switch from bitcoin, each put together here as its screen puts it
+ * together.
  */
 import React, { useEffect, useState } from 'react';
 import type { ComponentProps, ReactElement } from 'react';
@@ -21,6 +21,8 @@ import type {
   AssetUnit,
   Conversion,
   ReceiveQuote,
+  SendResult,
+  SendReview,
   WalletSnapshot,
 } from '@beignet/wallet-core';
 import type { Amount, AssetAmount } from '../../src/amount';
@@ -36,6 +38,7 @@ import { HOME } from '../../src/stage/layout';
 import { space } from '../../src/theme';
 import {
   activityOf,
+  assetBalanceOf,
   assetUnitOf,
   conversionOf,
   inAssetOf,
@@ -45,10 +48,13 @@ import {
   unitsQuoteOf,
   unitsReceiptOf,
   unitsRequestOf,
+  unitsReviewOf,
+  unitsSentOf,
 } from '../../test-support/fixtures';
+import { invoiceOf } from '../../test-support/invoice';
 import { Paired, priceOf } from '../../test-support/paired';
 import type { PairedUmbrel } from '../../test-support/paired';
-import { MAINNET, onMainnet, present } from './fakes';
+import { ADDRESS, MAINNET, never, onMainnet, present } from './fakes';
 import { changing, glyph, touched } from './glyphs';
 import { press } from './shots';
 import type { Shot, Step } from './shots';
@@ -207,10 +213,21 @@ const screens: Shot[] = [
   detail('detail of a switch that was not made', ROWS.not),
   screen('settings, what a wallet in an asset holds', holding(), row),
   screen('settings, what cannot be done while the primary is away', away, row),
+  screen(
+    'settings, no bitcoin left for a payment to take along',
+    () =>
+      present(
+        shutFor('CHANNEL_BITCOIN_SHORT', {
+          wallet: MAINNET,
+          assets: { assetBalance: assetBalanceOf({ sendablePayments: 0 }) },
+        }),
+      ),
+    row,
+  ),
   screen('settings, a switch', switching('confirming'), row),
   screen('settings, a switch that waits', switching('stuck'), row),
   // The stage leads whoever asks to pay to the row that says why not.
-  screen('settings, in place of a payment', holding(), () => ({
+  screen('settings, in place of a payment', away, () => ({
     open: [open.send()],
   })),
   screen('settings, an asset wallet that is to be emptied', holding(), () => ({
@@ -257,6 +274,14 @@ const unpriced = (code: string) => () => ({
     throw refusal(code);
   },
 });
+/** The most units there can be, of an asset with a long name. */
+const LONGEST = { unit: LONG_EIGHT, units: MOST };
+const longest = () =>
+  holding({
+    unit: LONG_EIGHT,
+    assetSend: { maxUnits: MOST },
+    assetReceive: { maxUnits: MOST },
+  });
 const receives: Shot[] = [
   receiving('an amount required'),
   receiving('an amount', keyed('12.5')),
@@ -285,9 +310,8 @@ const receives: Shot[] = [
       receiving(`${name}, hidden`, [hideBalance, ...toRequest], came),
     ];
   }),
-  ...(['a price', 'the request', 'received'] as const).map(name => {
-    const most = { unit: LONG_EIGHT, units: MOST };
-    return receiving(
+  ...(['a price', 'the request', 'received'] as const).map(name =>
+    receiving(
       `${name}, the longest amount and a long ticker`,
       [
         ...keyed('1'),
@@ -295,15 +319,117 @@ const receives: Shot[] = [
         ...(name === 'a price' ? [] : [press(copy.receive.create)]),
       ],
       () => ({
-        ...priced({ ...most, openingFeeUnits: MOST, netUnits: MOST })(),
-        receive: async () => present(unitsRequestOf(most)),
+        ...priced({ ...LONGEST, openingFeeUnits: MOST, netUnits: MOST })(),
+        receive: async () => present(unitsRequestOf(LONGEST)),
         ...(name === 'received'
-          ? { getReceiveStatus: async () => unitsReceiptOf('completed', most) }
+          ? {
+              getReceiveStatus: async () =>
+                unitsReceiptOf('completed', LONGEST),
+            }
           : {}),
       }),
-      holding({ unit: LONG_EIGHT, assetReceive: { maxUnits: MOST } }),
-    );
-  }),
+      longest(),
+    ),
+  ),
+];
+
+// Send in the asset.
+
+/** An invoice for 5,012 sats, and one for as much as its payer likes. */
+const NAMED = invoiceOf({ sats: 5_012, network: 'mainnet' });
+const OPEN = invoiceOf({ seed: 1, network: 'mainnet' });
+const review = press(copy.send.review);
+const hold =
+  (amount: Amount = of('1250', USDT)): Step =>
+  drive =>
+    drive.activate(copy.send.sendSats(amount));
+
+/** Send with `request` in it, over a wallet that answers as `client` has it. */
+const sending = (
+  name: string,
+  request: string,
+  steps: Step[] = [],
+  client: () => Partial<WalletAdapter> = () => ({}),
+  read = holding(),
+) =>
+  screen(`send in an asset, ${name}`, read, () => ({
+    open: [open.send(request)],
+    steps,
+    client: { prepareSend: async () => present(unitsReviewOf()), ...client() },
+  }));
+const reviewed = (over: Partial<SendReview>) => () => ({
+  prepareSend: async () => present(unitsReviewOf(over)),
+});
+const unreviewed = (code: string) => () => ({
+  prepareSend: async () => {
+    throw refusal(code);
+  },
+});
+const ended = (status: SendResult['status']) => () => ({
+  send: async () => unitsSentOf(status),
+});
+const sends: Shot[] = [
+  sending('a request it cannot pay', ADDRESS),
+  sending('an amount the invoice names', NAMED),
+  sending('an amount required', OPEN),
+  sending('an amount', OPEN, keyed('12.5')),
+  sending('more than there is', OPEN, keyed('1700.01')),
+  sending(
+    'an amount its fee does not fit on',
+    OPEN,
+    [...keyed('1700'), review],
+    unreviewed('INSUFFICIENT_OUTBOUND'),
+  ),
+  sending(
+    'an invoice for too much',
+    NAMED,
+    [review],
+    unreviewed('INSUFFICIENT_OUTBOUND'),
+  ),
+  sending(
+    'an invoice the primary does not pay',
+    NAMED,
+    [review],
+    unreviewed('PRIMARY_LIMIT'),
+  ),
+  sending('the primary away', NAMED, [review], unreviewed('PEER_UNREACHABLE')),
+  sending('no price', NAMED, [review], unreviewed('PEER_GAVE_NO_PRICE')),
+  sending('a review', NAMED, [review]),
+  sending(
+    'a review whose price has run out',
+    NAMED,
+    [review],
+    reviewed({ expiresAt: 1 }),
+  ),
+  sending('on its way', NAMED, [review, hold()], () => ({ send: never })),
+  sending('sent', NAMED, [review, hold()], ended('completed')),
+  sending(
+    'sent, hidden',
+    NAMED,
+    [hideBalance, review, hold()],
+    ended('completed'),
+  ),
+  sending('not sent', NAMED, [review, hold()], ended('failed')),
+  sending('its end not known', NAMED, [review, hold()], ended('uncertain')),
+  sending(
+    'its end not known, hidden',
+    NAMED,
+    [hideBalance, review, hold()],
+    ended('uncertain'),
+  ),
+  ...(['a review', 'sent'] as const).map(name =>
+    sending(
+      `${name}, the longest amount and a long ticker`,
+      NAMED,
+      name === 'sent' ? [review, hold(LONGEST)] : [review],
+      () => ({
+        ...reviewed({ ...LONGEST, feeUnits: MOST, totalUnits: MOST })(),
+        send: async () =>
+          unitsSentOf('completed', { asset: { ...LONGEST, feeUnits: MOST } }),
+      }),
+      longest(),
+    ),
+  ),
 ];
 
 // The switch, on a phone that is paired with the wallet.
@@ -656,6 +782,7 @@ const activities: Shot[] = [
 export const ASSETS: Shot[] = [
   ...screens,
   ...receives,
+  ...sends,
   ...switches,
   ...wallets,
   ...keypads,

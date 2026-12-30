@@ -240,8 +240,8 @@ export function HomeScreen({
   const pull = progress?.pull;
   const armed = useSharedValue(false);
   const pop = useSharedValue(1);
-  const sendClosed = closedBy(snapshot, 'send', hidden);
-  const receiveClosed = closedBy(snapshot, 'receive', hidden);
+  const sendClosed = closedBy(snapshot, 'send');
+  const receiveClosed = closedBy(snapshot, 'receive');
   // The stale gate, or a wallet that is closed for what a circle opens, shrinks
   // that circle.
   const sendGate = useGate(gated || sendClosed !== null);

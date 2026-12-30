@@ -7,9 +7,10 @@ import { Odometer } from '../../glyphs/Odometer';
 import { space, type as typography } from '../../theme';
 
 /**
- * What a quote or a request for an asset asks for (REDESIGN.md 6, Receive):
- * its units, and under them in steam the sats that the invoice asks its payer
- * for, which are the price. A screen reader hears both from what it stands in.
+ * What a quote or a request for an asset asks for (REDESIGN.md 6, Receive), or
+ * what one in it pays (Send): its units, and under them in steam the sats that
+ * the invoice asks its payer for, which are the price. A screen reader hears
+ * both from what it stands in.
  */
 export function AskedUnits({
   amount,

@@ -104,50 +104,47 @@ describe('whether it can pay and be paid', () => {
     }
   });
 
-  test('one that holds an asset receives, and cannot send yet, which names it', () => {
-    const says = (unit: WalletSnapshot['unit'], masked?: boolean) =>
-      closedBy(inAssetOf({ assets: { unit } }), 'send', masked);
-    expect(says(usdt)).toBe('This version of Chicory cannot send USDT yet.');
-    expect(says(assetUnitOf({ ticker: null }))).toBe(
-      `This version of Chicory cannot send asset ${usdt.shortId} yet.`,
-    );
-    expect(says(usdt, true)).toBe(
-      'This version of Chicory cannot send this asset yet.',
-    );
-    expect(closedBy(inAssetOf(), 'receive')).toBeNull();
-    expect(isShut(inAssetOf())).toBe(false);
+  test('one that holds an asset can, whichever it is', () => {
+    for (const unit of [usdt, assetUnitOf({ ticker: null, name: null })]) {
+      expect(why(inAssetOf({ assets: { unit } }))).toEqual([null, null]);
+      expect(isShut(inAssetOf({ assets: { unit } }))).toBe(false);
+    }
   });
 
-  test('it cannot receive for what the wallet says stops it, whatever its balance says', () => {
-    for (const reason of [
-      'PEER_UNREACHABLE',
-      'PEER_CHANNEL_BITCOIN_SHORT',
-      'NO_CHANNEL',
-      'CHANNEL_HELD',
-    ]) {
-      const shut = shutFor(reason);
-      expect(closedBy(shut, 'receive')).toBe(assetMessage(reason));
-      expect(closedBy(shut, 'send')).toMatch(/cannot send USDT yet/);
-      // It may pass, so what is open for it stays.
-      expect(isShut(shut)).toBe(false);
-    }
+  test.each([
+    ['PEER_UNREACHABLE', ['send', 'receive']],
+    ['NO_CHANNEL', ['send', 'receive']],
+    ['CHANNEL_HELD', ['send', 'receive']],
+    ['CHANNEL_BITCOIN_SHORT', ['send']],
+    ['PEER_CHANNEL_BITCOIN_SHORT', ['receive']],
+    ['INSUFFICIENT_OUTBOUND', ['send']],
+    ['INSUFFICIENT_INBOUND', ['receive']],
+  ])('%s stops %j and nothing else', (reason, ways) => {
+    const shut = shutFor(reason);
     // Nobody named an amount here, so none is too much.
-    expect(closedBy(shutFor('INSUFFICIENT_INBOUND'), 'receive')).toBe(
-      'This wallet cannot receive any more right now.',
+    const said = reason.startsWith('INSUFFICIENT')
+      ? `This wallet cannot ${ways[0]} any more right now.`
+      : assetMessage(reason);
+    expect(why(shut)).toEqual(
+      ['send', 'receive'].map(way => (ways.includes(way) ? said : null)),
     );
-    const poor = assetBalanceOf({ receivableUnits: '0', availableUnits: '0' });
-    expect(
-      closedBy(inAssetOf({ assets: { assetBalance: poor } }), 'receive'),
-    ).toBeNull();
+    // It may pass, so what is open for it stays.
+    expect(isShut(shut)).toBe(false);
+  });
+
+  test('what the wallet says stops it, whatever its balance says', () => {
+    const poor = assetBalanceOf({
+      receivableUnits: '0',
+      availableUnits: '0',
+      sendablePayments: 0,
+    });
+    expect(why(inAssetOf({ assets: { assetBalance: poor } }))).toEqual([
+      null,
+      null,
+    ]);
     // The last view of a wallet does not say, and its first read will.
-    expect(
-      closedBy(
-        inAssetOf({
-          assets: { assetSend: undefined, assetReceive: undefined },
-        }),
-        'receive',
-      ),
-    ).toBeNull();
+    const kept = { assetSend: undefined, assetReceive: undefined };
+    expect(why(inAssetOf({ assets: kept }))).toEqual([null, null]);
   });
 
   test('one of an asset nobody names can do neither, and says why', () => {
@@ -156,9 +153,11 @@ describe('whether it can pay and be paid', () => {
     expect(why(inAssetOf({ assets: nameless }))).toEqual([timeout, timeout]);
     expect(isShut(inAssetOf({ assets: nameless }))).toBe(true);
     const unread = assetMessage('INVALID_RESPONSE');
-    expect(
-      why(inAssetOf({ assets: { ...nameless, assetReceive: undefined } })),
-    ).toEqual([unread, unread]);
+    const kept = { assetSend: undefined, assetReceive: undefined };
+    expect(why(inAssetOf({ assets: { ...nameless, ...kept } }))).toEqual([
+      unread,
+      unread,
+    ]);
   });
 
   test('one that switches can do neither, whichever unit it still holds', () => {
