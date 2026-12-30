@@ -1,5 +1,5 @@
 import React from 'react';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, BackHandler } from 'react-native';
 import * as Keychain from 'react-native-keychain';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -539,6 +539,30 @@ describe('the price', () => {
     await press(page, SEE_USDT);
     expect(canHold(TO_USDT)).toBe(true);
     expect(times('quoteConversion')).toBe(1);
+  });
+
+  test('is left by Android’s back, one step at a time', async () => {
+    const steps: (() => boolean | null | undefined)[] = [];
+    jest
+      .spyOn(BackHandler, 'addEventListener')
+      .mockImplementation((_event, handler) => {
+        const step = () =>
+          handler({ type: 'hardwareBackPress', timeStamp: Date.now() });
+        steps.push(step);
+        return { remove: () => steps.splice(steps.indexOf(step), 1) } as never;
+      });
+    const back = async () => {
+      await act(async () => steps[steps.length - 1]());
+      await pass(SECOND);
+    };
+    const inSettings = () => !!find(page, 'Close');
+    await priced();
+    expect(canHold(TO_USDT)).toBe(true);
+    await back();
+    expect(canHold(TO_USDT)).toBe(false);
+    expect(inSettings()).toBe(true);
+    await back();
+    expect(inSettings()).toBe(false);
   });
 
   test('that has run out starts nothing, and is asked for again on a tap', async () => {
