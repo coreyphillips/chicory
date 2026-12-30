@@ -17,6 +17,7 @@ import { Glyph } from '../../design/glyphs';
 import type { GlyphName } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
+import { spokenValue } from '../../design/spoken';
 import type { BloomTone } from '../../glyphs/Bloom';
 import { Whisper } from '../../glyphs/Whisper';
 import { riseIn, sceneOut } from '../../motion/presets';
@@ -233,7 +234,7 @@ export function GlyphButton({
           accessibilityRole="button"
           accessibilityLabel={label}
           accessibilityHint={hint}
-          accessibilityValue={value ? { text: value } : undefined}
+          accessibilityValue={spokenValue(value)}
           accessibilityState={{ disabled: inactive, busy }}
           disabled={inactive}
           hitSlop={size < 48 ? HIT_SLOP : undefined}

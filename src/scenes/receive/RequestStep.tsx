@@ -15,6 +15,7 @@ import { Glyph, HISTORY_GLYPH } from '../../design/glyphs';
 import type { GlyphName } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
+import { spokenValue } from '../../design/spoken';
 import { ExpiryRing } from '../../glyphs/ExpiryRing';
 import { inlineAmount } from '../../glyphs/InlineAmount';
 import { QR_SETTLED, QrBloom } from '../../glyphs/QrBloom';
@@ -244,11 +245,7 @@ export function RequestStep({
                   ref={focus}
                   accessible
                   accessibilityLabel={status}
-                  accessibilityValue={
-                    scattered && trackingError
-                      ? { text: trackingError }
-                      : undefined
-                  }
+                  accessibilityValue={spokenValue(scattered && trackingError)}
                   pointerEvents="none"
                   style={styles.fill}
                 />
@@ -541,7 +538,7 @@ function About({
           accessible
           accessibilityRole="text"
           accessibilityLabel={how}
-          accessibilityValue={left ? { text: left } : undefined}
+          accessibilityValue={spokenValue(left)}
           style={styles.rails}
         >
           {rails.map(rail => (

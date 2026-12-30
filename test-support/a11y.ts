@@ -156,17 +156,13 @@ function walk(node: any, visit: (node: any) => void) {
   }
 }
 
-/**
- * The roles in one file that can be taken away while their element stays
- * drawn, as `line: text`.
- *
- * React sends a removed prop as null so native code resets it, but React
- * Native's iOS props (AccessibilityProps.cpp) read a null role as "keep the
- * one before". So an element whose role goes from `button` to `undefined`
- * stays a button to VoiceOver. A role that comes and goes is written with
- * `'none'` for its absence instead.
- */
-export function vanishingRoles(source: string): string[] {
+/** Where one file gives a prop that `vanishes` can take away, as `line: text`. */
+function vanishing(
+  source: string,
+  attributes: Set<string>,
+  properties: Set<string>,
+  vanishes: (expression: any) => boolean,
+): string[] {
   const parser = require('@babel/parser');
   const ast = parser.parse(source, {
     sourceType: 'module',
@@ -181,19 +177,63 @@ export function vanishingRoles(source: string): string[] {
   walk(ast.program, node => {
     if (
       node.type === 'JSXAttribute' &&
-      ROLE_ATTRIBUTES.has(node.name?.name) &&
+      attributes.has(node.name?.name) &&
       node.value?.type === 'JSXExpressionContainer' &&
-      mayVanish(node.value.expression)
+      vanishes(node.value.expression)
     ) {
       hit(node);
     }
     if (
       node.type === 'ObjectProperty' &&
-      (node.key?.name ?? node.key?.value) === 'accessibilityRole' &&
-      mayVanish(node.value)
+      properties.has(node.key?.name ?? node.key?.value) &&
+      vanishes(node.value)
     ) {
       hit(node);
     }
   });
   return hits;
+}
+
+/**
+ * The roles in one file that can be taken away while their element stays
+ * drawn, as `line: text`.
+ *
+ * React sends a removed prop as null so native code resets it, but React
+ * Native's iOS props (AccessibilityProps.cpp) read a null role as "keep the
+ * one before". So an element whose role goes from `button` to `undefined`
+ * stays a button to VoiceOver. A role that comes and goes is written with
+ * `'none'` for its absence instead.
+ */
+export function vanishingRoles(source: string): string[] {
+  return vanishing(
+    source,
+    ROLE_ATTRIBUTES,
+    new Set(['accessibilityRole']),
+    mayVanish,
+  );
+}
+
+/** The props whose words Android joins to a control's label. */
+const WORDS = new Set(['accessibilityValue', 'accessibilityState']);
+
+/** Whether a value or a state can go away, or a value lose its text alone. */
+function mayFallSilent(expression: any): boolean {
+  if (expression?.type !== 'ObjectExpression') return mayVanish(expression);
+  return expression.properties.some((property: any) =>
+    property.type === 'SpreadElement'
+      ? /^(Conditional|Logical)Expression$/.test(property.argument.type)
+      : property.key?.name === 'text' && mayVanish(property.value),
+  );
+}
+
+/**
+ * The values and states in one file that can be taken away while their
+ * element stays drawn, as `line: text`.
+ *
+ * React Native on Android (BaseViewManager.java) then keeps what it said of
+ * them before. Words that come and go are written with `spokenValue`, and a
+ * state with its `false` (src/design/spoken.ts).
+ */
+export function vanishingWords(source: string): string[] {
+  return vanishing(source, WORDS, WORDS, mayFallSilent);
 }

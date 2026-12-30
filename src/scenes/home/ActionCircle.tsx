@@ -15,6 +15,7 @@ import { Glyph, strokeFor } from '../../design/glyphs';
 import type { GlyphName } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
+import { spokenValue } from '../../design/spoken';
 import { Whisper } from '../../glyphs/Whisper';
 import { shake, springs } from '../../motion/tokens';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
@@ -224,7 +225,7 @@ export function ActionCircle({
         accessibilityLabel={label}
         accessibilityHint={closed ? copy.home.opensSettings : hint}
         accessibilityState={{ disabled: refuses }}
-        accessibilityValue={why ? { text: why } : undefined}
+        accessibilityValue={spokenValue(why)}
         onLayout={measure}
         onPress={onPress}
         onPressIn={onPressIn}

@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 import { LinkButton } from '../../components/ui';
 import { copy } from '../../design/copy';
+import { spokenValue } from '../../design/spoken';
 import { Bloom } from '../../glyphs/Bloom';
 import type { BloomEvent } from '../../glyphs/Bloom';
 import { Whisper } from '../../glyphs/Whisper';
@@ -147,9 +148,9 @@ export function Welcome({
             accessible
             accessibilityRole={opening ? 'progressbar' : 'image'}
             accessibilityLabel={copy.phase.tagline}
-            accessibilityValue={
-              opening ? { text: copy.phase.openingWallet } : undefined
-            }
+            accessibilityValue={spokenValue(
+              opening && copy.phase.openingWallet,
+            )}
             accessibilityState={{ busy: opening }}
           >
             <Bloom

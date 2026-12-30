@@ -48,6 +48,7 @@ import { GLYPHS, GLYPH_LENGTHS, Glyph, strokeFor } from '../../design/glyphs';
 import type { GlyphName } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
+import { spokenValue } from '../../design/spoken';
 import { useFocus } from '../../motion/focus';
 import { useLoop, wave } from '../../motion/loops';
 import { riseIn, smooth, stagger } from '../../motion/presets';
@@ -236,7 +237,7 @@ export function Working({
       accessible={labelled}
       accessibilityRole={labelled ? 'progressbar' : 'none'}
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={labelled ? { busy: true } : undefined}
+      accessibilityState={{ busy: labelled }}
       accessibilityElementsHidden={!labelled}
       importantForAccessibility={labelled ? 'yes' : 'no-hide-descendants'}
       style={[{ width: size, height: size }, spin]}
@@ -683,14 +684,8 @@ export function Row({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
-      accessibilityValue={detail ? { text: said ?? detail } : undefined}
-      accessibilityState={
-        inactive
-          ? { expanded, disabled: true, busy }
-          : expanded === undefined
-          ? undefined
-          : { expanded }
-      }
+      accessibilityValue={spokenValue(detail && (said ?? detail))}
+      accessibilityState={{ expanded, disabled: inactive, busy }}
       disabled={inactive || undefined}
       hitSlop={HIT_SLOP}
       onPress={
@@ -754,9 +749,11 @@ export function Line({
   return (
     <View
       ref={target}
-      accessible={whole || undefined}
-      accessibilityLabel={whole ? label : undefined}
-      accessibilityValue={whole ? { text: said ?? value } : undefined}
+      {...(whole && {
+        accessible: true,
+        accessibilityLabel: label,
+        accessibilityValue: { text: said ?? value },
+      })}
       style={styles.line}
     >
       <Text {...wholeWords(label)} style={styles.lineLabel}>

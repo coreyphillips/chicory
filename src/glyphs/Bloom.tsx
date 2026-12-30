@@ -950,9 +950,7 @@ export function Bloom({
       accessible={labelled}
       accessibilityRole={labelled ? 'image' : 'none'}
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={
-        labelled && mode === 'chase' ? { busy: true } : undefined
-      }
+      accessibilityState={{ busy: labelled && mode === 'chase' }}
       accessibilityElementsHidden={!labelled}
       importantForAccessibility={labelled ? 'yes' : 'no-hide-descendants'}
       style={{ width: size, height: size }}

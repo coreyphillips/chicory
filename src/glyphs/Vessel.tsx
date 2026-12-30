@@ -24,6 +24,7 @@ import { GLYPHS, Glyph, strokeFor } from '../design/glyphs';
 import type { GlyphName, GlyphPart } from '../design/glyphs';
 import { haptics } from '../design/haptics';
 import { alpha, mixHex, palette } from '../design/palette';
+import { spokenValue } from '../design/spoken';
 import { fract, useAwake, useLoop, wave } from '../motion/loops';
 import { curves, durations, springs } from '../motion/tokens';
 import { useAsked } from '../motion/useAsked';
@@ -1089,7 +1090,7 @@ export function Vessel({
               !!hold?.waits,
             )
       }
-      accessibilityValue={words ? { text: words } : undefined}
+      accessibilityValue={spokenValue(words)}
       hitSlop={REACH}
       onLayout={onLayout}
       onStartShouldSetResponder={tappable ? () => true : undefined}

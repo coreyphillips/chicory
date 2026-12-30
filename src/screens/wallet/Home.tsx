@@ -34,6 +34,7 @@ import type { Activity, WalletSnapshot } from '@beignet/wallet-core';
 import { isAsset, isKnown } from '../../amount';
 import { copy } from '../../design/copy';
 import { haptics } from '../../design/haptics';
+import { spokenValue } from '../../design/spoken';
 import { Odometer } from '../../glyphs/Odometer';
 import { Vessel } from '../../glyphs/Vessel';
 import { closedBy, holdingOf } from '../../holding';
@@ -576,7 +577,7 @@ export function HomeScreen({
                 accessibilityRole={inAsset ? 'text' : 'button'}
                 accessibilityLabel={label}
                 accessibilityHint={inAsset ? undefined : copy.home.unitHint}
-                accessibilityValue={doubt ? { text: doubt } : undefined}
+                accessibilityValue={spokenValue(doubt)}
                 accessibilityActions={heroActions}
                 onAccessibilityAction={onHeroAction}
                 onPress={switchUnit}

@@ -14,6 +14,7 @@ import type { Amount } from '../amount';
 import { copy } from '../design/copy';
 import { Glyph } from '../design/glyphs';
 import { palette } from '../design/palette';
+import { spokenValue } from '../design/spoken';
 import { PETAL_ART } from '../glyphs/Bloom';
 import { CopyChip } from '../glyphs/CopyChip';
 import { Odometer } from '../glyphs/Odometer';
@@ -182,17 +183,14 @@ export function ReceiveReceipt({
             accessible
             accessibilityRole="text"
             accessibilityLabel={summary}
-            accessibilityValue={
-              bitcoin
-                ? {
-                    text: copy.receive.breakdown(
-                      said(status.receivedSats),
-                      said(status.confirmedSats),
-                      said(status.pendingSats),
-                    ),
-                  }
-                : undefined
-            }
+            accessibilityValue={spokenValue(
+              bitcoin &&
+                copy.receive.breakdown(
+                  said(status.receivedSats),
+                  said(status.confirmedSats),
+                  said(status.pendingSats),
+                ),
+            )}
             style={styles.led}
           >
             <View style={styles.lead}>
@@ -233,17 +231,14 @@ export function ReceiveReceipt({
         ref={focusRef}
         accessible
         accessibilityLabel={summary}
-        accessibilityValue={
-          bitcoin
-            ? {
-                text: copy.receive.breakdown(
-                  said(status.receivedSats),
-                  said(status.confirmedSats),
-                  said(status.pendingSats),
-                ),
-              }
-            : undefined
-        }
+        accessibilityValue={spokenValue(
+          bitcoin &&
+            copy.receive.breakdown(
+              said(status.receivedSats),
+              said(status.confirmedSats),
+              said(status.pendingSats),
+            ),
+        )}
         style={[
           styles.head,
           celebrate && styles.crowned,

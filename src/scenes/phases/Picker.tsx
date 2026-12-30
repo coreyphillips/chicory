@@ -11,6 +11,7 @@ import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
+import { spokenValue } from '../../design/spoken';
 import { Bloom } from '../../glyphs/Bloom';
 import type { BloomTone } from '../../glyphs/Bloom';
 import { useFocus } from '../../motion/focus';
@@ -296,9 +297,7 @@ function SproutRow({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={copy.phase.createWallet}
-        accessibilityValue={
-          busy ? { text: copy.phase.startingWallet } : undefined
-        }
+        accessibilityValue={spokenValue(busy && copy.phase.startingWallet)}
         accessibilityState={{ disabled, busy }}
         disabled={disabled}
         onPress={() => {
