@@ -1,5 +1,11 @@
 import React from 'react';
-import { AppState, StyleSheet, Text, TextInput } from 'react-native';
+import {
+  AppState,
+  processColor,
+  StyleSheet,
+  Text,
+  TextInput,
+} from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
@@ -125,9 +131,14 @@ describe('a request the parser refuses', () => {
       const quoteMax = jest.fn();
       const tree = await draw(
         { prepareSend, quoteMax },
-        { ref, network: 'regtest', initialRequest: source === 'link' ? request : '' },
+        {
+          ref,
+          network: 'regtest',
+          initialRequest: source === 'link' ? request : '',
+        },
       );
-      if (source === 'scan') await act(async () => ref.current!.receive(request, 'camera'));
+      if (source === 'scan')
+        await act(async () => ref.current!.receive(request, 'camera'));
       if (source === 'typed') {
         await act(async () => well(tree)!.props.onChangeText(request));
         await leave(tree);
@@ -321,11 +332,12 @@ describe('a refused request in the well', () => {
     expect(folded.props.numberOfLines).toBe(2);
     expect(shortRequest(LNURL).length).toBeLessThan(LNURL.length / 4);
     // The field keeps the whole request, for a screen reader and to change
-    // it, with its own text out of sight over the folded one.
+    // it, with its own text out of sight over the folded one: a colour with
+    // no opacity, and not 0, which Android takes for none and draws in black.
     expect(well(tree)!.props.value).toBe(LNURL);
-    expect(StyleSheet.flatten(well(tree)!.props.style).color).toBe(
-      'transparent',
-    );
+    const ink = processColor(StyleSheet.flatten(well(tree)!.props.style).color);
+    expect(ink).toBeGreaterThan(0);
+    expect(ink).toBeLessThan(0x1000000);
     await act(async () => well(tree)!.props.onFocus());
     expect(shown()).toEqual([]);
     expect(StyleSheet.flatten(well(tree)!.props.style).color).toBe(

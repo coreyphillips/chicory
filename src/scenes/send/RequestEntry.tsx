@@ -7,7 +7,7 @@ import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import type { GlyphName } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
-import { palette } from '../../design/palette';
+import { alpha, palette } from '../../design/palette';
 import { chipText } from '../../glyphs/chipText';
 import { dissolve, popIn, useShake } from '../../motion/effects';
 import { useLoop, wave } from '../../motion/loops';
@@ -395,6 +395,7 @@ const styles = StyleSheet.create({
   },
   folded: { ...typography.mono, color: palette.cream },
   // Over the folded request, to take the touch that opens it, with its own
-  // text out of sight.
-  behind: { ...StyleSheet.absoluteFill, color: 'transparent' },
+  // text out of sight: cream with no opacity, since Android takes
+  // `transparent`, which is 0, for no colour and draws the text in black.
+  behind: { ...StyleSheet.absoluteFill, color: alpha(palette.cream, 0) },
 });
