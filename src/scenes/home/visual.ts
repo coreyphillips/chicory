@@ -34,7 +34,7 @@ export interface VesselVisual {
   /**
    * Why that share cannot be sent, as far as the snapshot tells:
    * `unplugged` while the primary is not connected, drawn honey under an
-   * unplug; otherwise `held`, drawn in dust with no glyph. The totals alone
+   * unplug, and never for units; otherwise `held`, drawn in dust with no glyph. The totals alone
    * cannot tell a peer that is away from the reserve a large channel keeps
    * (1% of a channel the wallet holds little of can be much of what it
    * holds), so without a disconnection the vessel only shows the share and
@@ -255,7 +255,9 @@ export function vesselVisual(
     weight: inFlight || away > 0 || onHold > 0 ? 'swollen' : 'hairline',
     solid: whole > 0 ? available / whole : 1,
     unreachable: whole > 0 ? away / whole : 0,
-    reach: away > 0 ? (connected ? 'held' : 'unplugged') : null,
+    // Units are never out of reach because a channel is away: a payment has set
+    // them aside, or the channel carries none.
+    reach: away > 0 ? (connected || !sats ? 'held' : 'unplugged') : null,
     onHold: whole > 0 ? onHold / whole : 0,
     fill: 'glass',
     sheen: inFlight ? 'sweep' : 'none',

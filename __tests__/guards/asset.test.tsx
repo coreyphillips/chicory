@@ -89,7 +89,11 @@ const EVERY: Record<string, Activity> = {
     ...inUnits,
     seed: 4,
     asset: { unit: usdt, units: '4200' },
-    receiveRequest: requestOf({ unit: usdt, units: '4200' }),
+    receiveRequest: requestOf({
+      unit: usdt,
+      units: '4200',
+      bitcoinTracking: 'lightning-only',
+    }),
   }),
   'an amount nobody knows': activityOf('received', 'completed', {
     ...inUnits,

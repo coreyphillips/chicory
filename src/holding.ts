@@ -15,7 +15,7 @@ import { copy } from './design/copy';
  */
 export interface Holding {
   total: Amount;
-  /** What can be sent now. */
+  /** What no payment and no channel keeps back. The primary may still be away. */
   available: Amount;
   /** What is on its way. */
   pending: Amount;

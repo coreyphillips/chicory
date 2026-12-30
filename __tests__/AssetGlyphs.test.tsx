@@ -486,6 +486,19 @@ describe('the vessel', () => {
     expect(a11yProblems(tree)).toEqual([]);
   });
 
+  test('a primary that is away is not why units are out of reach', async () => {
+    const away = await draw(
+      vessel({
+        availableSats: of('150000'),
+        pendingSats: of('0'),
+        totalSats: of('174580'),
+        connected: false,
+      }),
+    );
+    expect(allText(away)).toContain(copy.home.heldUnits);
+    expect(allText(away)).not.toContain(copy.home.outOfReach);
+  });
+
   test('what is not known is said, and splits nothing', async () => {
     const tree = await draw(
       vessel({ availableSats: of(null), pendingSats: of('0') }),

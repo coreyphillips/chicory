@@ -355,6 +355,22 @@ describe('a phone that opens on it', () => {
     expect(scene()).toMatchObject({ name: 'send', prefill: 'lnbcrt1late' });
   });
 
+  test('says why at once on a phone that may only look, and takes no link there for bitcoin, as before', async () => {
+    answer = serving(inUnits(), false);
+    await open();
+    expect(heard.size).toBe(1);
+    await tapLink();
+    expect(scene()).toMatchObject({
+      name: 'settings',
+      row: 'unit',
+      refused: true,
+    });
+    await act(async () => tree?.unmount());
+    answer = serving(read(), false);
+    await open();
+    expect(heard.size).toBe(0);
+  });
+
   test('of a bitcoin wallet out of reach takes no link, as before', async () => {
     jest.useFakeTimers();
     await keep(read());

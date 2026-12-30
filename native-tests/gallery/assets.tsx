@@ -101,7 +101,11 @@ const ROWS = {
   request: activityOf('request', 'pending', {
     ...inUsdt('4200'),
     seed: 3,
-    receiveRequest: requestOf({ unit: USDT, units: '4200' }),
+    receiveRequest: requestOf({
+      unit: USDT,
+      units: '4200',
+      bitcoinTracking: 'lightning-only',
+    }),
   }),
   done: switchRow('done', 'completed', { seed: 4 }),
   not: switchRow('returned', 'failed', { seed: 5 }),

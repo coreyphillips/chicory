@@ -273,7 +273,7 @@ function RemoteCanvas({
   const closed = !!snapshot && closedBy(snapshot) !== null;
   const late = useOverdue(active && closed && !live, LINK_WAIT_MS);
   const pays = live && !!status?.permissions?.spend;
-  usePaymentLinks(!pairingOpen && (pays || late), link);
+  usePaymentLinks(!pairingOpen && (pays || late || (live && closed)), link);
   const available =
     Platform.OS === 'ios'
       ? status?.notifications?.apns
