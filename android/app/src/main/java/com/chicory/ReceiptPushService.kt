@@ -80,6 +80,14 @@ private fun receiptAmount(sats: Long, format: Any?): String {
     return "${NumberFormat.getIntegerInstance().format(sats)} $unit"
 }
 
+// Units of an asset come as the Umbrel has written them, with the asset's own name for
+// them: one short line, which cannot turn the words after it around.
+private val unwritable = setOf(CharCategory.CONTROL, CharCategory.FORMAT,
+    CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR)
+private fun JSONObject.unitsReceived(): String? = (opt("amountText") as? String)?.trim()
+    ?.takeIf { text -> text.length in 1..40 && text.none { it.category in unwritable } }
+    ?.let { "\u2068$it\u2069" }
+
 private fun receiptText(details: JSONObject?): ReceiptText {
     val count = details?.positiveInteger("count") ?: return genericReceipt
     val method = details.opt("method")
@@ -99,11 +107,11 @@ private fun receiptText(details: JSONObject?): ReceiptText {
         }
         "${NumberFormat.getIntegerInstance().format(count)} $label"
     }
-    val sats = details.positiveInteger("amountSats")
-    val body = if (sats == null) {
+    val amount = details.positiveInteger("amountSats")?.let { receiptAmount(it, details.opt("amountFormat")) }
+        ?: details.unitsReceived()
+    val body = if (amount == null) {
         if (count == 1L) genericReceipt.body else "Open Activity to see the individual payments."
     } else {
-        val amount = receiptAmount(sats, details.opt("amountFormat"))
         val suffix = if (count == 1L) "received." else "received in total."
         "$amount $suffix"
     }
