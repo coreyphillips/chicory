@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
+import { assetMessage } from '@beignet/wallet-core';
 import type {
   AssetUnit,
   Conversion,
@@ -16,7 +17,7 @@ import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
 import { ExpiryRing } from '../../glyphs/ExpiryRing';
 import { HoldButton } from '../../glyphs/HoldButton';
-import { isStopped } from '../../holding';
+import { isStopped, waitOf } from '../../holding';
 import { dropOut, riseIn } from '../../motion/presets';
 import { overlap } from '../../motion/tokens';
 import { useNow } from '../../services/clock';
@@ -26,6 +27,7 @@ import { amountText, space, type } from '../../theme';
 import type { Unit } from '../../theme';
 import type { Switching } from '../../useSwitch';
 import { sideOf } from '../activity/visual';
+import { aboutHours } from './heldChannelModel';
 import { useSettingsHost } from './host';
 import { saysUnit } from './hubModel';
 import {
@@ -374,6 +376,29 @@ function Targets({
   );
 }
 
+const MINUTE = 60_000;
+
+/**
+ * What a switch waits for beside its blocks: wallet-core's words for it, for
+ * how long once that is ten minutes, since a server can be away for a moment,
+ * and where the person can set another one. Nothing else in the app says it.
+ */
+function Waits({ code, since }: { code: string; since?: number }) {
+  const now = useNow(MINUTE, since !== undefined);
+  const minutes = since === undefined ? 0 : Math.round((now - since) / MINUTE);
+  const time =
+    minutes < 60 ? `about ${minutes} minutes` : aboutHours(minutes / 60);
+  return (
+    <Note tone="warning">
+      {[
+        assetMessage(code),
+        ...(minutes < 10 ? [] : [words.waited(time)]),
+        words.serverThere,
+      ].join(' ')}
+    </Note>
+  );
+}
+
 /** How the end of a switch is drawn. One that was not made took nothing. */
 const endTone = ({ phase }: Conversion): NoteTone =>
   phase === 'done' ? 'success' : phase === 'closed' ? 'warning' : 'info';
@@ -389,8 +414,8 @@ const endTone = ({ phase }: Conversion): NoteTone =>
  * switch's end, or why there was none.
  *
  * That a switch begins or stops is Home's to say, wherever the person is
- * (`useSafetySignal`). What changes between, and its end, is said and felt here
- * while the row is open, and moves no one's focus.
+ * (`useSafetySignal`). What changes between, what it waits for, and its end, is
+ * said and felt here while the row is open, and moves no one's focus.
  */
 export function SwitchPanel({
   switching,
@@ -448,17 +473,29 @@ export function SwitchPanel({
   }, !!shown && !starting && live);
 
   const word = conversion ?? ended;
-  const last = useRef(word);
+  // Nobody knows whether it still waits while the wallet does not answer.
+  const waits =
+    conversion && switching.blocked !== words.waiting
+      ? waitOf(conversion)
+      : null;
+  const last = useRef({ word, waits });
   useEffect(() => {
     const before = last.current;
-    last.current = word;
-    if (!word || !before || word.id !== before.id) return;
-    if (word.message === before.message) return;
-    if (conversion && (isStopped(conversion) || isStopped(before))) return;
+    last.current = { word, waits };
+    if (!word || !before.word || word.id !== before.word.id) return;
+    const moved =
+      word.message !== before.word.message &&
+      !(conversion && (isStopped(conversion) || isStopped(before.word)));
+    const begins = waits !== null && waits !== before.waits;
+    if (!moved && !begins) return;
     if (word.phase === 'done') haptics.success();
     else haptics.soft();
-    announce(word.message);
-  }, [conversion, word]);
+    announce(
+      [moved && word.message, begins && assetMessage(waits)]
+        .filter(Boolean)
+        .join(' '),
+    );
+  }, [conversion, waits, word]);
 
   if (shown) {
     return (
@@ -482,6 +519,7 @@ export function SwitchPanel({
         <Note tone={endTone(ended)}>{ended.message}</Note>
       ) : null}
       {saysUnit(snapshot) ? <UnitPanel {...wallet} landed={agreed} /> : null}
+      {waits ? <Waits code={waits} since={conversion?.since} /> : null}
       {conversion?.phase === 'uncertain' ? (
         <Link
           label={words.check}

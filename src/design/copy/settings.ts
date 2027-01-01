@@ -156,6 +156,9 @@ export const settings = {
 
     nothing: (why: string) => `Nothing was switched. ${why}`,
     check: 'Check again',
+    /** For how long a switch has waited for its Bitcoin server, once that is long. */
+    waited: (time: string) => `It has been so for ${time}.`,
+    serverThere: 'You set that server in Chicory on your Umbrel.',
     /** A channel that has to be closed, on a phone that cannot. */
     closeThere:
       'This phone cannot close the channel. Chicory on your Umbrel can.',

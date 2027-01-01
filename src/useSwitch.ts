@@ -10,6 +10,7 @@ import type {
 } from '@beignet/wallet-core';
 import { copy } from './design/copy';
 import { haptics } from './design/haptics';
+import { isOver } from './holding';
 import { errorCode } from './scenes/send/model';
 import { MAY_BEGIN_MS, neverBegan } from './services/controllerWallet';
 import { recordDiagnostic } from './services/diagnosticLog';
@@ -64,9 +65,6 @@ export interface Switching {
   /** Says no more why there was no switch, nor how one ended. */
   seen: () => void;
 }
-
-const isOver = ({ phase }: Conversion) =>
-  phase === 'done' || phase === 'returned' || phase === 'closed';
 
 /** The fee that a price was refused for, where the wallet names it. */
 function highFee(reason: unknown): HighFee | undefined {

@@ -91,6 +91,24 @@ export const canStillBePaid = (
 ): boolean =>
   !isShut(snapshot) && assetIdOf(asset?.unit) === assetIdOf(snapshot.unit);
 
+/** Whether a switch has ended, whichever way. */
+export const isOver = ({ phase }: Pick<Conversion, 'phase'>): boolean =>
+  phase === 'done' || phase === 'returned' || phase === 'closed';
+
+/** What keeps a switch from seeing its blocks, as wallet-core codes it. */
+const WAITS_FOR = new Set(['CHAIN_NO_ANSWER', 'CHAIN_SILENT']);
+
+/**
+ * What a switch under way waits for beside its blocks, as its code, or null.
+ * One that is held, or has ended, has its reason in its own words.
+ */
+export const waitOf = (conversion: Conversion): string | null => {
+  const { held, reason } = conversion;
+  return reason && WAITS_FOR.has(reason) && !held && !isOver(conversion)
+    ? reason
+    : null;
+};
+
 /** Whether a switch waits for somebody, rather than going on by itself. */
 export const isStopped = (conversion: Conversion | null | undefined): boolean =>
   !!conversion &&
