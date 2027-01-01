@@ -245,6 +245,45 @@ function useOffers(ask: () => Promise<AssetUnit[]>, on: boolean) {
 }
 
 /**
+ * Why there is no price, or no switch. Where the network fee alone is in the
+ * way, the note says it in figures, as a price does, and under it the price can
+ * be asked for with that fee. Both stay while it is: whoever tapped there is
+ * there when the answer comes, which can be another fee.
+ */
+function Refused({
+  refused,
+  asking,
+  disabled,
+  text,
+  onAsk,
+}: {
+  refused: NonNullable<Switching['refused']>;
+  asking: boolean;
+  disabled: boolean;
+  text: (amount: Amount) => string;
+  onAsk: (to: string | null, satPerVbyte: number) => void;
+}) {
+  const { to, message, high } = refused;
+  if (!high) return <Note tone="error">{message}</Note>;
+  return (
+    <>
+      <Note tone="error" said={words.feeHigh(copy.amount.spoken(high.feeSats))}>
+        {words.feeHigh(text(high.feeSats))}
+      </Note>
+      <Action
+        label={words.askWithFee}
+        glyph="refresh"
+        tone="quiet"
+        busy={asking}
+        disabled={disabled}
+        accessibilityHint={words.seeHint}
+        onPress={() => onAsk(to, high.satPerVbyte)}
+      />
+    </>
+  );
+}
+
+/**
  * What the wallet can switch to: bitcoin first, then each asset that the
  * primary node offers, by its name, its ticker and its ID, since a name proves
  * nothing. From one asset to another it goes by bitcoin, so the others are only
@@ -258,6 +297,7 @@ function Targets({
   switching: { blocked, asking, refused },
   from: { offers, failure, load },
   landOn,
+  text,
   onAsk,
 }: {
   held: WalletSnapshot['unit'];
@@ -265,7 +305,9 @@ function Targets({
   from: ReturnType<typeof useOffers>;
   /** The unit whose row a screen reader is to land on. */
   landOn: string | null | undefined;
-  onAsk: (to: string | null) => void;
+  /** An amount as the wallet draws it. */
+  text: (amount: Amount) => string;
+  onAsk: (to: string | null, satPerVbyte?: number) => void;
 }) {
   const heldId = held && held !== 'unknown' ? held.assetId : null;
   const others = offers?.filter(({ assetId }) => assetId !== heldId) ?? [];
@@ -299,7 +341,15 @@ function Targets({
       ) : held || others.length > 0 ? (
         <Body>{words.intro}</Body>
       ) : null}
-      {refused ? <Note tone="error">{refused.message}</Note> : null}
+      {refused ? (
+        <Refused
+          refused={refused}
+          asking={asking !== undefined}
+          disabled={!!blocked}
+          text={text}
+          onAsk={onAsk}
+        />
+      ) : null}
       {held ? row(null) : null}
       {others.map(row)}
       {asking !== undefined ? (
@@ -374,11 +424,11 @@ export function SwitchPanel({
     [seen],
   );
 
-  const ask = (to: string | null) => {
+  const ask = (to: string | null, satPerVbyte?: number) => {
     setLandOn(undefined);
     setAgreed(false);
     setLooking(true);
-    switching.ask(to);
+    switching.ask(to, satPerVbyte);
   };
   const back = () => {
     setLandOn(price?.to);
@@ -449,6 +499,7 @@ export function SwitchPanel({
           switching={switching}
           from={offers}
           landOn={landOn}
+          text={amount => amountText(amount, face, symbol)}
           onAsk={ask}
         />
       )}
