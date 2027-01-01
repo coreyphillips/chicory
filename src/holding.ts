@@ -42,6 +42,28 @@ export function holdingOf({
   };
 }
 
+/** Bitcoin on chain that is in no channel, as far as the balance says. */
+export const coinsOf = ({
+  pending,
+}: Pick<WalletSnapshot['balance'], 'pending'>): number =>
+  pending ? pending.unconfirmedSats + pending.confirmedSats : 0;
+
+/**
+ * Whether bitcoin on chain stays there for good. A wallet that can hold an
+ * asset has one channel, and no coin moves into it but its first deposit, which
+ * makes it. So one that holds nothing but coins, and can receive nothing, may
+ * still be waiting for that. Nobody is told of the bitcoin under an asset.
+ */
+export const coinsStay = ({
+  wallet,
+  unit,
+  balance,
+}: Pick<WalletSnapshot, 'wallet' | 'unit' | 'balance'>): boolean =>
+  !!wallet.assets &&
+  !unit &&
+  !!balance.pending &&
+  (balance.totalSats > coinsOf(balance) || balance.receivableSats > 0);
+
 /** The two things a wallet's money does, each with a screen of its own. */
 export type Way = 'send' | 'receive';
 

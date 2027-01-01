@@ -92,7 +92,7 @@ export interface VesselProps {
   heldSats?: number;
   /** Which of the two it is, why, and what money on chain does meanwhile, in words. */
   hold?: Pick<HoldVisual, 'state' | 'why' | 'waits'> | null;
-  /** The part of what is pending that stays on chain, in words alone. */
+  /** The part of what is pending that is on chain and in no channel. */
   apart?: ApartVisual | null;
   lfbw?: WalletRecord['lfbw'];
   /**
@@ -154,8 +154,9 @@ export function vesselWords(
       return WAIT_WORDS.moving;
   }
   if (visual.fill === 'seeds') return WAIT_WORDS.belowFloor;
-  // A pill swollen only by money out of reach or on hold has no glass to name.
-  const glass = 1 - visual.solid - visual.unreachable - visual.onHold;
+  // A pill swollen only by money that is not on its way has no glass to name.
+  const glass =
+    1 - visual.solid - visual.unreachable - visual.onHold - visual.apart;
   return visual.weight === 'swollen' && glass > 1e-9
     ? WAIT_WORDS.arriving
     : null;
@@ -184,7 +185,10 @@ export function glassFill(look: VesselVisual['fill'], test: boolean): string {
   return look === 'glass' && test ? SLATE_GLASS : FILLS[look];
 }
 
-/** The out-of-reach hatch: honey while unplugged, dust while held back. */
+/**
+ * The out-of-reach hatch: honey while unplugged, dust while held back, as what
+ * stays on chain is too.
+ */
 const AWAY_TONES = {
   unplugged: { stroke: palette.honey, wash: alpha(palette.honey, 0.14) },
   held: { stroke: palette.dust, wash: alpha(palette.dust, 0.12) },
@@ -264,19 +268,26 @@ export function seedSpots(start: number, count = SEEDS): number[] {
 /**
  * Where each part of a pill `width` wide sits, with `away` of it out of
  * reach at the left end, then `solid` of it spendable, then the glass to
- * the right end: the out-of-reach part's clip (`awayShift`, from its place
- * off to the left), where the spendable part starts (`solidAt`), and the
- * seam between it and the glass (`seam`).
+ * the right end, or to the `apart` of it there that stays on chain: the
+ * out-of-reach part's clip (`awayShift`, from its place off to the left),
+ * where the spendable part starts (`solidAt`), the seam between it and the
+ * glass (`seam`), and the glass's share of all that is not `apart`.
  */
-export function segmentPlaces(away: number, solid: number, width: number) {
+export function segmentPlaces(
+  away: number,
+  solid: number,
+  width: number,
+  apart = 0,
+) {
   'worklet';
   const reach = Math.min(1, Math.max(0, away));
   const spend = Math.min(1 - reach, Math.max(0, solid));
+  const end = 1 - apart;
   return {
     awayShift: (reach - 1) * width,
     solidAt: reach * width,
     seam: (reach + spend) * width,
-    glass: 1 - reach - spend,
+    glass: end > 0 ? Math.max(0, end - reach - spend) / end : 0,
   };
 }
 
@@ -629,8 +640,8 @@ function Hatch({ width }: { width: number }) {
 
 /**
  * The money out of reach: stripes over a faint wash, honey while the
- * primary is away and dust while it is held back, drawn `width` wide and
- * still while the clip around it moves.
+ * primary is away and dust while it is held back, or stays on chain, drawn
+ * `width` wide and still while the clip around it moves.
  */
 function AwayArt({
   width,
@@ -746,7 +757,7 @@ export function Vessel({
   const awake = useAwake();
   const active = usePaneActive();
   const balance = { availableSats, pendingSats, totalSats, heldSats };
-  const visual = given ?? vesselVisual(balance, lfbw, connected);
+  const visual = given ?? vesselVisual(balance, lfbw, connected, apart?.still);
   const veiled = masked && !given;
   const away = unreachableSats(balance);
   // Everything in flight moving into the channel at once would take the
@@ -928,15 +939,27 @@ export function Vessel({
   const hairlineStyle = useAnimatedStyle(() => ({
     opacity: 1 - glassShown.get(),
   }));
-  const arrivingStyle = useAnimatedStyle(() => ({
-    opacity: glassShown.get(),
-    transform: [
-      {
-        scaleX: segmentPlaces(reach.get() + barred.get(), share.get(), width)
-          .glass,
-      },
-    ],
-  }));
+  // What stays on chain is at the right end, under the figure that the opened
+  // pill has for it, and steps back with the solid part. The glass ends there.
+  const { apart: still } = visual;
+  const end = segmentWidths(1 - still, width).solid;
+  const stillStyle = useAnimatedStyle(() => ({ opacity: solidShown.get() }));
+  const arrivingStyle = useAnimatedStyle(
+    () => ({
+      opacity: glassShown.get(),
+      transform: [
+        {
+          scaleX: segmentPlaces(
+            reach.get() + barred.get(),
+            share.get(),
+            width,
+            still,
+          ).glass,
+        },
+      ],
+    }),
+    [width, still],
+  );
   const solidStyle = useAnimatedStyle(
     () => ({
       opacity: solidShown.get(),
@@ -1007,13 +1030,13 @@ export function Vessel({
           translateX: sheenX(
             fract(sheen.get()),
             segmentPlaces(reach.get() + barred.get(), share.get(), width).seam,
-            width,
+            end,
             reversed,
           ),
         },
       ],
     }),
-    [width, reversed],
+    [width, end, reversed],
   );
   const rippleStyle = useAnimatedStyle(() => {
     const pose = ripplePose(ripple.get());
@@ -1087,6 +1110,7 @@ export function Vessel({
   const tone = visual.tone === 'bloom' ? spendable : TONES[visual.tone];
   // Where the glass starts, for what is drawn still over it.
   const seam = visual.unreachable + visual.onHold + visual.solid;
+  const glassAt = segmentWidths(seam, width).solid;
   const arriving = isPositive(pendingSats);
   // Opened, two figures share the pill between them.
   const inside = width - 2 * space.sm;
@@ -1118,7 +1142,11 @@ export function Vessel({
         <Reanimated.View style={[styles.pill, pillStyle, dimStyle]}>
           <Reanimated.View style={[styles.hairline, hairlineStyle]} />
           <Reanimated.View
-            style={[styles.arriving, { backgroundColor: fill }, arrivingStyle]}
+            style={[
+              styles.arriving,
+              { backgroundColor: fill, right: width - end },
+              arrivingStyle,
+            ]}
           />
           {split && visual.unreachable > 0 && width > 0 ? (
             <Reanimated.View style={[styles.away, awayClip]}>
@@ -1136,17 +1164,24 @@ export function Vessel({
               </Reanimated.View>
             </Reanimated.View>
           ) : null}
+          {split && still > 0 && width > 0 ? (
+            <Reanimated.View style={[styles.away, { left: end }, stillStyle]}>
+              <View style={[styles.away, { left: -end }]}>
+                <AwayArt width={width} reach="held" />
+              </View>
+            </Reanimated.View>
+          ) : null}
           {split && reduced && visual.fill !== 'seeds' && width > 0 ? (
-            <View
-              style={[styles.glass, { left: segmentWidths(seam, width).solid }]}
-            >
-              <Hatch width={segmentWidths(seam, width).arriving} />
+            <View style={[styles.glass, { left: glassAt, right: width - end }]}>
+              <Hatch width={Math.max(0, end - glassAt)} />
             </View>
           ) : null}
           {sheening && !reduced && width > 0 ? (
-            <Reanimated.View style={[styles.sheen, sheenStyle]}>
-              <SheenArt />
-            </Reanimated.View>
+            <View style={[styles.away, { right: width - end }]}>
+              <Reanimated.View style={[styles.sheen, sheenStyle]}>
+                <SheenArt />
+              </Reanimated.View>
+            </View>
           ) : null}
           {seeds && !opened && width > 0
             ? seedSpots(was.unreachable + was.onHold + was.solid).map(

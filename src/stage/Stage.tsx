@@ -45,7 +45,7 @@ import {
 } from '../scenes/phases/visual';
 import { holdingOf } from '../holding';
 import { BackupTile } from '../scenes/home/BackupTile';
-import { holdVisual, vesselVisual } from '../scenes/home/visual';
+import { apartVisual, holdVisual, vesselVisual } from '../scenes/home/visual';
 import { useAppActive } from '../scenes/home/useAppActive';
 import { colors, space } from '../theme';
 import { Canvas, useCanvasView } from './Canvas';
@@ -537,7 +537,12 @@ export function shownBy(snapshot: WalletSnapshot): string {
     total,
     available,
     pending,
-    vesselVisual(snapshot.unit ? split : balance, lfbw, primary.connected),
+    vesselVisual(
+      snapshot.unit ? split : balance,
+      lfbw,
+      primary.connected,
+      apartVisual(snapshot)?.still,
+    ),
     holdVisual(snapshot),
     stepOf(snapshot.conversion),
     primary.connected,

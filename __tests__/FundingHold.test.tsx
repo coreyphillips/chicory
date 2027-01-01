@@ -118,6 +118,7 @@ const PLAIN = {
   unreachable: 0,
   reach: null,
   onHold: 0,
+  apart: 0,
   fill: 'glass',
   sheen: 'none',
   glyph: null,
