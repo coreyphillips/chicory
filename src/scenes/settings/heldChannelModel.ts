@@ -135,13 +135,16 @@ export function heldPanel(hold: FundingHold): HeldPanel {
   };
 }
 
-/** How long `blocks` take, in words: 6 an hour. */
-function about(blocks: number): string {
-  const hours = Math.max(1, Math.round(blocks / 6));
-  if (hours < 24) return hours === 1 ? 'about an hour' : `about ${hours} hours`;
-  const days = Math.round(hours / 24);
+/** A time of some `hours`, in words, and never less than one. */
+export function aboutHours(hours: number): string {
+  const whole = Math.max(1, Math.round(hours));
+  if (whole < 24) return whole === 1 ? 'about an hour' : `about ${whole} hours`;
+  const days = Math.round(whole / 24);
   return days === 1 ? 'about a day' : `about ${days} days`;
 }
+
+/** How long `blocks` take, in words: 6 an hour. */
+const about = (blocks: number) => aboutHours(blocks / 6);
 
 /**
  * What a force close of `channel` costs, how long it takes and whether it

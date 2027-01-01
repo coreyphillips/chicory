@@ -873,6 +873,42 @@ describe('what the engine says no with', () => {
     await act(async () => tree.unmount());
   });
 
+  test('more than can be sent, beside coins that stay on chain, is refused as too much', async () => {
+    const message = 'Not enough can be sent right now.';
+    const tree = await review(
+      HELD_AT,
+      {
+        prepareSend: jest
+          .fn()
+          .mockRejectedValue(refusal('INSUFFICIENT_FUNDS', message)),
+      },
+      {
+        coinsStay: true,
+        balance: {
+          totalSats: 10_000,
+          availableSats: 1_000,
+          pendingSats: 9_000,
+          receivableSats: 0,
+          pending: {
+            unconfirmedSats: 0,
+            confirmedSats: 9_000,
+            openingSats: 0,
+            splicingSats: 0,
+            closingSats: 0,
+            erroredSats: 0,
+          },
+        },
+      },
+      '4200',
+    );
+    expect(alerts(tree)).toEqual([message]);
+    // No clock and no word of a rest that arrives: waiting does not help.
+    expect(amountShown(tree).props.accessibilityHint).toBe(
+      `1,000 sats ready to send, 9,000 sats on chain. ${message}`,
+    );
+    await act(async () => tree.unmount());
+  });
+
   test('more than the wallet holds shakes the amount each time it is refused', async () => {
     const message = 'This wallet does not hold that much.';
     const tree = await review(

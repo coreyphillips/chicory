@@ -123,6 +123,38 @@ it('preserves grant rejection and treats a lost payment reply as uncertain witho
   expect(native.write).toHaveBeenCalledTimes(2);
   await session.close();
 });
+it('hands on the fee a switch was refused for with its rate, both or neither', async () => {
+  const code = 'SWITCH_FEE_HIGH';
+  /** What is known of a refusal beside its words. */
+  const refused = async (figures: object) => {
+    const error = { code, message: 'The fee is high.', ...figures };
+    const session = createControllerTransport(
+      target,
+      peer({ ok: false, error }),
+    );
+    const reason = await session
+      .request<Error>({ op: 'wallet', action: 'quoteConversion' })
+      .catch((thrown: Error) => thrown);
+    await session.close();
+    expect(reason.message).toBe('The fee is high.');
+    return { ...reason };
+  };
+  const plain = { code, fromController: true };
+  const high = { feeSats: 22_500, satPerVbyte: 20.5 };
+  expect(await refused({ ...high, more: 1 })).toEqual({ ...plain, ...high });
+  for (const figures of [
+    {},
+    { feeSats: 22_500 },
+    { satPerVbyte: 20.5 },
+    { ...high, feeSats: '22500' },
+    { ...high, feeSats: 22_500.5 },
+    { ...high, feeSats: -1 },
+    { ...high, satPerVbyte: null },
+    { ...high, satPerVbyte: 0 },
+  ]) {
+    expect(await refused(figures)).toEqual(plain);
+  }
+});
 it('rejects oversized responses and cancels an outstanding native read', async () => {
   const native = peer({ ok: true, result: null });
   native.read.mockResolvedValueOnce('/////w==');

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
+import { assetMessage } from '@beignet/wallet-core';
 import type {
   AssetUnit,
   Conversion,
@@ -16,7 +17,7 @@ import { haptics } from '../../design/haptics';
 import { palette } from '../../design/palette';
 import { ExpiryRing } from '../../glyphs/ExpiryRing';
 import { HoldButton } from '../../glyphs/HoldButton';
-import { isStopped } from '../../holding';
+import { isStopped, waitOf } from '../../holding';
 import { dropOut, riseIn } from '../../motion/presets';
 import { overlap } from '../../motion/tokens';
 import { useNow } from '../../services/clock';
@@ -26,6 +27,7 @@ import { amountText, space, type } from '../../theme';
 import type { Unit } from '../../theme';
 import type { Switching } from '../../useSwitch';
 import { sideOf } from '../activity/visual';
+import { aboutHours } from './heldChannelModel';
 import { useSettingsHost } from './host';
 import { saysUnit } from './hubModel';
 import {
@@ -245,6 +247,45 @@ function useOffers(ask: () => Promise<AssetUnit[]>, on: boolean) {
 }
 
 /**
+ * Why there is no price, or no switch. Where the network fee alone is in the
+ * way, the note says it in figures, as a price does, and under it the price can
+ * be asked for with that fee. Both stay while it is: whoever tapped there is
+ * there when the answer comes, which can be another fee.
+ */
+function Refused({
+  refused,
+  asking,
+  disabled,
+  text,
+  onAsk,
+}: {
+  refused: NonNullable<Switching['refused']>;
+  asking: boolean;
+  disabled: boolean;
+  text: (amount: Amount) => string;
+  onAsk: (to: string | null, satPerVbyte: number) => void;
+}) {
+  const { to, message, high } = refused;
+  if (!high) return <Note tone="error">{message}</Note>;
+  return (
+    <>
+      <Note tone="error" said={words.feeHigh(copy.amount.spoken(high.feeSats))}>
+        {words.feeHigh(text(high.feeSats))}
+      </Note>
+      <Action
+        label={words.askWithFee}
+        glyph="refresh"
+        tone="quiet"
+        busy={asking}
+        disabled={disabled}
+        accessibilityHint={words.seeHint}
+        onPress={() => onAsk(to, high.satPerVbyte)}
+      />
+    </>
+  );
+}
+
+/**
  * What the wallet can switch to: bitcoin first, then each asset that the
  * primary node offers, by its name, its ticker and its ID, since a name proves
  * nothing. From one asset to another it goes by bitcoin, so the others are only
@@ -258,6 +299,7 @@ function Targets({
   switching: { blocked, asking, refused },
   from: { offers, failure, load },
   landOn,
+  text,
   onAsk,
 }: {
   held: WalletSnapshot['unit'];
@@ -265,7 +307,9 @@ function Targets({
   from: ReturnType<typeof useOffers>;
   /** The unit whose row a screen reader is to land on. */
   landOn: string | null | undefined;
-  onAsk: (to: string | null) => void;
+  /** An amount as the wallet draws it. */
+  text: (amount: Amount) => string;
+  onAsk: (to: string | null, satPerVbyte?: number) => void;
 }) {
   const heldId = held && held !== 'unknown' ? held.assetId : null;
   const others = offers?.filter(({ assetId }) => assetId !== heldId) ?? [];
@@ -299,7 +343,15 @@ function Targets({
       ) : held || others.length > 0 ? (
         <Body>{words.intro}</Body>
       ) : null}
-      {refused ? <Note tone="error">{refused.message}</Note> : null}
+      {refused ? (
+        <Refused
+          refused={refused}
+          asking={asking !== undefined}
+          disabled={!!blocked}
+          text={text}
+          onAsk={onAsk}
+        />
+      ) : null}
       {held ? row(null) : null}
       {others.map(row)}
       {asking !== undefined ? (
@@ -324,6 +376,29 @@ function Targets({
   );
 }
 
+const MINUTE = 60_000;
+
+/**
+ * What a switch waits for beside its blocks: wallet-core's words for it, for
+ * how long once that is ten minutes, since a server can be away for a moment,
+ * and where the person can set another one. Nothing else in the app says it.
+ */
+function Waits({ code, since }: { code: string; since?: number }) {
+  const now = useNow(MINUTE, since !== undefined);
+  const minutes = since === undefined ? 0 : Math.round((now - since) / MINUTE);
+  const time =
+    minutes < 60 ? `about ${minutes} minutes` : aboutHours(minutes / 60);
+  return (
+    <Note tone="warning">
+      {[
+        assetMessage(code),
+        ...(minutes < 10 ? [] : [words.waited(time)]),
+        words.serverThere,
+      ].join(' ')}
+    </Note>
+  );
+}
+
 /** How the end of a switch is drawn. One that was not made took nothing. */
 const endTone = ({ phase }: Conversion): NoteTone =>
   phase === 'done' ? 'success' : phase === 'closed' ? 'warning' : 'info';
@@ -339,8 +414,8 @@ const endTone = ({ phase }: Conversion): NoteTone =>
  * switch's end, or why there was none.
  *
  * That a switch begins or stops is Home's to say, wherever the person is
- * (`useSafetySignal`). What changes between, and its end, is said and felt here
- * while the row is open, and moves no one's focus.
+ * (`useSafetySignal`). What changes between, what it waits for, and its end, is
+ * said and felt here while the row is open, and moves no one's focus.
  */
 export function SwitchPanel({
   switching,
@@ -374,11 +449,11 @@ export function SwitchPanel({
     [seen],
   );
 
-  const ask = (to: string | null) => {
+  const ask = (to: string | null, satPerVbyte?: number) => {
     setLandOn(undefined);
     setAgreed(false);
     setLooking(true);
-    switching.ask(to);
+    switching.ask(to, satPerVbyte);
   };
   const back = () => {
     setLandOn(price?.to);
@@ -398,17 +473,29 @@ export function SwitchPanel({
   }, !!shown && !starting && live);
 
   const word = conversion ?? ended;
-  const last = useRef(word);
+  // Nobody knows whether it still waits while the wallet does not answer.
+  const waits =
+    conversion && switching.blocked !== words.waiting
+      ? waitOf(conversion)
+      : null;
+  const last = useRef({ word, waits });
   useEffect(() => {
     const before = last.current;
-    last.current = word;
-    if (!word || !before || word.id !== before.id) return;
-    if (word.message === before.message) return;
-    if (conversion && (isStopped(conversion) || isStopped(before))) return;
+    last.current = { word, waits };
+    if (!word || !before.word || word.id !== before.word.id) return;
+    const moved =
+      word.message !== before.word.message &&
+      !(conversion && (isStopped(conversion) || isStopped(before.word)));
+    const begins = waits !== null && waits !== before.waits;
+    if (!moved && !begins) return;
     if (word.phase === 'done') haptics.success();
     else haptics.soft();
-    announce(word.message);
-  }, [conversion, word]);
+    announce(
+      [moved && word.message, begins && assetMessage(waits)]
+        .filter(Boolean)
+        .join(' '),
+    );
+  }, [conversion, waits, word]);
 
   if (shown) {
     return (
@@ -432,6 +519,7 @@ export function SwitchPanel({
         <Note tone={endTone(ended)}>{ended.message}</Note>
       ) : null}
       {saysUnit(snapshot) ? <UnitPanel {...wallet} landed={agreed} /> : null}
+      {waits ? <Waits code={waits} since={conversion?.since} /> : null}
       {conversion?.phase === 'uncertain' ? (
         <Link
           label={words.check}
@@ -449,6 +537,7 @@ export function SwitchPanel({
           switching={switching}
           from={offers}
           landOn={landOn}
+          text={amount => amountText(amount, face, symbol)}
           onAsk={ask}
         />
       )}

@@ -169,16 +169,22 @@ describe('a tag Android hands to the app', () => {
       /^\s*val payment = paymentIntent\(intent\)\s*ReceiptAlerts\.handleTap\(this, payment\)\s*setIntent\(payment\)\s*super\.onNewIntent\(payment\)\s*$/,
     );
 
-    // And one built again, from saved state or from the recents list, forgets
-    // the request it was first made for: opening the app must never open
-    // Send on a request already dealt with.
+    // And one built again forgets the request it was first made for, also
+    // where Android does not say that it is built again (LaunchRequest.kt and
+    // its own tests): opening the app must never open Send on a request
+    // already dealt with. A tapped notice is a request like any other.
     const rebuilt = bodyOf(
       ACTIVITY_CODE,
       'override fun onCreate(savedInstanceState: Bundle?)',
     );
-    expect(rebuilt).toContain('Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY');
     expect(rebuilt).toMatch(
-      /if \(savedInstanceState != null \|\| fromRecents\) \{\s*Intent\(intent\)\.setData\(null\)\s*\} else \{\s*paymentIntent\(intent\)\s*\}\s*if \(savedInstanceState == null && !fromRecents\) ReceiptAlerts\.handleTap\(this, launch\)\s*setIntent\(launch\)\s*super\.onCreate/,
+      /^\s*val old = LaunchRequest\.isOld\(this, intent, taskId, savedInstanceState\)\s*val launch = if \(old\) Intent\(intent\)\.setData\(null\) else paymentIntent\(intent\)\s*if \(!old\) ReceiptAlerts\.handleTap\(this, launch\)\s*setIntent\(launch\)\s*super\.onCreate/,
+    );
+    // The app can end at any moment after that, so the request is on disk by
+    // then, and not some time later (`apply`), which its own tests cannot tell.
+    const rule = ['android', 'app', 'src', 'main', 'java', 'com', 'chicory'];
+    expect(read(...rule, 'LaunchRequest.kt')).toContain(
+      '.putString(name, request).commit()',
     );
   });
 

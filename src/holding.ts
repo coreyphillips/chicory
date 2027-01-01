@@ -42,6 +42,28 @@ export function holdingOf({
   };
 }
 
+/** Bitcoin on chain that is in no channel, as far as the balance says. */
+export const coinsOf = ({
+  pending,
+}: Pick<WalletSnapshot['balance'], 'pending'>): number =>
+  pending ? pending.unconfirmedSats + pending.confirmedSats : 0;
+
+/**
+ * Whether bitcoin on chain stays there for good. A wallet that can hold an
+ * asset has one channel, and no coin moves into it but its first deposit, which
+ * makes it. So one that holds nothing but coins, and can receive nothing, may
+ * still be waiting for that. Nobody is told of the bitcoin under an asset.
+ */
+export const coinsStay = ({
+  wallet,
+  unit,
+  balance,
+}: Pick<WalletSnapshot, 'wallet' | 'unit' | 'balance'>): boolean =>
+  !!wallet.assets &&
+  !unit &&
+  !!balance.pending &&
+  (balance.totalSats > coinsOf(balance) || balance.receivableSats > 0);
+
 /** The two things a wallet's money does, each with a screen of its own. */
 export type Way = 'send' | 'receive';
 
@@ -90,6 +112,24 @@ export const canStillBePaid = (
   snapshot: Standing,
 ): boolean =>
   !isShut(snapshot) && assetIdOf(asset?.unit) === assetIdOf(snapshot.unit);
+
+/** Whether a switch has ended, whichever way. */
+export const isOver = ({ phase }: Pick<Conversion, 'phase'>): boolean =>
+  phase === 'done' || phase === 'returned' || phase === 'closed';
+
+/** What keeps a switch from seeing its blocks, as wallet-core codes it. */
+const WAITS_FOR = new Set(['CHAIN_NO_ANSWER', 'CHAIN_SILENT']);
+
+/**
+ * What a switch under way waits for beside its blocks, as its code, or null.
+ * One that is held, or has ended, has its reason in its own words.
+ */
+export const waitOf = (conversion: Conversion): string | null => {
+  const { held, reason } = conversion;
+  return reason && WAITS_FOR.has(reason) && !held && !isOver(conversion)
+    ? reason
+    : null;
+};
 
 /** Whether a switch waits for somebody, rather than going on by itself. */
 export const isStopped = (conversion: Conversion | null | undefined): boolean =>

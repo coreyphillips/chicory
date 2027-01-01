@@ -8,7 +8,7 @@ import { beyond, isAsset, isKnown, weigh } from '../../amount';
 import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import type { GlyphName } from '../../design/glyphs';
-import { isStopped } from '../../holding';
+import { coinsOf, coinsStay, isStopped } from '../../holding';
 import type { HeldTint } from '../../stage/StageContext';
 
 /**
@@ -46,6 +46,12 @@ export interface VesselVisual {
    * drawn as honey bars beside what is out of reach. 0 without a hold.
    */
   onHold: number;
+  /**
+   * The share that stays on chain beside the one channel of a wallet that can
+   * hold an asset (`ApartVisual.still`), in dust at the right end: it is not on
+   * its way, and no channel that is away holds it. 0 in every other wallet.
+   */
+  apart: number;
   /**
    * The arriving share: bloom glass, dust seeds below the channel floor,
    * honey or radish glass when it is held up, or a sage wash once a splice
@@ -206,27 +212,26 @@ export function holdVisual(
  */
 export interface ApartVisual {
   sats: number;
+  /**
+   * How much of it stays there for good (`coinsStay`): all of it, or none while
+   * it may be the first deposit, which is on its way into the channel it makes.
+   */
+  still: number;
   /** What else is pending, which is on its way. */
   rest: number;
   words: string | null;
 }
 
-export function apartVisual({
-  wallet,
-  unit,
-  balance,
-  notes,
-}: Pick<
-  WalletSnapshot,
-  'wallet' | 'unit' | 'balance' | 'notes'
->): ApartVisual | null {
-  const { pending } = balance;
-  if (!wallet.assets || unit || !pending) return null;
-  const sats = pending.unconfirmedSats + pending.confirmedSats;
-  if (!(sats > 0)) return null;
+export function apartVisual(
+  snapshot: Pick<WalletSnapshot, 'wallet' | 'unit' | 'balance' | 'notes'>,
+): ApartVisual | null {
+  const { wallet, unit, balance, notes } = snapshot;
+  if (!wallet.assets || unit || !(coinsOf(balance) > 0)) return null;
+  const sats = coinsOf(balance);
   const words = notes.find(note => /^[\d,]+ sats are on chain\b/.test(note));
   return {
     sats,
+    still: coinsStay(snapshot) ? sats : 0,
     rest: Math.max(0, balance.pendingSats - sats),
     words: words ?? null,
   };
@@ -262,8 +267,9 @@ export const CHANNEL_FLOOR_SATS = 25_000;
  * confirmation.
  *
  * Money out of reach (`unreachableSats`) swells the pill too, and takes its
- * share of it beside the spendable part and the glass. What the glass looks
- * like still answers only for the money in flight.
+ * share of it beside the spendable part and the glass. So do coins that stay on
+ * chain, `still` sats of what is pending. What the glass looks like answers only
+ * for the money in flight, which is neither.
  *
  * An asset's units are shared out as exactly as they are drawn (`weigh`). The
  * record is about bitcoin's channel, and says nothing of them, and while part
@@ -273,27 +279,30 @@ export function vesselVisual(
   balance: Balance,
   lfbw: Lfbw,
   connected = true,
+  still = 0,
 ): VesselVisual {
   const gap = unreachableSats(balance);
   const sats = inSats(balance);
   const [available, pending, away] = sats
     ? [
         Math.max(0, balance.availableSats),
-        Math.max(0, balance.pendingSats),
+        Math.max(0, balance.pendingSats - still),
         Number(gap),
       ]
     : weigh([balance.availableSats, balance.pendingSats, gap]);
   const onHold = sats ? Math.max(0, balance.heldSats ?? 0) : 0;
   const inFlight = pending > 0;
-  const whole = available + away + onHold + pending;
+  const whole = available + away + onHold + still + pending;
   const plain: VesselVisual = {
-    weight: inFlight || away > 0 || onHold > 0 ? 'swollen' : 'hairline',
+    weight:
+      inFlight || away > 0 || onHold > 0 || still > 0 ? 'swollen' : 'hairline',
     solid: whole > 0 ? available / whole : 1,
     unreachable: whole > 0 ? away / whole : 0,
     // Units are never out of reach because a channel is away: a payment has set
     // them aside, or the channel carries none.
     reach: away > 0 ? (connected || !sats ? 'held' : 'unplugged') : null,
     onHold: whole > 0 ? onHold / whole : 0,
+    apart: whole > 0 ? still / whole : 0,
     fill: 'glass',
     sheen: inFlight ? 'sweep' : 'none',
     glyph: null,
@@ -375,6 +384,7 @@ export function switchVisual(conversion: Conversion): VesselVisual {
     solid: 0,
     unreachable: 0,
     onHold: 0,
+    apart: 0,
     reach: null,
     fill: stopped ? 'honey' : 'glass',
     sheen: stopped ? 'none' : 'slow',

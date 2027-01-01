@@ -7,6 +7,17 @@ const MAX_REQUEST = 64 * 1024;
 const MAX_RESPONSE = 8 * 1024 * 1024;
 const controllerError = (code: string, message: string) =>
   Object.assign(new Error(message), { code });
+/**
+ * The network fee that a switch was refused for and its rate, as the Umbrel
+ * names them beside its words. Each is of use only with the other.
+ */
+const highFee = ({ feeSats, satPerVbyte }: Record<string, unknown>) =>
+  Number.isSafeInteger(feeSats) &&
+  Number(feeSats) >= 0 &&
+  Number.isFinite(satPerVbyte) &&
+  Number(satPerVbyte) > 0
+    ? { feeSats, satPerVbyte }
+    : {};
 const invalidInvitation = () =>
   controllerError(
     'INVALID_INVITATION',
@@ -290,7 +301,7 @@ export function createControllerTransport(
         ) {
           throw Object.assign(
             controllerError(packet.error.code, packet.error.message),
-            { fromController: true },
+            { fromController: true, ...highFee(packet.error) },
           );
         }
         throw failure();

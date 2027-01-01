@@ -1207,6 +1207,76 @@ describe('Vessel', () => {
       await act(async () => tree.unmount());
     });
 
+    test('coins that stay on chain are dust at the other end, and nothing runs over them', async () => {
+      const apart = { sats: 20_000, still: 20_000, rest: 0, words: null };
+      const tree = await away({
+        availableSats: 30_000,
+        pendingSats: 20_000,
+        totalSats: 100_000,
+        apart,
+      });
+      const root = tree.root.findByProps({ accessible: true });
+      expect(root.props.accessibilityLabel).toBe(
+        '30,000 sats ready to send, 20,000 sats on chain, 50,000 sats out of reach',
+      );
+      await act(async () =>
+        root.props.onLayout({
+          nativeEvent: { layout: { width: 300, height: 8 } },
+        }),
+      );
+      const colours = () =>
+        tree.root.findAllByType(Stripes).map(({ props }) => props.color);
+      expect(colours()).toEqual([palette.honey, palette.dust]);
+      // Nothing is on its way, so no light runs and no glyph names a wait.
+      expect(tree.root.findAllByType(LinearGradient)).toEqual([]);
+      expect(hosts(tree, node => flat(node).left === '100%')).toEqual([]);
+      // Half of the pill is away, then comes what can be sent, and a fifth is
+      // on chain, where the opened pill has its figure.
+      const [solid] = hosts(
+        tree,
+        node => flat(node).transformOrigin === 'left center',
+      );
+      expect(flat(solid).transform).toEqual([
+        { translateX: 150 },
+        { scaleX: expect.closeTo(0.3) },
+      ]);
+      expect(hosts(tree, node => flat(node).left === 240)).toHaveLength(1);
+      await act(async () => tree.unmount());
+    });
+
+    test('what does arrive ends where they begin', async () => {
+      const tree = await away({
+        availableSats: 50_000,
+        pendingSats: 50_000,
+        totalSats: 100_000,
+        apart: { sats: 20_000, still: 20_000, rest: 30_000, words: null },
+      });
+      await act(async () =>
+        tree.root.findByProps({ accessible: true }).props.onLayout({
+          nativeEvent: { layout: { width: 300, height: 8 } },
+        }),
+      );
+      // The glass and the light that runs over it, from half of the pill to
+      // four fifths of it.
+      const [glass] = hosts(
+        tree,
+        node => flat(node).transformOrigin === 'right center',
+      );
+      expect(flat(glass)).toMatchObject({
+        right: 60,
+        transform: [{ scaleX: expect.closeTo(0.375) }],
+      });
+      const [light] = tree.root.findAllByType(LinearGradient);
+      const clips: unknown[] = [];
+      for (let node = light.parent; node; node = node.parent) {
+        if (flat(node).overflow === 'hidden') clips.push(flat(node).right);
+      }
+      expect(clips).toContain(60);
+      // With nothing but such coins there is no glass at all.
+      expect(segmentPlaces(0, 0, 300, 1).glass).toBe(0);
+      await act(async () => tree.unmount());
+    });
+
     test('a channel reserve alone draws nothing out of reach', async () => {
       const tree = await away({
         availableSats: 87_504,

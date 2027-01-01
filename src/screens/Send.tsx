@@ -323,6 +323,7 @@ export function SendScreen({
   initialScanning = false,
   balance,
   hold,
+  coinsStay = false,
   activity,
   onScan,
   onDetail,
@@ -372,6 +373,8 @@ export function SendScreen({
   balance?: WalletSnapshot['balance'];
   /** Why a channel keeps part of the balance from being sent, if one does. */
   hold?: WalletSnapshot['fundingHold'];
+  /** Whether coins on chain stay there, so that no amount waits for them. */
+  coinsStay?: boolean;
   /** The history, which holds a request whose payment is still open. */
   activity?: Activity[];
   onScan?: (origin: Origin | null) => void;
@@ -1472,6 +1475,7 @@ export function SendScreen({
         amountSats,
         balance,
         hold,
+        coinsStay,
         addressMax: forAddressMax,
         units: asset
           ? {
@@ -1672,6 +1676,7 @@ export function SendScreen({
             amountSats: fixedSats ?? (amount ? Number(amount) : null),
             balance,
             hold,
+            coinsStay,
             addressMax: addressMax && review.max,
           }),
         ),
@@ -2525,7 +2530,7 @@ export function SendScreen({
       ? 'over-total'
       : settling
       ? 'plain'
-      : amountTone(shownSats, balance, hold);
+      : amountTone(shownSats, balance, hold, coinsStay);
     // Why an amount of an asset cannot be sent, before a price is asked for or
     // after one was: the review then waits for another amount, since asking
     // again would only cost another price.
@@ -2551,7 +2556,7 @@ export function SendScreen({
       ...(asset
         ? [refusedUnits]
         : [
-            amountWords(tone, Number(shownAmount) || 0, balance, hold),
+            amountWords(tone, shownSats, balance, hold, coinsStay),
             amountFailure?.message,
           ]),
     ]

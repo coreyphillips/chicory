@@ -612,6 +612,44 @@ describe('bitcoin on chain beside the one channel', () => {
     await leave(tree);
   });
 
+  test('is drawn as money that stays, and a first deposit as before', async () => {
+    const read = await preview();
+    const tree = await mount(<OnCanvas read={read} />);
+    const look = () => tree.root.findByType(Vessel).props.apart;
+    expect(look()).toMatchObject({ sats: 50_000, still: 50_000 });
+    const first = {
+      ...read.balance,
+      totalSats: 50_000,
+      availableSats: 0,
+      receivableSats: 0,
+    };
+    await show(tree, { ...read, balance: first });
+    expect(look()).toMatchObject({ sats: 50_000, still: 0 });
+    await leave(tree);
+  });
+
+  test('does not make Send say that the rest of an amount is arriving', async () => {
+    const read = await preview();
+    const tree = await mount(<OnCanvas read={read} />);
+    await act(async () => stage.actions.openSend());
+    await enterAmount(tree, String(read.balance.availableSats + 10_000));
+    const hint = () =>
+      tree.root.findAll(
+        node =>
+          typeof node.type === 'string' &&
+          node.props.accessibilityLabel === copy.amount.field,
+      )[0].props.accessibilityHint;
+    const ready = copy.amount.spoken(read.balance.availableSats);
+    expect(hint()).toBe(`${ready} ready to send, 50,000 sats on chain.`);
+    // It is, in a wallet that moves its coins into the channel.
+    await show(tree, {
+      ...read,
+      wallet: { ...read.wallet, assets: undefined },
+    });
+    expect(hint()).toBe(copy.amount.overSpendable);
+    await leave(tree);
+  });
+
   test('still arrives in a wallet that moves it into its channel', async () => {
     const tree = await mount(<OnCanvas read={bitcoin()} />);
     expect(bar(tree)).toEqual([

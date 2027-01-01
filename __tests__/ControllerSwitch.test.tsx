@@ -5,7 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act } from 'react-test-renderer';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
-import { assetMessage } from '@beignet/wallet-core';
+import { assetMessage, refusalMessage } from '@beignet/wallet-core';
 import type {
   Activity,
   AssetUnit,
@@ -142,7 +142,7 @@ interface Umbrel {
   ahead: number;
   wallet: WalletSnapshot;
   offers: AssetUnit[] | Error;
-  price: (to: string | null) => unknown;
+  price: (to: string | null, satPerVbyte?: number) => unknown;
   start: (review: ConversionReview) => unknown;
   known: (id: string) => unknown;
   /** What it was asked, but for reads of the wallet. */
@@ -172,7 +172,8 @@ const answer = async ({ op, action, args = [] }: Record<string, any>) => {
     if (umbrel.offers instanceof Error) throw umbrel.offers;
     return umbrel.offers;
   }
-  if (action === 'quoteConversion') return umbrel.price(args[0].to);
+  if (action === 'quoteConversion')
+    return umbrel.price(args[0].to, args[0].satPerVbyte);
   if (action === 'convert') return umbrel.start(args[0]);
   if (action === 'getConversion') return umbrel.known(args[0]);
   throw new Error(`Not a call of a switch: ${action}`);
@@ -696,6 +697,226 @@ describe('the price', () => {
   });
 });
 
+describe('a price that is refused for its network fee', () => {
+  const quotes = () =>
+    umbrel.asked.flatMap(([name, input]) =>
+      name === 'quoteConversion' ? [input] : [],
+    );
+  /** As the Umbrel refuses it: in words that know no way but to wait. */
+  const refuse = (feeSats: number, satPerVbyte: number) => {
+    const message = refusalMessage('SWITCH_FEE_HIGH', { feeSats });
+    throw Object.assign(coded('SWITCH_FEE_HIGH', message), {
+      feeSats,
+      satPerVbyte,
+    });
+  };
+  /** Given for `rate` alone, at a fee of 22,500 sats. */
+  const dearAt = (rate: number) => (to: string | null, named?: number) => {
+    if (named !== rate) refuse(22_500, rate);
+    return to === null ? toBitcoin() : toUsdt({ feeSats: 22_500 });
+  };
+  const fee = () => words.feeHigh('\u{20BF}22,500');
+
+  test.each<[string, Parameters<typeof inBitcoin>[0], string, string]>([
+    ['to an asset', {}, SEE_USDT, TO_USDT],
+    [
+      'to bitcoin',
+      { unit: usdt, assetBalance: assetBalanceOf() },
+      SEE_BITCOIN,
+      TO_BITCOIN,
+    ],
+  ])(
+    '%s says the fee, and is given on a tap that takes it',
+    async (_name, assets, see, hold) => {
+      const to = see === SEE_USDT ? usdt.assetId : null;
+      umbrel.wallet = inBitcoin(assets);
+      umbrel.price = dearAt(20.5);
+      await priced(see);
+      expect(drawn()).toContain(fee());
+      expect(fee()).toContain('more than a tenth of what it moves');
+      // In place of the words that came, which know no way but to wait.
+      expect(drawn()).not.toContain('Try again when fees are lower');
+      // Heard with its amount in sats.
+      expect(control(words.feeHigh('22,500 sats'))).toBeDefined();
+      expect(control(words.askWithFee).accessibilityHint).toBe(words.seeHint);
+      expect(canHold(hold)).toBe(false);
+      await pass(3 * READ);
+      expect(quotes()).toEqual([{ to }]);
+      await press(page, words.askWithFee);
+      expect(quotes()).toEqual([{ to }, { to, satPerVbyte: 20.5 }]);
+      // It was for the price alone. The switch takes the hold it always took.
+      expect(canHold(hold)).toBe(true);
+      expect(times('convert')).toBe(0);
+      await activate(page, hold);
+      expect(times('convert')).toBe(1);
+    },
+  );
+
+  test('says the new figures when fees have gone up meanwhile', async () => {
+    umbrel.price = () => refuse(22_500, 20.5);
+    await priced();
+    // The Umbrel gives no figure for a rate that is too low by then. What the
+    // fee is now, it says to whoever names none.
+    umbrel.price = (_to, named) => {
+      if (named === 20.5) throw coded('SWITCH_FEERATE');
+      if (named === undefined) refuse(31_000, 28);
+      return toUsdt({ feeSats: 31_000 });
+    };
+    await press(page, words.askWithFee);
+    expect(canHold(TO_USDT)).toBe(false);
+    expect(drawn()).toContain(words.feeHigh('\u{20BF}31,000'));
+    expect(drawn()).not.toContain('22,500');
+    await press(page, words.askWithFee);
+    expect(quotes().slice(1)).toEqual([
+      { to: usdt.assetId, satPerVbyte: 20.5 },
+      { to: usdt.assetId },
+      { to: usdt.assetId, satPerVbyte: 28 },
+    ]);
+    expect(canHold(TO_USDT)).toBe(true);
+    // The price that came is the one that stays.
+    await press(page, words.notNow);
+    expect(drawn()).not.toContain('a tenth of what it moves');
+    expect(find(page, words.askWithFee)).toBeUndefined();
+    await press(page, SEE_USDT);
+    expect(quotes()).toHaveLength(4);
+  });
+
+  test('is told so where nobody can say what the fee is', async () => {
+    umbrel.price = dearAt(20.5);
+    await priced();
+    umbrel.price = () => {
+      throw coded('SWITCH_FEERATE');
+    };
+    await press(page, words.askWithFee);
+    expect(drawn()).toContain(assetMessage('SWITCH_FEERATE'));
+    expect(find(page, words.askWithFee)).toBeUndefined();
+    await press(page, SEE_USDT);
+    expect(quotes()).toEqual([
+      { to: usdt.assetId },
+      { to: usdt.assetId, satPerVbyte: 20.5 },
+      { to: usdt.assetId },
+      { to: usdt.assetId },
+    ]);
+  });
+
+  test('stays where it was read while it is asked for again, once', async () => {
+    let give!: (review: ConversionReview) => void;
+    umbrel.price = (_to, named) =>
+      named === undefined
+        ? refuse(22_500, 20.5)
+        : new Promise(resolve => {
+            give = resolve;
+          });
+    await priced();
+    await press(page, words.askWithFee);
+    expect(control(words.askWithFee).accessibilityState).toEqual({
+      disabled: true,
+      busy: true,
+    });
+    expect(drawn()).toContain(fee());
+    expect(drawn()).toContain(words.askingPrice);
+    // Nor is another one asked for beside it.
+    expect(isOff(words.see('EURX'))).toBe(true);
+    await act(async () => give(toUsdt()));
+    expect(canHold(TO_USDT)).toBe(true);
+    expect(quotes()).toHaveLength(2);
+  });
+
+  test('is plainly asked for once the price at that fee has run out', async () => {
+    umbrel.price = dearAt(20.5);
+    await priced();
+    await press(page, words.askWithFee);
+    await pass(3 * MINUTE);
+    await press(page, words.again);
+    expect(quotes()).toEqual([
+      { to: usdt.assetId },
+      { to: usdt.assetId, satPerVbyte: 20.5 },
+      { to: usdt.assetId },
+    ]);
+    expect(drawn()).toContain(fee());
+    expect(find(page, words.askWithFee)).toBeDefined();
+  });
+
+  test('is not asked for with it while nobody can, and is gone with another unit', async () => {
+    umbrel.price = dearAt(20.5);
+    await priced();
+    umbrel.online = false;
+    await pass(READ);
+    expect(isOff(words.askWithFee)).toBe(true);
+    umbrel.online = true;
+    umbrel.spend = false;
+    await pass(READ);
+    expect(isOff(words.askWithFee)).toBe(true);
+    umbrel.spend = true;
+    await pass(READ);
+    umbrel.price = () => toUsdt();
+    await press(page, words.see('EURX'));
+    await press(page, words.notNow);
+    expect(drawn()).not.toContain('a tenth of what it moves');
+  });
+
+  test('is shown though the balance is hidden, as it was asked for to be seen', async () => {
+    umbrel.price = dearAt(20.5);
+    await launch();
+    await act(async () => {
+      page.root.findByType(Canvas).props.view.setHidden(true);
+    });
+    await settings();
+    await row();
+    await press(page, SEE_USDT);
+    expect(drawn()).toContain(fee());
+  });
+
+  test('is told in the words that came where nobody says the fee, or for a hold', async () => {
+    const plain = assetMessage('SWITCH_FEE_HIGH');
+    umbrel.price = () => {
+      throw coded('SWITCH_FEE_HIGH');
+    };
+    await priced();
+    expect(drawn()).toContain(plain);
+    expect(find(page, words.askWithFee)).toBeUndefined();
+    umbrel.price = () => toUsdt();
+    umbrel.start = () => refuse(22_500, 20.5);
+    await press(page, SEE_USDT);
+    await activate(page, TO_USDT);
+    expect(drawn()).toContain(
+      words.nothing(refusalMessage('SWITCH_FEE_HIGH', { feeSats: 22_500 })),
+    );
+    expect(find(page, words.askWithFee)).toBeUndefined();
+  });
+});
+
+describe('a switch of less or more than the network allows', () => {
+  const limits = { leastSats: 100_000, mostSats: 1_000_000 };
+
+  test.each([
+    [
+      'SWITCH_BELOW_LIMIT',
+      98_300,
+      'A switch to an asset takes at least 100,000 sats, and this one would give about 98,300 sats. A payment to this wallet can change that.',
+    ],
+    [
+      'SWITCH_ABOVE_LIMIT',
+      1_212_000,
+      'A switch to an asset takes at most 1,000,000 sats, and this one would give about 1,212,000 sats. Pay some of it out first.',
+    ],
+  ])('%s says the bound and what it would give', async (code, sats, said) => {
+    const details = { limits, givesAbout: { sats } };
+    umbrel.price = () => {
+      throw coded(code, refusalMessage(code, details));
+    };
+    await priced();
+    expect(drawn()).toContain(said);
+    expect(canHold(TO_USDT)).toBe(false);
+    expect(find(page, words.askWithFee)).toBeUndefined();
+    // It is the answer to the tap. Nothing else is asked for it.
+    expect(umbrel.asked.map(([name]) => name)).toEqual([
+      'listAssets',
+      'quoteConversion',
+    ]);
+  });
+});
+
 describe('the hold', () => {
   test('starts the switch once, with the price as it was given', async () => {
     const start = starting();
@@ -923,6 +1144,148 @@ describe('after the hold', () => {
   });
 });
 
+describe('a switch that waits for its Bitcoin server', () => {
+  const HOUR = 60 * MINUTE;
+  /** As the Umbrel tells it, in its words too, for `lasted` by its own clock. */
+  const waiting = (
+    reason = 'CHAIN_NO_ANSWER',
+    lasted: number | null = 25 * MINUTE,
+    over: Partial<Conversion> = {},
+  ) =>
+    conversionOf('confirming', {
+      reason,
+      message: `${assetMessage('confirming')} ${assetMessage(reason)}`,
+      ...(lasted === null ? {} : { since: Date.now() + umbrel.ahead - lasted }),
+      ...over,
+    });
+  const inSwitch = (conversion: Conversion) =>
+    inBitcoin({ conversion }, [{ ...rowOf(conversion), status: 'pending' }]);
+  const spoken = () => {
+    forgetSpoken();
+    return jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockClear();
+  };
+
+  test.each(['CHAIN_NO_ANSWER', 'CHAIN_SILENT'])(
+    '%s: its page says so under the blocks, and nothing else does',
+    async reason => {
+      const said = spoken();
+      umbrel.wallet = inSwitch(waiting(reason));
+      await launch();
+      expect(allText(page)).toContain(assetMessage('confirming'));
+      expect(allText(page)).not.toContain(assetMessage(reason));
+      expect(closedBy(shared(), 'send')).toBe(assetMessage('confirming'));
+      expect(shared().activity[0].conversion?.message).toBe(
+        assetMessage('confirming'),
+      );
+      await settings();
+      expect(allText(page)).not.toContain(assetMessage(reason));
+      await row();
+      const lines = visibleText(page);
+      const note = [
+        assetMessage(reason),
+        words.waited('about 25 minutes'),
+        words.serverThere,
+      ].join(' ');
+      expect(lines).toContain(note);
+      expect(lines.indexOf(note)).toBeGreaterThan(
+        lines.indexOf(held.blocksOf(1, 3)),
+      );
+      // How the switch itself stands is said as it always was.
+      expect(lines).toContain(assetMessage('confirming'));
+      expect(JSON.stringify(said.mock.calls)).not.toContain(
+        assetMessage(reason),
+      );
+      expect((await kept()).conversion?.message).toBe(
+        assetMessage('confirming'),
+      );
+    },
+  );
+
+  test.each<[string, number | null, string | null]>([
+    ['not since when', null, null],
+    ['less than ten minutes', 9 * MINUTE, null],
+    ['ten minutes', 10 * MINUTE, 'about 10 minutes'],
+    ['almost an hour', 59 * MINUTE, 'about 59 minutes'],
+    ['an hour', 70 * MINUTE, 'about an hour'],
+    ['some hours', 5 * HOUR, 'about 5 hours'],
+    ['days', 50 * HOUR, 'about 2 days'],
+  ])('for %s', async (_name, lasted, span) => {
+    // The times are of the Umbrel's clock.
+    umbrel.ahead = 40 * MINUTE;
+    umbrel.wallet = inSwitch(waiting('CHAIN_SILENT', lasted));
+    await look();
+    expect(visibleText(page)).toContain(
+      [
+        assetMessage('CHAIN_SILENT'),
+        ...(span ? [words.waited(span)] : []),
+        words.serverThere,
+      ].join(' '),
+    );
+  });
+
+  test('is counted on while the page is open, and goes when the server is back', async () => {
+    umbrel.wallet = inSwitch(waiting('CHAIN_NO_ANSWER', 9 * MINUTE));
+    await look();
+    expect(drawn()).toContain(assetMessage('CHAIN_NO_ANSWER'));
+    expect(drawn()).not.toContain('It has been so');
+    await pass(MINUTE);
+    expect(drawn()).toContain(words.waited('about 10 minutes'));
+    umbrel.wallet = inSwitch(conversionOf('confirming', { confirmations: 2 }));
+    await pass(READ);
+    expect(drawn()).not.toContain(assetMessage('CHAIN_NO_ANSWER'));
+    expect(drawn()).not.toContain(words.serverThere);
+    expect(drawn()).toContain(held.blocksOf(2, 3));
+  });
+
+  test('is not claimed while nobody answers, nor of a view that was kept', async () => {
+    umbrel.wallet = inSwitch(waiting());
+    await look();
+    expect(drawn()).toContain(assetMessage('CHAIN_NO_ANSWER'));
+    umbrel.online = false;
+    await pass(READ);
+    expect(drawn()).not.toContain(assetMessage('CHAIN_NO_ANSWER'));
+    expect(drawn()).toContain(held.blocksOf(1, 3));
+    await close();
+    await look();
+    expect(drawn()).toContain(assetMessage('confirming'));
+    expect(drawn()).not.toContain(assetMessage('CHAIN_NO_ANSWER'));
+    umbrel.online = true;
+    await pass(READ);
+    expect(drawn()).toContain(assetMessage('CHAIN_NO_ANSWER'));
+  });
+
+  test('is heard once as it begins, while its page is open', async () => {
+    umbrel.wallet = inSwitch(conversionOf('confirming'));
+    await look();
+    const said = spoken();
+    const heard = () =>
+      said.mock.calls.filter(([text]) =>
+        text.includes(assetMessage('CHAIN_NO_ANSWER')),
+      ).length;
+    umbrel.wallet = inSwitch(waiting());
+    await pass(READ);
+    expect(heard()).toBe(1);
+    await pass(2 * MINUTE);
+    expect(heard()).toBe(1);
+  });
+
+  test('says instead why it is held, where the channel has to be closed', async () => {
+    umbrel.wallet = inSwitch(
+      waiting('CHAIN_SILENT', HOUR, {
+        held: true,
+        message: assetMessage('CHANNEL_HELD'),
+      }),
+    );
+    await look();
+    expect(drawn()).toContain(assetMessage('CHANNEL_HELD'));
+    expect(drawn()).toContain(words.closeThere);
+    expect(drawn()).not.toContain(assetMessage('CHAIN_SILENT'));
+    expect(drawn()).not.toContain(words.serverThere);
+  });
+});
+
 describe('a screen reader', () => {
   const moves = () => jest.spyOn(AccessibilityInfo, 'sendAccessibilityEvent');
   /** What it has landed on since `moves` was cleared. */
@@ -975,6 +1338,38 @@ describe('a screen reader', () => {
     umbrel.wallet = inBitcoin({ conversion: conversionOf('confirming') });
     expect(await after(() => pass(READ))).toEqual([]);
     expect(drawn()).toContain(assetMessage('confirming'));
+  });
+
+  test('hears a fee that is high, and its new figures, and goes from it to the price', async () => {
+    forgetSpoken();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockClear();
+    const heard = () =>
+      spoken.mock.calls
+        .map(([text]) => text)
+        .filter(text => text.includes('a tenth of what it moves'));
+    const fees = [
+      { feeSats: 22_500, satPerVbyte: 20.5 },
+      { feeSats: 31_000, satPerVbyte: 28 },
+    ];
+    umbrel.price = () => {
+      const high = fees.shift();
+      if (!high) return toUsdt();
+      throw Object.assign(coded('SWITCH_FEE_HIGH'), high);
+    };
+    await look();
+    expect(await after(() => press(page, SEE_USDT))).toEqual([]);
+    expect(heard()).toEqual([words.feeHigh('22,500 sats')]);
+    expect(await after(() => press(page, words.askWithFee))).toEqual([]);
+    expect(heard()).toEqual([
+      words.feeHigh('22,500 sats'),
+      words.feeHigh('31,000 sats'),
+    ]);
+    expect(await after(() => press(page, words.askWithFee))).toEqual([
+      held.gives,
+    ]);
+    expect(heard()).toHaveLength(2);
   });
 
   test('hears each step of the switch once, and its end', async () => {

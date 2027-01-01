@@ -143,7 +143,7 @@ Run the notification checks from the repository root.
 
 ```sh
 npm test -- --runInBand __tests__/ControllerReceiptAlerts.test.tsx __tests__/NativeReceipts.test.ts __tests__/NativeTap.test.ts
-(cd android && ./gradlew :app:testDebugUnitTest --tests com.chicory.ReceiptPushServiceTest)
+(cd android && ./gradlew :app:testDebugUnitTest --tests com.chicory.ReceiptPushServiceTest --tests com.chicory.LaunchRequestTest)
 swiftc ios/chicory/ReceiptTap.swift native-tests/receipt-alerts/main.swift -o /tmp/chicory-receipt-tap-test
 /tmp/chicory-receipt-tap-test
 ```

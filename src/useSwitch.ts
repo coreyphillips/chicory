@@ -10,6 +10,7 @@ import type {
 } from '@beignet/wallet-core';
 import { copy } from './design/copy';
 import { haptics } from './design/haptics';
+import { isOver } from './holding';
 import { errorCode } from './scenes/send/model';
 import { MAY_BEGIN_MS, neverBegan } from './services/controllerWallet';
 import { recordDiagnostic } from './services/diagnosticLog';
@@ -24,6 +25,15 @@ const words = copy.settings.switching;
  */
 type Followed = Conversion & { until?: number };
 
+/**
+ * The network fee that there was no price for, since it is a lot for what the
+ * switch moves, and the rate that asks for the price all the same.
+ */
+export interface HighFee {
+  feeSats: number;
+  satPerVbyte: number;
+}
+
 /** The switch of a paired wallet, for the row of Settings that makes it. */
 export interface Switching {
   /** Why no price can be asked for or agreed to now, or null when one can. */
@@ -34,16 +44,20 @@ export interface Switching {
   asking: string | null | undefined;
   /** Whether a hold was made that neither its answer nor the wallet tells of. */
   starting: boolean;
-  /** Why there was no price, or no switch, and to which unit. */
-  refused: { to: string | null; message: string } | null;
+  /**
+   * Why there was no price, or no switch, and to which unit. `high` is there
+   * for a price that can still be asked for, with that fee.
+   */
+  refused: { to: string | null; message: string; high?: HighFee } | null;
   /** How the switch ended that was under way while the app was open. */
   ended: Conversion | null;
   offers: () => Promise<AssetUnit[]>;
   /**
    * Asks for a price, unless the last one is of the same unit and still good.
-   * Answers whether there is one to look at.
+   * With `satPerVbyte` it is asked for at that fee rate, which is the one it was
+   * refused for (`refused.high`). Answers whether there is one to look at.
    */
-  ask: (to: string | null) => Promise<boolean>;
+  ask: (to: string | null, satPerVbyte?: number) => Promise<boolean>;
   /** Agrees to the price, once. Answers whether a switch may have begun. */
   start: () => Promise<boolean>;
   /** Reads the wallet again. */
@@ -52,8 +66,14 @@ export interface Switching {
   seen: () => void;
 }
 
-const isOver = ({ phase }: Conversion) =>
-  phase === 'done' || phase === 'returned' || phase === 'closed';
+/** The fee that a price was refused for, where the wallet names it. */
+function highFee(reason: unknown): HighFee | undefined {
+  if (errorCode(reason) !== 'SWITCH_FEE_HIGH') return undefined;
+  const { feeSats, satPerVbyte } = reason as Partial<HighFee>;
+  return feeSats === undefined || satPerVbyte === undefined
+    ? undefined
+    : { feeSats, satPerVbyte };
+}
 
 /** What the wallet itself says: that a switch runs, or what became of `id`. */
 const wordOn = (snapshot: WalletSnapshot, id: string | undefined) =>
@@ -204,31 +224,45 @@ export function useSwitch({
   now.current = { snapshot, wallet, price, ended };
 
   const refuse = useCallback(
-    (to: string | null, reason: unknown, say = (why: string) => why) => {
+    (refusal: Switching['refused'], reason: unknown) => {
       const message = errorMessage(reason);
       const code = errorCode(reason) || undefined;
       recordDiagnostic({ phase: 'ui', code, message });
       haptics.error();
-      setRefused({ to, message: say(message) });
+      setRefused(refusal);
     },
     [],
   );
 
   const ask = useCallback(
-    async (to: string | null) => {
+    async (to: string | null, satPerVbyte?: number) => {
       const last = now.current.price;
       if (busy.current || now.current.wallet?.conversion) return false;
-      setRefused(null);
+      // Asked for again with its fee, the price stays refused for it until
+      // there is an answer, under the control that was tapped.
+      const again = satPerVbyte !== undefined;
+      if (!again) setRefused(null);
       follow(null);
       if (last?.to === to && Date.now() < last.expiresAt) return true;
       busy.current = true;
       setPrice(null);
       setAsking(to);
       try {
-        setPrice(await client.quoteConversion({ to }));
+        const asked = client.quoteConversion(
+          again ? { to, satPerVbyte } : { to },
+        );
+        const review = await asked.catch(reason => {
+          // Fees are past that rate by now, which is said without a figure.
+          // What the fee is, only a question without a rate brings up.
+          if (!again || errorCode(reason) !== 'SWITCH_FEERATE') throw reason;
+          return client.quoteConversion({ to });
+        });
+        setPrice(review);
+        setRefused(null);
         return true;
       } catch (reason) {
-        refuse(to, reason);
+        const message = errorMessage(reason);
+        refuse({ to, message, high: highFee(reason) }, reason);
         return false;
       } finally {
         busy.current = false;
@@ -281,7 +315,8 @@ export function useSwitch({
       // An error says that nothing began.
       follow(null);
       keep();
-      refuse(review.to, reason, words.nothing);
+      const message = words.nothing(errorMessage(reason));
+      refuse({ to: review.to, message }, reason);
       return false;
     } finally {
       busy.current = false;

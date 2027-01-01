@@ -12,6 +12,7 @@ import type {
   WalletSnapshot,
 } from '@beignet/wallet-core';
 import { costOf } from '../amount';
+import { waitOf } from '../holding';
 import type { WalletAdapter } from './wallet';
 import type { ControllerProfile } from './controllerSelection';
 import type { createControllerTransport } from './controllerTransport';
@@ -198,10 +199,38 @@ export function controllerWallet(
   // Switches started here whose start got no answer, and until when each may
   // still begin.
   const starts = new Map<string, { review: ConversionReview; until: number }>();
+  /**
+   * A switch with its time by this phone's clock. Its words say how far it is,
+   * and are said wherever it is named. That it waits for its Bitcoin server is
+   * taken out of them, for its own page to say (`waitOf`).
+   */
+  function asSaidHere(conversion: Conversion): Conversion {
+    const { phase, message, since } = conversion;
+    const waits = waitOf(conversion) !== null;
+    if (!waits && since === undefined) return conversion;
+    return {
+      ...conversion,
+      message: waits ? assetMessage(phase) : message,
+      ...(since === undefined ? {} : { since: since + ahead }),
+    };
+  }
+  /** The wallet with each switch in it said so, or itself where none changes. */
+  function withSwitches(snapshot: WalletSnapshot): WalletSnapshot {
+    const { conversion } = snapshot;
+    const here = conversion && asSaidHere(conversion);
+    const activity = snapshot.activity.map(row => {
+      const said = row.conversion && asSaidHere(row.conversion);
+      return said === row.conversion ? row : { ...row, conversion: said };
+    });
+    return here === conversion &&
+      activity.every((row, at) => row === snapshot.activity[at])
+      ? snapshot
+      : { ...snapshot, conversion: here, activity };
+  }
   /** The Umbrel's word on a switch, which counts alone once it knows of it. */
   function told(id: string, conversion: Conversion) {
     if (conversion.phase !== 'uncertain') starts.delete(id);
-    return conversion;
+    return asSaidHere(conversion);
   }
   /** A switch that may have begun, as wallet-core tells it. */
   const unsure = (review: ConversionReview): Conversion => ({
@@ -355,10 +384,9 @@ export function controllerWallet(
       readAt = snapshot.updatedAt;
       const { conversion } = snapshot;
       if (conversion?.id) told(conversion.id, conversion);
-      const activity = withSent(snapshot);
-      return activity === snapshot.activity
-        ? snapshot
-        : { ...snapshot, activity };
+      const read = withSwitches(snapshot);
+      const activity = withSent(read);
+      return activity === read.activity ? read : { ...read, activity };
     },
     async quoteMax(input) {
       spend();

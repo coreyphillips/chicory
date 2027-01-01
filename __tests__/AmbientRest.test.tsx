@@ -427,6 +427,25 @@ describe('a read', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  test('coins that stop being on their way wake it, where they stay on chain', () => {
+    const none = {
+      unconfirmedSats: 0,
+      confirmedSats: 0,
+      openingSats: 0,
+      splicingSats: 0,
+      closingSats: 0,
+      erroredSats: 0,
+    };
+    // A channel that closes, and then the coins that it gave back.
+    const [arriving, apart] = [
+      { ...none, closingSats: 11_500 },
+      { ...none, confirmedSats: 11_500 },
+    ].map(pending =>
+      shownBy(snapshotOf({ wallet: { assets: true }, balance: { pending } })),
+    );
+    expect(arriving).not.toBe(apart);
+  });
+
   test('a switch that moves on wakes it, on Home and in the list', () => {
     const steps = [
       null,

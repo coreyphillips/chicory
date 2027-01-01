@@ -5,6 +5,7 @@
  */
 import React, { useState } from 'react';
 import type { ReactNode } from 'react';
+import { refusalMessage } from '@beignet/wallet-core';
 import type {
   AssetUnit,
   Conversion,
@@ -20,6 +21,8 @@ import { assetUnitOf, hex } from './fixtures';
 export interface PairedUmbrel {
   offers?: AssetUnit[] | Error;
   price?: ConversionReview | Error;
+  /** The same, asked for with the fee that it was refused for. */
+  priceAtFee?: ConversionReview | Error;
   start?: Conversion | Error;
   /** What the wallet is read as after a hold, if that is another. */
   after?: WalletSnapshot;
@@ -46,6 +49,14 @@ export const priceOf = (
   ...over,
 });
 
+/** Why there is no price: the switch costs `feeSats` now, which is a lot for it. */
+export const feeHigh = (feeSats: number) =>
+  Object.assign(new Error(refusalMessage('SWITCH_FEE_HIGH', { feeSats })), {
+    code: 'SWITCH_FEE_HIGH',
+    feeSats,
+    satPerVbyte: 20.5,
+  });
+
 const told = <T,>(answer: T | Error | undefined) =>
   new Promise<T>((resolve, reject) => {
     if (answer instanceof Error) reject(answer);
@@ -58,6 +69,7 @@ function Preferences({
   hidden,
   offers,
   price,
+  priceAtFee,
   start,
   after,
   live = true,
@@ -65,7 +77,8 @@ function Preferences({
 }: PairedUmbrel & { read: WalletSnapshot; hidden: boolean }) {
   const [client] = useState(() => ({
     listAssets: () => told(offers),
-    quoteConversion: () => told(price),
+    quoteConversion: ({ satPerVbyte }: { satPerVbyte?: number | null }) =>
+      told(satPerVbyte ? priceAtFee : price),
     convert: () => told(start),
     getConversion: () => told<Conversion>(undefined),
   }));

@@ -1,7 +1,11 @@
 import React from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { act } from 'react-test-renderer';
-import { DemoWalletClient, assetMessage } from '@beignet/wallet-core';
+import {
+  DemoWalletClient,
+  assetMessage,
+  refusalMessage,
+} from '@beignet/wallet-core';
 import type {
   Activity,
   Conversion,
@@ -27,7 +31,7 @@ import {
 } from '../../test-support/fixtures';
 import { guard, mount } from '../../test-support/guard';
 import type { GuardedState } from '../../test-support/guard';
-import { Paired, priceOf } from '../../test-support/paired';
+import { Paired, feeHigh, priceOf } from '../../test-support/paired';
 import type { PairedUmbrel } from '../../test-support/paired';
 import { activate, press } from '../../test-support/query';
 
@@ -256,8 +260,10 @@ const OFFERS = [
   }),
   assetUnitOf({ assetId: 'e6'.repeat(32), name: null, ticker: null }),
 ];
-const refusal = (code: string) =>
-  Object.assign(new Error(assetMessage(code)), { code });
+const refusal = (
+  code: string,
+  details?: Parameters<typeof refusalMessage>[1],
+) => Object.assign(new Error(refusalMessage(code, details)), { code });
 const inBitcoin = (over: Parameters<typeof snapshotOf>[0] = {}) =>
   snapshotOf({ ...over, wallet: { ...MAINNET, assets: true } });
 /** A price back to bitcoin that the asset does not cover, with all it can say. */
@@ -273,17 +279,24 @@ const back = priceOf({
 
 /**
  * Settings of a paired wallet on the row that switches it, `asked` for the
- * price of a unit there, and `held` to agree to that.
+ * price of a unit there, `again` with the fee it was refused for, and `held` to
+ * agree to that.
  */
 const paired = (
   name: string,
   read: WalletSnapshot,
   {
     asked,
+    again,
     held,
     hidden,
     ...umbrel
-  }: PairedUmbrel & { asked?: string; held?: boolean; hidden?: boolean } = {},
+  }: PairedUmbrel & {
+    asked?: string;
+    again?: boolean;
+    held?: boolean;
+    hidden?: boolean;
+  } = {},
 ): GuardedState => ({
   name: `paired: ${name}`,
   render: async () => {
@@ -294,6 +307,7 @@ const paired = (
     );
     await act(async () => stage.actions.openUnit());
     if (asked) await press(tree, words.see(asked));
+    if (again) await press(tree, words.askWithFee);
     if (asked && held) await activate(tree, words.hold(asked));
     return tree;
   },
@@ -381,6 +395,32 @@ const GUARDED: GuardedState[] = [
     asked: 'USDT',
     price: refusal('SWITCH_BUSY'),
   }),
+  paired('less than a switch takes', inBitcoin(), {
+    asked: 'USDT',
+    price: refusal('SWITCH_BELOW_LIMIT', {
+      limits: { leastSats: 100_000, mostSats: 1_000_000 },
+      givesAbout: { sats: 98_300 },
+    }),
+  }),
+  paired('no price, its fee is high', inBitcoin(), {
+    asked: 'USDT',
+    price: feeHigh(22_500),
+  }),
+  paired('no price back to bitcoin, its fee is high', holding(), {
+    asked: 'Bitcoin',
+    price: feeHigh(22_500),
+  }),
+  paired('asking for a price with a fee that is high', inBitcoin(), {
+    asked: 'USDT',
+    price: feeHigh(22_500),
+    again: true,
+  }),
+  paired('no price, its fee has gone up', inBitcoin(), {
+    asked: 'USDT',
+    price: feeHigh(22_500),
+    again: true,
+    priceAtFee: feeHigh(31_000),
+  }),
   paired('a price', inBitcoin(), { asked: 'USDT', price: priceOf() }),
   paired('a price, hidden', inBitcoin(), {
     asked: 'USDT',
@@ -419,6 +459,19 @@ const GUARDED: GuardedState[] = [
     paired(
       `a switch: ${phase}`,
       inBitcoin({ assets: { conversion: conversionOf(phase) } }),
+    ),
+  ),
+  ...['CHAIN_NO_ANSWER', 'CHAIN_SILENT'].map(reason =>
+    paired(
+      `a switch that waits for its server: ${reason}`,
+      inBitcoin({
+        assets: {
+          conversion: conversionOf('confirming', {
+            reason,
+            since: Date.now() - 1_500_000,
+          }),
+        },
+      }),
     ),
   ),
   ...Object.entries(EVERY).flatMap(([name, item]) => [
