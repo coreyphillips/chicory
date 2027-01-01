@@ -157,6 +157,88 @@ describe('an amount past what can be sent', () => {
   });
 });
 
+describe('an amount in a wallet whose coins stay on chain', () => {
+  const NONE = {
+    unconfirmedSats: 0,
+    confirmedSats: 0,
+    openingSats: 0,
+    splicingSats: 0,
+    closingSats: 0,
+    erroredSats: 0,
+  };
+  const of = (
+    availableSats: number,
+    parts: Partial<Record<keyof typeof NONE, number>>,
+  ) => {
+    const pending = { ...NONE, ...parts };
+    const pendingSats = Object.values(pending).reduce((a, b) => a + b, 0);
+    const totalSats = availableSats + pendingSats;
+    return snapshotOf({
+      balance: { totalSats, availableSats, pendingSats, pending },
+    }).balance;
+  };
+  const refused = (
+    amountSats: number | null,
+    balance: ReturnType<typeof of>,
+    coinsStay: boolean,
+  ) =>
+    sendFailure(
+      Object.assign(new Error('short'), { code: 'INSUFFICIENT_FUNDS' }),
+      { message: 'short', amountSats, balance, coinsStay },
+    );
+
+  test('is simply too much once it is past the channel', () => {
+    const balance = of(60_000, {
+      confirmedSats: 20_000,
+      unconfirmedSats: 5_000,
+    });
+    for (const sats of [60_001, 85_000]) {
+      expect(amountTone(sats, balance, undefined, true)).toBe('over-total');
+      expect(amountWords('over-total', sats, balance, undefined, true)).toBe(
+        '60,000 sats ready to send, 25,000 sats on chain.',
+      );
+      expect(refused(sats, balance, true)).toMatchObject({
+        tone: 'radish',
+        glyphs: ['bang'],
+        shake: true,
+      });
+      // Where coins move into the channel, they will be there to send.
+      expect(amountTone(sats, balance)).toBe('over-spendable');
+      expect(refused(sats, balance, false)).toMatchObject({ tone: 'honey' });
+    }
+    expect(refused(null, balance, true)).toMatchObject({ tone: 'radish' });
+    expect(amountTone(60_000, balance, undefined, true)).toBe('plain');
+    expect(amountWords('over-total', 85_001, balance, undefined, true)).toBe(
+      copy.amount.overTotal,
+    );
+  });
+
+  test('waits for what goes into the channel, and for no more', () => {
+    for (const parts of [{ openingSats: 20_000 }, { splicingSats: 20_000 }]) {
+      const balance = of(60_000, { ...parts, confirmedSats: 5_000 });
+      expect(amountTone(80_000, balance, undefined, true)).toBe(
+        'over-spendable',
+      );
+      expect(refused(80_000, balance, true)).toMatchObject({
+        tone: 'honey',
+        glyphs: ['clock'],
+      });
+      expect(amountTone(80_001, balance, undefined, true)).toBe('over-total');
+      expect(amountWords('over-total', 80_001, balance, undefined, true)).toBe(
+        '60,000 sats ready to send, 5,000 sats on chain, 20,000 sats arriving.',
+      );
+    }
+  });
+
+  test('does not wait for a channel that closes, whose money stays there too', () => {
+    const balance = of(0, { closingSats: 200_000 });
+    expect(amountTone(1_000, balance, undefined, true)).toBe('over-total');
+    expect(amountWords('over-total', 1_000, balance, undefined, true)).toBe(
+      '0 sats ready to send, 200,000 sats arriving.',
+    );
+  });
+});
+
 describe('a request as it is entered', () => {
   const LNURL =
     'LNURL1DP68GURN8GHJ7UM9WFMXJCM99E3K7MF0V9CXJ0M385EKVCENXC6R2C35XVUKXEFCV5MKVV34X5EKZD3EV56NYD3HXQURZEPEXEJXXEPNXSCRVWFNV9NXZCN9XQ6XYEFHVGCXXCMYXYMNSERXFQ5FNS';

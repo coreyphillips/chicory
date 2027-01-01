@@ -93,6 +93,14 @@ test('the wallet behind is told of neither the link nor Back', () => {
   expect(ACTIVITY).toMatch(/fun onBackPressed\(\): Boolean \{[^}]*return true/);
 });
 
+test('a sheet that Android builds again opens without its request', () => {
+  // By the wallet's own rule (LaunchRequest.kt, and NativeTap.test.ts).
+  expect(ACTIVITY.match(/request = paymentLink\(intent\)/g)).toHaveLength(1);
+  expect(ACTIVITY).toContain(
+    'if (!LaunchRequest.isOld(this, intent, taskId, savedInstanceState)) request = paymentLink(intent)',
+  );
+});
+
 test('both activities pass on only a pause of their own', () => {
   // React Native stops the app when an activity it does not hold pauses.
   for (const file of ['MainActivity.kt', 'PaymentSheetActivity.kt'])

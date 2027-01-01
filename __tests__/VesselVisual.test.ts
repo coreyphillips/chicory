@@ -3,12 +3,14 @@ import {
   CHANNEL_FLOOR_SATS,
   RESERVE_FLOOR_SATS,
   RESERVE_SHARE,
+  apartVisual,
   unreachableSats,
   vesselVisual,
 } from '../src/scenes/home/visual';
 import type { VesselVisual } from '../src/scenes/home/visual';
+import { copy } from '../src/design/copy';
 import { vesselWords } from '../src/glyphs/Vessel';
-import { assetUnitOf } from '../test-support/fixtures';
+import { assetUnitOf, snapshotOf } from '../test-support/fixtures';
 
 /**
  * The vessel table (REDESIGN.md 5, Vessel): what the pill under the hero
@@ -300,6 +302,119 @@ describe('money out of reach', () => {
       sheen: 'slow',
       glyph: 'clock',
     });
+  });
+});
+
+describe('coins that stay on chain beside the one channel', () => {
+  const beside = {
+    totalSats: 100_000,
+    availableSats: 80_000,
+    pendingSats: 20_000,
+  };
+  const STILL: VesselVisual = {
+    ...GLASS,
+    solid: 0.8,
+    apart: 0.2,
+    sheen: 'none',
+  };
+
+  test('take their own share of the pill, with nothing on its way', () => {
+    expect(vesselVisual(beside, undefined, true, 20_000)).toEqual(STILL);
+    expect(vesselWords(STILL)).toBeNull();
+    // What the record says of money going into the channel is not about them.
+    for (const record of [
+      decided('wait', 'below-floor'),
+      decided('wait', 'unconfirmed'),
+      decided('failed'),
+      decided('splice-in'),
+      { unpairedFunding: { at: AT } },
+    ]) {
+      expect(vesselVisual(beside, lfbw(record), true, 20_000)).toEqual(STILL);
+    }
+  });
+
+  test('leave the glass to what does arrive, as from a channel that closes', () => {
+    const closing = {
+      totalSats: 250_000,
+      availableSats: 0,
+      pendingSats: 250_000,
+    };
+    const both = vesselVisual(closing, undefined, true, 50_000);
+    expect(both).toEqual({ ...GLASS, solid: 0, apart: 0.2 });
+    expect(vesselWords(both)).toBe(copy.home.vesselWait.arriving);
+  });
+
+  test('are not in a channel that is away', () => {
+    const away = { totalSats: 100_000, availableSats: 0, pendingSats: 20_000 };
+    expect(vesselVisual(away, undefined, false, 20_000)).toEqual({
+      ...STILL,
+      solid: 0,
+      unreachable: 0.8,
+      reach: 'unplugged',
+    });
+  });
+
+  const NONE = {
+    unconfirmedSats: 0,
+    confirmedSats: 0,
+    openingSats: 0,
+    splicingSats: 0,
+    closingSats: 0,
+    erroredSats: 0,
+  };
+  const holding = (
+    balance: Partial<Record<keyof typeof NONE, number>>,
+    { availableSats = 0, receivableSats = 0, assets = true } = {},
+  ) => {
+    const pending = { ...NONE, ...balance };
+    const pendingSats = Object.values(pending).reduce((a, b) => a + b, 0);
+    const totalSats = availableSats + pendingSats;
+    return apartVisual(
+      snapshotOf({
+        wallet: assets ? { assets: true } : {},
+        balance: {
+          totalSats,
+          availableSats,
+          pendingSats,
+          pending,
+          receivableSats,
+        },
+      }),
+    );
+  };
+
+  test('are those of a wallet that has, or had, something in a channel', () => {
+    for (const [balance, more] of [
+      [{ confirmedSats: 20_000 }, { availableSats: 80_000 }],
+      [{ unconfirmedSats: 20_000 }, { availableSats: 80_000 }],
+      // All of it was paid out, and the channel can still take some in.
+      [{ confirmedSats: 20_000 }, { receivableSats: 90_000 }],
+      // It opens, with part of them left over, or it closes.
+      [{ unconfirmedSats: 20_000, openingSats: 80_000 }, {}],
+      [{ confirmedSats: 20_000, closingSats: 80_000 }, {}],
+    ] as const) {
+      expect(holding(balance, more)).toMatchObject({
+        sats: 20_000,
+        still: 20_000,
+      });
+    }
+  });
+
+  test('are not those of a first deposit, which goes into the channel it makes', () => {
+    for (const balance of [
+      { unconfirmedSats: 200_000 },
+      { confirmedSats: 200_000 },
+      { confirmedSats: 150_000, unconfirmedSats: 50_000 },
+    ]) {
+      expect(holding(balance)).toMatchObject({ sats: 200_000, still: 0 });
+    }
+    // Nor of a wallet that moves all its coins into a channel.
+    expect(
+      holding(
+        { confirmedSats: 20_000 },
+        { availableSats: 80_000, assets: false },
+      ),
+    ).toBeNull();
   });
 });
 

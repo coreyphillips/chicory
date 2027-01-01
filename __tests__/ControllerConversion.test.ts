@@ -10,6 +10,7 @@ import type { ControllerProfile } from '../src/services/controllerSelection';
 import { createControllerTransport } from '../src/services/controllerTransport';
 import { controllerWallet } from '../src/services/controllerWallet';
 import {
+  activityOf,
   requestOf,
   unitsQuoteOf,
   unitsRequestOf,
@@ -127,6 +128,7 @@ describe('what goes to the Umbrel', () => {
     await wallet.canConvert(null);
     await wallet.canConvert(demo.assetId);
     await wallet.quoteConversion({ to: demo.assetId });
+    await wallet.quoteConversion({ to: null, satPerVbyte: 20.5 });
     await wallet.convert(review);
     await expect(wallet.getConversion(review.id)).resolves.toBe(confirming);
     expect(request.mock.calls.map(([payload]) => payload)).toEqual([
@@ -134,6 +136,7 @@ describe('what goes to the Umbrel', () => {
       sent('canConvert', [null]),
       sent('canConvert', [demo.assetId]),
       sent('quoteConversion', [{ to: demo.assetId }]),
+      sent('quoteConversion', [{ to: null, satPerVbyte: 20.5 }]),
       sent('convert', [review]),
       sent('getConversion', [review.id]),
     ]);
@@ -226,6 +229,90 @@ describe('a price, where the clock of this phone is not that of the Umbrel', () 
     const { request, wallet } = paired();
     request.mockResolvedValueOnce(review);
     await expect(wallet.quoteConversion({ to: null })).resolves.toEqual(review);
+  });
+});
+
+describe('what a switch waits for beside its blocks', () => {
+  const since = NOW - 25 * MINUTE;
+  /** The switch as the Umbrel tells it: that it waits is in its words too. */
+  const waiting = (
+    reason: string,
+    over: Partial<Conversion> = {},
+  ): Conversion => ({
+    ...confirming,
+    reason,
+    message: `${assetMessage('confirming')} ${assetMessage(reason)}`,
+    ...over,
+  });
+  const rowOf = (conversion: Conversion) =>
+    activityOf('transfer', 'pending', {
+      id: `switch:${conversion.id}`,
+      conversion,
+    });
+
+  test.each(['CHAIN_NO_ANSWER', 'CHAIN_SILENT'])(
+    '%s is no part of how the switch stands, wherever the Umbrel tells of it',
+    async reason => {
+      const { request, wallet } = paired();
+      const conversion = waiting(reason, { since });
+      const alone = { ...conversion, message: confirming.message };
+      const other = activityOf('received', 'completed');
+      const activity = [rowOf(conversion), other];
+      request.mockResolvedValueOnce(read(0, { conversion, activity }));
+      const snapshot = await wallet.snapshot();
+      expect(snapshot.conversion).toEqual(alone);
+      expect(snapshot.activity).toEqual([rowOf(alone), other]);
+      // Nor in what it answers to a start, and to a question for the switch.
+      request.mockResolvedValue(conversion);
+      await expect(wallet.convert(review)).resolves.toEqual(alone);
+      await expect(wallet.getConversion(review.id)).resolves.toEqual(alone);
+    },
+  );
+
+  test.each([40 * MINUTE, -40 * MINUTE])(
+    'lasts by the clock of this phone, %d ms ahead of the Umbrel’s',
+    async behind => {
+      const { request, wallet } = paired();
+      const conversion = waiting('CHAIN_SILENT', { since: since - behind });
+      request.mockResolvedValueOnce(read(behind, { conversion }));
+      const snapshot = await wallet.snapshot();
+      expect(snapshot.conversion?.since).toBe(since);
+      request.mockResolvedValueOnce(conversion);
+      const asked = await wallet.getConversion(review.id);
+      expect(asked.since).toBe(since);
+      // An Umbrel that does not say since when is not spoken for.
+      request.mockResolvedValueOnce(
+        read(behind, { conversion: waiting('CHAIN_SILENT') }),
+      );
+      const later = await wallet.snapshot();
+      expect(later.conversion).not.toHaveProperty('since');
+    },
+  );
+
+  test('is left in its words where it is what stopped the switch or ended it', async () => {
+    const { request, wallet } = paired();
+    for (const conversion of [
+      confirming,
+      waiting('CHAIN_SILENT', {
+        held: true,
+        message: assetMessage('CHANNEL_HELD'),
+      }),
+      waiting('CHAIN_NO_ANSWER', {
+        phase: 'returned',
+        message: `${assetMessage('returned')} ${assetMessage(
+          'CHAIN_NO_ANSWER',
+        )}`,
+      }),
+      waiting('SWITCH_BUSY'),
+    ]) {
+      const activity = [rowOf(conversion)];
+      const given = read(0, { conversion, activity });
+      request.mockResolvedValueOnce(given);
+      // Nothing to change is nothing new to draw.
+      await expect(wallet.snapshot()).resolves.toBe(given);
+      request.mockResolvedValueOnce(conversion);
+      await expect(wallet.getConversion(review.id)).resolves.toBe(conversion);
+    }
   });
 });
 

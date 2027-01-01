@@ -15,6 +15,7 @@ import {
   DEMO_ASSETS,
   DemoWalletClient,
   assetMessage,
+  refusalMessage,
 } from '@beignet/wallet-core';
 import type {
   Activity,
@@ -52,7 +53,7 @@ import {
   unitsSentOf,
 } from '../../test-support/fixtures';
 import { invoiceOf } from '../../test-support/invoice';
-import { Paired, priceOf } from '../../test-support/paired';
+import { Paired, feeHigh, priceOf } from '../../test-support/paired';
 import type { PairedUmbrel } from '../../test-support/paired';
 import { ADDRESS, MAINNET, never, onMainnet, present } from './fakes';
 import { changing, glyph, touched } from './glyphs';
@@ -142,15 +143,39 @@ const holding =
 /** The same while its primary node is away. */
 const away = () => present(shutFor('PEER_UNREACHABLE', { wallet: MAINNET }));
 /** A bitcoin wallet in a switch of `phase` to that asset. */
-const switching = (phase: Conversion['phase']) => () =>
-  onMainnet({
+const switching =
+  (phase: Conversion['phase'], over: Partial<Conversion> = {}) =>
+  () =>
+    onMainnet({
+      wallet: { assets: true },
+      assets: { conversion: conversionOf(phase, over) },
+      activity: [
+        switchRow(phase, phase === 'uncertain' ? 'uncertain' : 'pending'),
+        ROWS.bitcoin,
+      ],
+    });
+
+/** That wallet in bitcoin, with coins on chain that its channel never takes. */
+const beside = () => {
+  const [availableSats, pendingSats] = [267_421, 25_000];
+  return onMainnet({
     wallet: { assets: true },
-    assets: { conversion: conversionOf(phase) },
-    activity: [
-      switchRow(phase, phase === 'uncertain' ? 'uncertain' : 'pending'),
-      ROWS.bitcoin,
-    ],
+    balance: {
+      totalSats: availableSats + pendingSats,
+      availableSats,
+      pendingSats,
+      pending: {
+        unconfirmedSats: 0,
+        confirmedSats: pendingSats,
+        openingSats: 0,
+        splicingSats: 0,
+        closingSats: 0,
+        erroredSats: 0,
+      },
+    },
+    activity: [ROWS.bitcoin],
   });
+};
 
 /** A whole screen over the wallet that `read` answers, made as it comes up. */
 const screen = (
@@ -186,6 +211,7 @@ const screens: Shot[] = [
     holding({ unit: UNNAMED }, [ROWS.bitcoin]),
   ),
   screen('home in an asset, its primary away', away),
+  screen('home, coins on chain beside the channel', beside),
   screen('home, switching', switching('confirming')),
   screen('home, a switch that waits for somebody', switching('stuck')),
   screen('home, a switch nobody knows the end of', switching('uncertain')),
@@ -236,8 +262,10 @@ const screens: Shot[] = [
   })),
 ];
 
-const refusal = (code: string) =>
-  Object.assign(new Error(assetMessage(code)), { code });
+const refusal = (
+  code: string,
+  details?: Parameters<typeof refusalMessage>[1],
+) => Object.assign(new Error(refusalMessage(code, details)), { code });
 
 // Receive in the asset.
 
@@ -473,6 +501,7 @@ const switcher = (
   };
 };
 const tapped = [press(words.see('USDT'))];
+const withFee = [...tapped, press(words.askWithFee)];
 const agree: Step[] = (['down', 'complete'] as const).map(
   step => drive => drive.hold(words.hold('USDT'), step),
 );
@@ -510,6 +539,35 @@ const switches: Shot[] = [
     () => ({ price: refusal('SWITCH_BUSY') }),
     tapped,
   ),
+  switcher(
+    'less than it takes',
+    inBitcoin,
+    () => ({
+      price: refusal('SWITCH_BELOW_LIMIT', {
+        limits: { leastSats: 100_000, mostSats: 1_000_000 },
+        givesAbout: { sats: 98_300 },
+      }),
+    }),
+    tapped,
+  ),
+  switcher(
+    'no price, its fee is high',
+    inBitcoin,
+    () => ({ price: feeHigh(22_500) }),
+    tapped,
+  ),
+  switcher(
+    'asking for a price with that fee',
+    inBitcoin,
+    () => ({ price: feeHigh(22_500) }),
+    withFee,
+  ),
+  switcher(
+    'no price, its fee has gone up',
+    inBitcoin,
+    () => ({ price: feeHigh(22_500), priceAtFee: feeHigh(31_000) }),
+    withFee,
+  ),
   switcher('a price', inBitcoin, () => ({ price: priceOf() }), tapped),
   switcher(
     'a price back to bitcoin',
@@ -543,6 +601,13 @@ const switches: Shot[] = [
   agreed('not made', conversionOf('returned')),
   agreed('its result not known', conversionOf('uncertain')),
   switcher('that waits for somebody', switching('stuck')),
+  switcher(
+    'that waits for its server',
+    switching('confirming', {
+      reason: 'CHAIN_NO_ANSWER',
+      since: Date.now() - 1_500_000,
+    }),
+  ),
 ];
 
 type Draw = (read: WalletSnapshot) => ReactElement;
