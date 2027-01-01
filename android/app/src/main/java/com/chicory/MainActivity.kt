@@ -18,14 +18,10 @@ class MainActivity : ReactActivity() {
    * card is blank. The person's own screenshots are left alone, as FLAG_SECURE would not.
    */
   override fun onCreate(savedInstanceState: Bundle?) {
-    val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-    // Android may recreate the activity with a request already handled.
-    val launch = if (savedInstanceState != null || fromRecents) {
-      Intent(intent).setData(null)
-    } else {
-      paymentIntent(intent)
-    }
-    if (savedInstanceState == null && !fromRecents) ReceiptAlerts.handleTap(this, launch)
+    // Android may make the activity again with a request already handled.
+    val old = LaunchRequest.isOld(this, intent, taskId, savedInstanceState)
+    val launch = if (old) Intent(intent).setData(null) else paymentIntent(intent)
+    if (!old) ReceiptAlerts.handleTap(this, launch)
     setIntent(launch)
     super.onCreate(savedInstanceState)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

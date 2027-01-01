@@ -40,6 +40,7 @@ Going Home while a payment is on its way hides the sheet instead of ending it. T
 | `android/.../PaymentSheetActivity.kt`   | Takes the link, hosts the sheet, and decides when it is over |
 | `android/.../PaymentSheetView.kt`       | The dimming, the panel, and the touches that send it away    |
 | `android/.../WalletActivityDelegate.kt` | Lets two activities share React Native in split screen       |
+| `android/.../LaunchRequest.kt`          | Keeps a link from opening again with an activity made again  |
 | `src/sheet/PaymentSheet.tsx`            | What the panel shows                                         |
 | `src/sheet/share.ts`                    | Whose wallet it is, and whose turn                           |
 | `src/sheet/native.ts`                   | The calls and events between the two halves                  |

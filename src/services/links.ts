@@ -32,8 +32,8 @@ const ANDROID_NFC_PREFIX = 'chicory-nfc:';
 // told of. React Native mounts the app once for each activity, stopping it
 // as one is destroyed, so a mount is a new activity with a launch URL of
 // its own. `MainActivity` sees to it that this is never a request already
-// dealt with: an activity built again from saved state or from the recents
-// list forgets its request (docs/TAP-TO-PAY.md).
+// dealt with: an activity built again forgets its request, however Android
+// came to build it (docs/TAP-TO-PAY.md).
 let initialConsumed = false;
 
 // One Android activity can display several wallet subtrees during its life.

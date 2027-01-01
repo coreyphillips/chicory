@@ -42,10 +42,9 @@ class PaymentSheetActivity : ReactActivity() {
   private var drawn = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
     // One Android builds again held a request from a moment its owner may not remember. The link is
     // still where it was, to tap again.
-    if (savedInstanceState == null && !fromRecents) request = paymentLink(intent)
+    if (!LaunchRequest.isOld(this, intent, taskId, savedInstanceState)) request = paymentLink(intent)
     // In split screen the wallet may be in view already, and takes the link itself.
     if (request != null && MainActivity.open()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) {
       openWallet(request)
