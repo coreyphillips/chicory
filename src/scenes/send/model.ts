@@ -17,6 +17,7 @@ import type { Amount } from '../../amount';
 import { copy } from '../../design/copy';
 import { chipText } from '../../glyphs/chipText';
 import type { GlyphName } from '../../design/glyphs';
+import { coinsOf } from '../../holding';
 import type { Held } from '../../stage/heldRequests';
 import { onHoldSats } from '../home/visual';
 import type { AmountTone } from '../keypad/keys';
@@ -346,22 +347,36 @@ export function shortRequest(request: string): string {
 }
 
 /**
+ * What of the money that is pending can be sent once it lands. Where coins stay
+ * on chain (`coinsStay`) that is only what goes into the channel now: what a
+ * channel gives back as it closes stays there with them.
+ */
+const landing = (
+  { pendingSats, pending }: Balance,
+  coinsStay: boolean,
+): number =>
+  coinsStay && pending
+    ? pending.openingSats + pending.splicingSats
+    : pendingSats;
+
+/**
  * Whether money on its way would let `sats` go, once it lands, or anything at
  * all where no amount is known. Only then does waiting help: the gap between
  * what can be sent and the total may be money that never becomes spendable,
- * such as the channel's reserve, and what a channel on hold (`hold`) keeps on
- * chain is not on its way.
+ * such as the channel's reserve, and neither what a channel on hold (`hold`)
+ * keeps on chain nor coins that stay there (`coinsStay`) are on their way.
  */
 export function arrivalCovers(
   sats: number | null,
   balance: Balance,
   hold?: FundingHold,
+  coinsStay = false,
 ): boolean {
-  if (!(balance.pendingSats > 0) || hold?.staysOnChain) return false;
+  const lands = landing(balance, coinsStay);
+  if (!(lands > 0) || hold?.staysOnChain) return false;
   return (
     sats === null ||
-    (sats <= balance.totalSats &&
-      sats <= balance.availableSats + balance.pendingSats)
+    (sats <= balance.totalSats && sats <= balance.availableSats + lands)
   );
 }
 
@@ -375,12 +390,13 @@ export function amountTone(
   sats: number,
   balance?: Balance,
   hold?: FundingHold,
+  coinsStay = false,
 ): AmountTone {
   if (!balance || !(sats > 0) || sats <= balance.availableSats) return 'plain';
-  if (arrivalCovers(sats, balance, hold)) return 'over-spendable';
+  if (arrivalCovers(sats, balance, hold, coinsStay)) return 'over-spendable';
   const onHold = onHoldSats({ balance, fundingHold: hold });
   return (onHold > 0 || hold?.staysOnChain) &&
-    sats <= balance.availableSats + balance.pendingSats + onHold
+    sats <= balance.availableSats + landing(balance, coinsStay) + onHold
     ? heldTone(hold)
     : 'over-total';
 }
@@ -401,25 +417,30 @@ export function failureTone(failure: Failure): AmountTone {
  * `tone`: that the rest is on its way only while it is, that the wallet holds
  * less only past its total, and otherwise how much can be sent now, which is
  * the limit the amount went past, with what a channel on hold keeps back
- * (`hold`). Null while the amount is fine.
+ * (`hold`) and the coins that stay on chain. Null while the amount is fine.
  */
 export function amountWords(
   tone: AmountTone,
   sats: number,
   balance?: Balance,
   hold?: FundingHold,
+  coinsStay = false,
 ): string | null {
   if (tone === 'over-spendable') return copy.amount.overSpendable;
   if (tone === 'plain' || tone === 'under') return null;
   if (!balance || sats > balance.totalSats) return copy.amount.overTotal;
-  const stays = !!hold?.staysOnChain;
+  const onChain = hold?.staysOnChain
+    ? balance.pendingSats
+    : coinsStay
+    ? coinsOf(balance)
+    : 0;
   return `${copy.home.split(
     balance.availableSats,
-    stays ? 0 : balance.pendingSats,
+    balance.pendingSats - onChain,
     0,
     onHoldSats({ balance, fundingHold: hold }),
     hold?.state === 'checking',
-    stays ? balance.pendingSats : 0,
+    onChain,
   )}.`;
 }
 
@@ -680,6 +701,8 @@ export function sendFailure(
     amountSats: number | null;
     balance?: Balance;
     hold?: FundingHold;
+    /** Whether coins on chain stay there for good (`coinsStay` in holding). */
+    coinsStay?: boolean;
     addressMax?: boolean;
     /** Set in a wallet that holds an asset, whose refusals are its own. */
     units?: UnitsAsked;
@@ -728,8 +751,8 @@ export function sendFailure(
   if (code === 'INSUFFICIENT_FUNDS') {
     // Honey and a clock say waiting will help, so only while money on its
     // way would cover the amount; otherwise it is past what can be sent.
-    const { amountSats, balance, hold } = context;
-    return !balance || arrivalCovers(amountSats, balance, hold)
+    const { amountSats, balance, hold, coinsStay } = context;
+    return !balance || arrivalCovers(amountSats, balance, hold, coinsStay)
       ? failure('amount', 'honey', ['clock'])
       : failure('amount', 'radish', ['bang']);
   }

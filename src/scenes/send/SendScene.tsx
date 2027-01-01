@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Activity } from '@beignet/wallet-core';
 import { copy } from '../../design/copy';
+import { coinsStay } from '../../holding';
 import { SendScreen } from '../../screens/Send';
 import type { SendHandle } from '../../screens/Send';
 import type { RegionProps } from '../../stage/Canvas';
@@ -153,6 +154,7 @@ export function SendScene({
                     primaryExpected,
                     balance: snapshot.balance,
                     hold: snapshot.fundingHold,
+                    coinsStay: coinsStay(snapshot),
                   })}
               quoteRevision={snapshot.updatedAt}
               activity={snapshot.activity}
