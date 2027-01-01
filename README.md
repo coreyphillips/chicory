@@ -35,6 +35,8 @@ When you reopen a paired wallet, Chicory shows its last confirmed balance and re
 
 One phone can be paired with up to five Umbrel wallets, one pairing for each. Tap **Scan Umbrel pairing code** again, in the phone wallet's Settings or in a paired wallet's. With more than one, Settings has a row for each in the phone's own wallet, and for each of the others in a paired one: **Open** and the wallet's name. One tap opens it, and Home then shows that name. **Forget pairing** removes only the pairing of the wallet that is open. Payment notifications work for one paired wallet at a time. Turn them off in that wallet before you turn them on in another.
 
+Chicory 0.2.0 on Umbrel can also keep an asset wallet, whose one channel holds bitcoin or an asset. Its page has a **Paired phones** button of its own, and the code there is read by Chicory 0.7.34 or later. Home shows that wallet's balance in the asset's units. In its Settings, **This wallet holds** switches the channel between bitcoin and an asset, at a price that you see first. Receive makes a Lightning invoice for an amount in the asset, which anyone pays in bitcoin, and Send pays Lightning invoices from the asset. The money in its channel lives on the Umbrel's disk alone: its recovery phrase does not bring it back.
+
 ## How the phone wallet works
 
 The engine runs inside the app. It follows the blockchain through an Electrum server and reaches the Lightning network through a primary node, which opens the wallet's channel when it first receives. Keys, channels and payment history live in an encrypted database on the phone. How the wallet starts, stores its data and talks to its servers: [Architecture](docs/ARCHITECTURE.md).
