@@ -1,0 +1,5 @@
+Chicory 0.7.34
+* If you paired Chicory with an asset wallet on your Umbrel, you can switch it between bitcoin and an asset here, and pay and get paid in the asset. It needs Chicory for Umbrel 0.2.0.
+* After an update, Chicory opens at Home and no longer in Send with an old request.
+* A payment link waits until a paired wallet is ready.
+* Receive's Continue always takes a tap.
