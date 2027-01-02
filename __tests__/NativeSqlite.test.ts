@@ -42,6 +42,26 @@ function nativeDatabase(path: string, log: string[] = []): SynchronousDatabase {
   };
 }
 
+test('extra durability, read-only initialization and exact transaction modes', () => {
+  const statements: string[] = [];
+  const db = new NativeSqliteDatabase(nativeDatabase(':memory:', statements), {
+    readonly: true,
+    timeout: 0,
+  });
+  try {
+    expect(statements).not.toContain('PRAGMA journal_mode = WAL');
+    expect(statements).toContain('PRAGMA busy_timeout = 0');
+    db.pragma('synchronous = EXTRA');
+    expect(db.pragma('synchronous', { simple: true })).toBe(3);
+    const run = db.transaction(() => db.transaction(() => 2).immediate());
+    expect(run.exclusive()).toBe(2);
+    expect(statements).toContain('BEGIN EXCLUSIVE');
+    expect(run.immediate()).toBe(2);
+    expect(statements).toContain('BEGIN IMMEDIATE');
+  } finally {
+    db.close();
+  }
+});
 test('commits durable state before returning to a caller that can send wire messages', () => {
   const path = `/tmp/beignet-native-barrier-${Date.now()}.sqlite`;
   const operations: string[] = [];
