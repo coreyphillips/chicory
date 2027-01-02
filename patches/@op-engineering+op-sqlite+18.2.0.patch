@@ -1,0 +1,95 @@
+diff --git a/node_modules/@op-engineering/op-sqlite/cpp/WalletFile.hpp b/node_modules/@op-engineering/op-sqlite/cpp/WalletFile.hpp
+new file mode 100644
+--- /dev/null
++++ b/node_modules/@op-engineering/op-sqlite/cpp/WalletFile.hpp
+@@ -0,0 +1,54 @@
++#pragma once
++
++#include <cerrno>
++#include <fcntl.h>
++#include <stdexcept>
++#include <string>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace opsqlite {
++
++// Operate only on closed databases next to the locked wallet lease. Never
++// open a missing database merely to erase an interrupted writer's journal.
++inline bool wallet_file(sqlite3 *db, const std::string &lease,
++                        const std::string &directory, const std::string &name,
++                        bool erase) {
++  if (!db || lease != "beignet-runtime-lease.sqlite" ||
++      sqlite3_txn_state(db, "main") != SQLITE_TXN_WRITE)
++    throw std::runtime_error("A wallet storage lease is required");
++  if (directory.empty() || name.size() < 15 || name.substr(0, 7) != "engine-" ||
++      name.substr(name.size() - 7) != ".sqlite" ||
++      name.find_first_not_of("abcdefghijklmnopqrstuvwxyz"
++                             "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%-") !=
++          std::string::npos)
++    throw std::runtime_error("Invalid wallet database name");
++
++  const auto path = directory + "/" + name;
++  const auto exists = [](const std::string &file) {
++    struct stat info {};
++    if (::lstat(file.c_str(), &info) < 0) {
++      if (errno == ENOENT) return false;
++      throw std::runtime_error("Cannot inspect wallet storage");
++    }
++    if (!S_ISREG(info.st_mode))
++      throw std::runtime_error("Expected a regular wallet file");
++    return true;
++  };
++  if (!erase) return exists(path);
++
++  for (const auto suffix : {"-journal", "-wal", "-shm", ""}) {
++    const auto file = path + suffix;
++    if (exists(file) && ::unlink(file.c_str()) < 0 && errno != ENOENT)
++      throw std::runtime_error("Cannot remove wallet storage");
++  }
++  const int fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY);
++  if (fd < 0) throw std::runtime_error("Cannot open wallet directory");
++  const int synced = ::fsync(fd);
++  const int closed = ::close(fd);
++  if (synced < 0 || closed < 0)
++    throw std::runtime_error("Cannot sync wallet directory");
++  return true;
++}
++
++} // namespace opsqlite
+diff --git a/node_modules/@op-engineering/op-sqlite/cpp/OPDatabase.cpp b/node_modules/@op-engineering/op-sqlite/cpp/OPDatabase.cpp
+--- a/node_modules/@op-engineering/op-sqlite/cpp/OPDatabase.cpp
++++ b/node_modules/@op-engineering/op-sqlite/cpp/OPDatabase.cpp
+@@ -1,2 +1,5 @@
+ #include "OPDatabase.hpp"
++#ifdef OP_SQLITE_USE_SQLCIPHER
++#include "WalletFile.hpp"
++#endif
+ #include "OPPreparedStatementHostObject.hpp"
+@@ -386,2 +389,11 @@
+-
++
++#ifdef OP_SQLITE_USE_SQLCIPHER
++  js_object.setProperty(rt, "walletFile", HFN(this) {
++    throw_if_closed("walletFile");
++    if (count != 2 || !args[0].isString() || !args[1].isBool())
++      throw std::runtime_error("Invalid wallet file operation");
++    return jsi::Value(wallet_file(db, db_name, base_path,
++                                  args[0].asString(rt).utf8(rt), args[1].getBool()));
++  }));
++#endif
+   js_object.setProperty(rt, "delete", HFN(this) {
+diff --git a/node_modules/@op-engineering/op-sqlite/src/functions.ts b/node_modules/@op-engineering/op-sqlite/src/functions.ts
+--- a/node_modules/@op-engineering/op-sqlite/src/functions.ts
++++ b/node_modules/@op-engineering/op-sqlite/src/functions.ts
+@@ -73,2 +73,3 @@
+     delete: db.delete,
++    walletFile: (db as _InternalDB & { walletFile(name: string, erase: boolean): boolean }).walletFile,
+     attach: db.attach,
+diff --git a/node_modules/@op-engineering/op-sqlite/lib/module/functions.js b/node_modules/@op-engineering/op-sqlite/lib/module/functions.js
+--- a/node_modules/@op-engineering/op-sqlite/lib/module/functions.js
++++ b/node_modules/@op-engineering/op-sqlite/lib/module/functions.js
+@@ -47,2 +47,3 @@
+     delete: db.delete,
++    walletFile: db.walletFile,
+     attach: db.attach,

@@ -4,10 +4,14 @@ const mockDeleted: string[] = [];
 const mockFailing = { name: '' };
 jest.mock('@op-engineering/op-sqlite', () => ({
   isSQLCipher: () => true,
-  open: ({ name }: { name: string }) => ({
-    delete: () => {
+  open: () => ({
+    executeSync: () => ({ rows: [] }),
+    close: () => {},
+    walletFile: (name: string, remove: boolean) => {
+      if (!remove) return false;
       if (name === mockFailing.name) throw new Error('busy');
       mockDeleted.push(name);
+      return true;
     },
   }),
 }));
@@ -21,14 +25,14 @@ beforeEach(() => {
   jest.mocked(Keychain.resetGenericPassword).mockResolvedValue(true as never);
 });
 
-test('erasing removes every network slot, its journal, the lease and every database key', async () => {
+test('erasing removes every network slot and key and keeps the shared lease', async () => {
   await eraseDeviceStorage();
-  // Four namespaces, five database names each, plus the lease.
-  expect(mockDeleted).toHaveLength(21);
+  // Four namespaces, five database names each.
+  expect(mockDeleted).toHaveLength(20);
   expect(mockDeleted).toContain('engine-device-volume.sqlite');
   expect(mockDeleted).toContain('engine-mainnet-device-volume.sqlite');
   expect(mockDeleted).toContain('engine-regtest-%2Fwallet%2Fregtest.db.sqlite');
-  expect(mockDeleted).toContain('beignet-runtime-lease.sqlite');
+  expect(mockDeleted).not.toContain('beignet-runtime-lease.sqlite');
   const services = jest
     .mocked(Keychain.resetGenericPassword)
     .mock.calls.map(call => call[0]?.service);
@@ -47,5 +51,5 @@ test('a slot that cannot be removed is reported rather than silently kept', asyn
   mockFailing.name = 'engine-mainnet-device-volume.sqlite';
   await expect(eraseDeviceStorage()).rejects.toThrow('could not be removed');
   // Everything else was still attempted.
-  expect(mockDeleted).toHaveLength(20);
+  expect(mockDeleted).toHaveLength(19);
 });
