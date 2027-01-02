@@ -38,7 +38,14 @@ export function holdingOf({
     total: { unit, units: assetBalance?.totalUnits ?? null },
     available: { unit, units: assetBalance?.availableUnits ?? null },
     // An asset has no part that is on its way: a payment counts once it is there.
-    pending: { unit, units: assetBalance ? '0' : null },
+    pending: {
+      unit,
+      units: assetBalance
+        ? assetBalance.arrivingUnits === undefined
+          ? '0'
+          : assetBalance.arrivingUnits
+        : null,
+    },
   };
 }
 

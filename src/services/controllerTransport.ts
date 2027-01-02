@@ -234,15 +234,27 @@ export function createControllerTransport(
       let dialing: string | undefined;
       let rejectCancel!: (err: Error) => void;
       const message = payload as { op?: string; action?: string };
-      // A payment, or a switch of all the wallet holds.
+      // Once written, a lost reply cannot prove a payment or change failed.
       const money =
         message.op === 'wallet' &&
-        (message.action === 'send' || message.action === 'convert');
+        [
+          'send',
+          'convert',
+          'assetSelect',
+          'assetHold',
+          'assetHoldCancel',
+          'assetSwap',
+          'assetReceive',
+          'assetSend',
+          'assetChainSend',
+        ].includes(message.action ?? '');
       const failure = () =>
         sent && money
           ? controllerError(
               'RESULT_UNCERTAIN',
-              'Umbrel may have sent this payment. Check Activity before trying again.',
+              message.action?.startsWith('asset')
+                ? 'Check balances and Activity before trying again.'
+                : 'Umbrel may have sent this payment. Check Activity before trying again.',
             )
           : offline();
       const cancelled = new Promise<never>((_, reject) => {

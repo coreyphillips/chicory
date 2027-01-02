@@ -11,6 +11,8 @@ import { useSettingsHost } from './host';
 import { DisclosureRow, GroupHeader, ROW_GLYPH, ToggleRow } from './hub';
 import { nextOpen, saysUnit, unitWords } from './hubModel';
 import type { HubRow } from './hubModel';
+import { Assets } from './AssetSheet';
+import type { AssetOptions } from './AssetSheet';
 import { SwitchPanel } from './SwitchPanel';
 import { UnitPanel } from './UnitPanel';
 import type { UnitPanelProps } from './UnitPanel';
@@ -65,6 +67,7 @@ export function ControllerPreferences({
   network,
   wallet,
   switching,
+  assetOptions,
   canSpend,
   problem,
   available,
@@ -78,6 +81,7 @@ export function ControllerPreferences({
   wallet?: UnitPanelProps;
   /** Its switch between bitcoin and an asset, where it can hold one. */
   switching?: Switching;
+  assetOptions?: AssetOptions;
   canSpend?: boolean;
   /** Why the wallet has not said what this phone may do, once that is known. */
   problem?: string;
@@ -109,7 +113,9 @@ export function ControllerPreferences({
             }
           />
         </Section>
-        {wallet && (switching || saysUnit(wallet.snapshot)) ? (
+        {assetOptions ? (
+          <Assets options={assetOptions} />
+        ) : wallet && (switching || saysUnit(wallet.snapshot)) ? (
           <>
             <GroupHeader title={copy.settings.wallet.heading} step={1} />
             <HoldsRow {...wallet} switching={switching} />

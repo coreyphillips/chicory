@@ -11,6 +11,7 @@ import type {
   SendReview,
   WalletSnapshot,
 } from '@beignet/wallet-core';
+import { pairedBalances } from './pairedBalances';
 import { costOf } from '../amount';
 import { waitOf } from '../holding';
 import type { WalletAdapter } from './wallet';
@@ -24,6 +25,7 @@ export interface ControllerStatus {
   walletId: string;
   network: string;
   name: string;
+  assetBalances?: true;
   permissions?: { spend: boolean };
   notifications?: {
     apns: boolean;
@@ -161,7 +163,19 @@ export function controllerWallet(
   profile: ControllerProfile,
   transport: ControllerTransport,
   canSpend: () => boolean,
+  enabled: () => boolean = () => false,
+  historyReady?: (snapshot: WalletSnapshot) => void,
 ): WalletAdapter & { snapshot(signal?: AbortSignal): Promise<WalletSnapshot> } {
+  const balances = pairedBalances(
+    profile,
+    transport,
+    canSpend,
+    enabled,
+    historyReady,
+  );
+  function checkUnit(unit: unknown) {
+    if (unit) throw new Error('Check the selected balance and try again.');
+  }
   function action<T>(name: string, args: unknown[], signal?: AbortSignal) {
     return transport.request<T>(
       {
@@ -348,6 +362,12 @@ export function controllerWallet(
   }
   return {
     demo: false,
+    get pairedAssets() {
+      return enabled() ? balances.api : undefined;
+    },
+    get assetState() {
+      return enabled() ? balances.state : undefined;
+    },
     controllerScope: controllerScope(profile),
     // This descriptive address is never fetched. The authenticated transport owns all I/O.
     connection: {
@@ -382,6 +402,8 @@ export function controllerWallet(
       }
       ahead = asked - snapshot.updatedAt;
       readAt = snapshot.updatedAt;
+      if (enabled()) return balances.project(snapshot, signal);
+      balances.reset();
       const { conversion } = snapshot;
       if (conversion?.id) told(conversion.id, conversion);
       const read = withSwitches(snapshot);
@@ -390,15 +412,25 @@ export function controllerWallet(
     },
     async quoteMax(input) {
       spend();
+      if (enabled()) checkUnit(balances.selected());
       return action('quoteMax', [input]);
     },
     async prepareSend(input) {
       spend();
+      if (enabled()) {
+        const unit = balances.selected();
+        if (unit) return balances.prepare(input, unit);
+        checkUnit(input.amountUnits);
+      }
       const review = await action<SendReview>('prepareSend', [input]);
       return review.unit ? byThisClock(review) : review;
     },
     async send(review) {
       spend();
+      if (enabled()) {
+        if (review.unit) return balances.pay(review);
+        checkUnit(balances.selected());
+      }
       if (review.unit) return sendUnits(asGiven(review));
       try {
         return await action<SendResult>('send', [review]);
@@ -418,10 +450,19 @@ export function controllerWallet(
     // In an asset the price is good for a minute, and the request made at it for
     // a few, so both end by this phone's clock.
     async quoteReceive(input) {
+      if (enabled()) {
+        const unit = balances.selected();
+        if (unit) return balances.quote(input, unit);
+        checkUnit(input?.amountUnits);
+      }
       const quote = await action<ReceiveQuote>('quoteReceive', [input ?? {}]);
       return quote.unit ? byThisClock(quote) : quote;
     },
     async receive(quote) {
+      if (enabled()) {
+        if (quote.unit) return balances.receive(quote);
+        checkUnit(balances.selected());
+      }
       const made = await action<ReceiveRequest>('receive', [asGiven(quote)]);
       if (!made.unit) return made;
       const { createdAt, expiresAt } = made;
@@ -432,6 +473,7 @@ export function controllerWallet(
       };
     },
     getReceiveStatus(request) {
+      if (enabled() && request.unit) return balances.status(request);
       return action('getReceiveStatus', [request]);
     },
     importReceiveRequest(uri, hash) {
