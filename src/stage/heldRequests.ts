@@ -365,10 +365,19 @@ export function heldRequest(
   const channelSend = entry?.channelSend;
   // This attempt's own rows: its transaction, its submission, or the
   // engine's record of it going out of several channels.
+  // Asset activity names the precise quote. The host timestamp is on a
+  // different clock, and a failed retry can share the same invoice hash.
+  const assetAttempt = (payment: Activity) =>
+    payment.asset &&
+    payment.asset.unit !== 'unknown' &&
+    payment.id.startsWith('asset-' + payment.asset.unit.assetId + '-');
   const own = (payment: Activity) =>
     !!(
       (txid && payment.txid === txid) ||
       (submitted && payment.id === submitted) ||
+      (entry?.id &&
+        assetAttempt(payment) &&
+        payment.id.endsWith('-' + entry.id)) ||
       (channelSend && payment.channelSend?.id === channelSend)
     );
   const payments = activity.filter(
@@ -400,7 +409,12 @@ export function heldRequest(
   // by every attempt at the invoice.
   const since = entry?.since;
   const current = since
-    ? payments.filter(payment => own(payment) || payment.timestamp >= since)
+    ? payments.filter(
+        payment =>
+          own(payment) ||
+          ((!entry?.id || !assetAttempt(payment)) &&
+            payment.timestamp >= since),
+      )
     : payments;
   if (current.length && !entry?.calling) {
     held.delete(key);

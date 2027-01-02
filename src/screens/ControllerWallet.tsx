@@ -12,6 +12,7 @@ import { Button } from '../components/ui';
 import { copy } from '../design/copy';
 import { WalletLocationContext } from '../components/WalletLocationContext';
 import type { PairedRow } from '../components/WalletLocationContext';
+import { clearSwap } from '../services/pendingSwap';
 import { closedBy, isShut } from '../holding';
 import { WalletNotesProvider } from '../scenes/activity/WalletNotes';
 import { useOverdue } from '../scenes/home/signals';
@@ -126,12 +127,31 @@ function RemoteCanvas({
   const [forgetting, setForgetting] = useState(false);
   const [forgetError, setForgetError] = useState('');
   const spend = useRef(false);
+  const balances = useRef(false);
   const client = useMemo(
-    () => controllerWallet(profile, transport, () => spend.current),
+    () =>
+      controllerWallet(
+        profile,
+        transport,
+        () => spend.current,
+        () => balances.current,
+        setSnapshot,
+      ),
     [profile, transport],
   );
-  const read = useRef<(manual?: boolean) => Promise<void>>(async () => {});
+  const read = useRef<
+    (manual?: boolean, afterWrite?: boolean) => Promise<void>
+  >(async () => {});
   const refresh = useCallback(() => read.current(), []);
+  const confirmSelection = useCallback(
+    async (unit: string) => {
+      const before = client.assetState;
+      await read.current(false, true);
+      if (client.assetState === before || client.assetState?.selected !== unit)
+        throw new Error('Check your selected balance.');
+    },
+    [client],
+  );
   const manualRefresh = useCallback(() => read.current(true), []);
   const [resuming, setResuming] = useState(true);
   const stale = useStale(lastRead);
@@ -211,6 +231,7 @@ function RemoteCanvas({
             { code: 'DEVICE_NOT_PAIRED' },
           );
         if (!grant.permissions?.spend) spend.current = false;
+        balances.current = grant.assetBalances === true;
         setStatus(grant);
         refused.current = false;
         // Measure the live request on the phone so host clock skew cannot disable it.
@@ -231,6 +252,7 @@ function RemoteCanvas({
           'SCOPE_MISMATCH',
         ].includes((e as { code?: string })?.code || '');
         if (refusal) {
+          balances.current = false;
           refused.current = true;
           cacheBlocked.current = true;
           clearControllerSnapshot(profile).catch(() => {});
@@ -248,10 +270,13 @@ function RemoteCanvas({
         }
       }
     }
-    function poll(manual = false) {
+    function poll(manual = false, afterWrite = false): Promise<void> {
       // A pull may join a background read already in progress.
       if (manual) setRefreshing(true);
-      if (pending) return pending;
+      if (pending)
+        return afterWrite
+          ? pending.then(() => (current ? poll() : undefined))
+          : pending;
       clearTimeout(timer);
       pending = update().finally(() => {
         pending = undefined;
@@ -263,6 +288,8 @@ function RemoteCanvas({
     poll();
     return () => {
       current = false;
+      balances.current = false;
+      spend.current = false;
       abort.abort();
       clearTimeout(timer);
       read.current = async () => {};
@@ -270,6 +297,7 @@ function RemoteCanvas({
   }, [profile, active, client, toKeep, transport]);
 
   const scope = controllerScope(profile);
+  const swapScope = [scope, profile.notes?.file ?? ''].join(':');
   const notes = useMemo(() => controllerNotes(profile), [profile]);
   useEffect(() => notes.close, [notes]);
   const sendSubscription = useCallback(
@@ -328,6 +356,7 @@ function RemoteCanvas({
         });
       cacheBlocked.current = true;
       await clearControllerSnapshot(profile);
+      await clearSwap(swapScope);
       await forgetControllerAlerts(scope);
       notes.erase();
       await forget();
@@ -419,6 +448,20 @@ function RemoteCanvas({
           unit: view.unit,
           symbol: view.symbol,
         }
+      }
+      assetOptions={
+        live && snapshot && client.assetState?.available && client.pairedAssets
+          ? {
+              api: client.pairedAssets,
+              data: client.assetState,
+              sats: snapshot.balance.totalSats,
+              canSpend: pays,
+              hidden: view.hidden,
+              refresh,
+              scope: swapScope,
+              confirmSelection,
+            }
+          : undefined
       }
       switching={switching}
       canSpend={status?.permissions?.spend}
