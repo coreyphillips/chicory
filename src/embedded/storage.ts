@@ -5,6 +5,7 @@ import { openPaymentNotes } from './paymentNotes';
 import { NativeSqliteDatabase } from './sqlite';
 import { secureRandomBytes } from './random';
 import { markBoot } from '../services/perf';
+import { leasedFiles, signerSlots, clearFileIdentity } from './walletFiles';
 import type { Network } from '@beignet/wallet-core';
 export type StorageNamespace = Network | 'legacy';
 export const databaseKeyService = (namespace: StorageNamespace) =>
@@ -71,53 +72,118 @@ async function getDatabaseKey(
   return key;
 }
 
-const NAMESPACES: StorageNamespace[] = ['legacy', 'mainnet', 'testnet', 'regtest'];
+const NAMESPACES: StorageNamespace[] = [
+  'legacy',
+  'mainnet',
+  'testnet',
+  'regtest',
+];
+
+// The patch on the SQLCipher driver checks both the lease transaction and
+// every unlink. The stock delete method cannot report filesystem failures.
+type LeaseDatabase = ReturnType<typeof open> & {
+  walletFile(name: string, remove: boolean): boolean;
+};
+function acquireLease() {
+  if (!isSQLCipher()) {
+    throw new Error(
+      'This build is missing SQLCipher. Device wallets require encrypted storage.',
+    );
+  }
+  // A separate SQLite write lock excludes another runtime/process before keys
+  // are read. This database contains no wallet data and is never used for state.
+  const lease = open({ name: 'beignet-runtime-lease.sqlite' }) as LeaseDatabase;
+  let leaseOpen = true;
+  try {
+    lease.executeSync('PRAGMA busy_timeout = 0');
+    lease.executeSync('BEGIN EXCLUSIVE');
+  } catch {
+    lease.close();
+    throw new Error('The device wallet is already open in another runtime.');
+  }
+  function releaseLease() {
+    if (!leaseOpen) return;
+    leaseOpen = false;
+    try {
+      lease.executeSync('ROLLBACK');
+    } finally {
+      lease.close();
+    }
+  }
+  return {
+    releaseLease,
+    live: () => leaseOpen,
+    exists(name: string) {
+      if (!leaseOpen) throw new Error('The device wallet storage is closed.');
+      return lease.walletFile(name, false);
+    },
+    remove(name: string) {
+      if (!leaseOpen || !lease.walletFile(name, true))
+        throw new Error('Could not remove the closed wallet database.');
+    },
+  };
+}
 
 /**
  * Remove every device wallet from this phone: the encrypted databases of
- * every network slot and the keys that opened them. Nothing is read first and
- * nothing is kept. This is the owner's explicit choice to start over, made
+ * every network slot and the keys that opened them. Only the directory of
+ * extra slots is read. This is the owner's explicit choice to start over, made
  * with the wallet closed; it never runs while storage is open.
  */
 export async function eraseDeviceStorage(): Promise<void> {
   if (opening || activeDatabases.size > 0)
     throw new Error('Close the device wallet before erasing it.');
+  opening = true;
+  try {
+    const lease = acquireLease();
+    try {
+      await eraseClosedStorage(lease);
+    } finally {
+      lease.releaseLease();
+    }
+  } finally {
+    opening = false;
+  }
+}
+
+async function eraseClosedStorage(
+  lease: ReturnType<typeof acquireLease>,
+): Promise<void> {
   const failures: string[] = [];
   for (const namespace of NAMESPACES) {
-    const paths = [
-      'device-volume',
-      '/probe-db',
-      ...(['mainnet', 'testnet', 'regtest'] as const).map(
-        network => `/wallet/${network}.db`,
-      ),
-    ];
-    for (const path of paths) {
-      const name = safeDatabaseName(path, namespace);
-      try {
-        // Opening a name that does not exist creates an empty file, which the
-        // delete then removes along with any journal, so a slot that was never
-        // used costs nothing and a slot that was is gone.
-        open({ name }).delete();
-      } catch {
-        failures.push(name);
-      }
+    const volume = safeDatabaseName('device-volume', namespace);
+    const service = databaseKeyService(namespace);
+    try {
+      // Read the catalog even after a device change. A missing key for an
+      // existing vault is an error. An unused namespace has no vault at all.
+      const slots = lease.exists(volume)
+        ? await signerSlots(namespace, volume, service)
+        : [];
+      const paths = [
+        ...slots,
+        '/probe-db',
+        ...['mainnet', 'testnet', 'regtest'].map(
+          network => '/wallet/' + network + '.db',
+        ),
+      ];
+      for (const path of paths) lease.remove(safeDatabaseName(path, namespace));
+      // Keep the directory and keys until every referenced file is gone.
+      // Retrying a partially completed erase tolerates absent files.
+      lease.remove(volume);
+      if (!(await Keychain.resetGenericPassword({ service })))
+        failures.push(service);
+      if (!(await clearFileIdentity(namespace))) failures.push('identity');
+    } catch {
+      failures.push(namespace);
     }
-    const cleared = await Keychain.resetGenericPassword({
-      service: databaseKeyService(namespace),
-    }).catch(() => false);
-    if (!cleared) failures.push(databaseKeyService(namespace));
-  }
-  try {
-    open({ name: 'beignet-runtime-lease.sqlite' }).delete();
-  } catch {
-    // The lease holds no wallet data.
   }
   // The original unnamespaced vault's settings entry is also what the launch
   // screen reads as evidence that a device wallet exists; a phone that has
   // just been erased must not say "welcome back".
-  await Keychain.resetGenericPassword({
-    service: 'com.beignet.wallet.embedded.settings',
-  }).catch(() => false);
+  if (!failures.length)
+    await Keychain.resetGenericPassword({
+      service: 'com.beignet.wallet.embedded.settings',
+    }).catch(() => false);
   if (failures.length)
     throw new Error(
       `Some wallet data could not be removed (${failures.length} item${
@@ -147,31 +213,7 @@ async function initializeStorage(
   existingOnly: boolean,
   allowEmpty: boolean,
 ) {
-  if (!isSQLCipher()) {
-    throw new Error(
-      'This build is missing SQLCipher. Device wallets require encrypted storage.',
-    );
-  }
-  // A separate SQLite write lock excludes another runtime/process before keys
-  // are read. This database contains no wallet data and is never used for state.
-  const lease = open({ name: 'beignet-runtime-lease.sqlite' });
-  let leaseOpen = true;
-  try {
-    lease.executeSync('PRAGMA busy_timeout = 0');
-    lease.executeSync('BEGIN EXCLUSIVE');
-  } catch {
-    lease.close();
-    throw new Error('The device wallet is already open in another runtime.');
-  }
-  function releaseLease() {
-    if (!leaseOpen) return;
-    leaseOpen = false;
-    try {
-      lease.executeSync('ROLLBACK');
-    } finally {
-      lease.close();
-    }
-  }
+  const { live, releaseLease, remove } = acquireLease();
   let encryptionKey: string;
   try {
     encryptionKey = await getDatabaseKey(namespace, existingOnly);
@@ -182,8 +224,13 @@ async function initializeStorage(
   const databases = new Map<string, NativeSqliteDatabase>();
   function openDatabase(
     path: string,
-    openOptions?: { failOnCreate?: boolean },
+    openOptions?: {
+      failOnCreate?: boolean;
+      readonly?: boolean;
+      timeout?: number;
+    },
   ): NativeSqliteDatabase {
+    if (!live()) throw new Error('The device wallet storage is closed.');
     const name = safeDatabaseName(path, namespace);
     if (activeDatabases.has(name)) {
       throw new Error('This device wallet is already open.');
@@ -194,7 +241,12 @@ async function initializeStorage(
     const opened = Date.now();
     const native = open(
       openOptions?.failOnCreate
-        ? { name, encryptionKey, failOnCreate: true }
+        ? {
+            name,
+            encryptionKey,
+            failOnCreate: true,
+            ...(openOptions.readonly && { readOnly: true }),
+          }
         : { name, encryptionKey },
     );
     let database: NativeSqliteDatabase;
@@ -208,7 +260,7 @@ async function initializeStorage(
         `open:${path.slice(path.lastIndexOf('/') + 1) || path}`,
         `${Date.now() - opened}ms`,
       );
-      database = new NativeSqliteDatabase(native);
+      database = new NativeSqliteDatabase(native, openOptions);
     } catch (error) {
       native.close();
       throw error;
@@ -310,9 +362,27 @@ async function initializeStorage(
   return {
     databaseFactory,
     volume,
+    walletFiles: leasedFiles(namespace, {
+      volume,
+      live,
+      isOpen: path => activeDatabases.has(safeDatabaseName(path, namespace)),
+      open: (path, options) =>
+        openDatabase(path, {
+          failOnCreate: options.fileMustExist,
+          readonly: options.readonly,
+          timeout: options.timeout,
+        }),
+      remove: path => {
+        if (!live()) throw new Error('The device wallet storage is closed.');
+        const name = safeDatabaseName(path, namespace);
+        if (activeDatabases.has(name))
+          throw new Error('The database is still open.');
+        remove(name);
+      },
+    }),
     openPaymentNotes: () => openPaymentNotes(files),
     async existingRegistryNamespaces(): Promise<StorageNamespace[]> {
-      if (!leaseOpen) throw new Error('The device wallet storage is closed.');
+      if (!live()) throw new Error('The device wallet storage is closed.');
       const namespaces: StorageNamespace[] = [
         'legacy',
         'mainnet',
@@ -330,8 +400,7 @@ async function initializeStorage(
         const key = await Keychain.getGenericPassword({
           service: databaseKeyService(value),
         });
-        if (!leaseOpen)
-          throw new Error('The device wallet storage is closed.');
+        if (!live()) throw new Error('The device wallet storage is closed.');
         if (key) found.push(value);
       }
       return found;
@@ -339,12 +408,12 @@ async function initializeStorage(
     async readRegistry(
       sourceNamespace: StorageNamespace,
     ): Promise<Uint8Array | null> {
-      if (!leaseOpen) throw new Error('The device wallet storage is closed.');
+      if (!live()) throw new Error('The device wallet storage is closed.');
       if (sourceNamespace === namespace)
         return volume.read('/wallet/registry.json');
       // The current exclusive lease protects all network slots. A sibling read never creates a key or database.
       const sourceKey = await getDatabaseKey(sourceNamespace, true);
-      if (!leaseOpen) throw new Error('The device wallet storage is closed.');
+      if (!live()) throw new Error('The device wallet storage is closed.');
       const source = open({
         name: safeDatabaseName('device-volume', sourceNamespace),
         encryptionKey: sourceKey,

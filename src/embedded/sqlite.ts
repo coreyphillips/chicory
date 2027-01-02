@@ -55,13 +55,21 @@ export class NativeSqliteDatabase {
   private closed = false;
   private poisoned = false;
 
-  constructor(private readonly native: SynchronousDatabase) {
-    this.native.executeSync('PRAGMA journal_mode = WAL');
+  constructor(
+    private readonly native: SynchronousDatabase,
+    options?: { readonly?: boolean; timeout?: number },
+  ) {
+    if (!options?.readonly)
+      this.native.executeSync('PRAGMA journal_mode = WAL');
     this.native.executeSync('PRAGMA synchronous = FULL');
     this.native.executeSync('PRAGMA fullfsync = ON');
     this.native.executeSync('PRAGMA checkpoint_fullfsync = ON');
     this.native.executeSync('PRAGMA foreign_keys = ON');
-    this.native.executeSync('PRAGMA busy_timeout = 5000');
+    this.native.executeSync(
+      options?.timeout === 0
+        ? 'PRAGMA busy_timeout = 0'
+        : 'PRAGMA busy_timeout = 5000',
+    );
     const mode = this.native.executeSync('PRAGMA synchronous').rows[0];
     if (!mode || Number(Object.values(mode)[0]) !== 2) {
       this.native.close();
@@ -140,7 +148,7 @@ export class NativeSqliteDatabase {
     // A mobile engine must never downgrade the disk barrier for performance.
     if (
       /^\s*synchronous\s*=/i.test(sql) &&
-      !/^\s*synchronous\s*=\s*(?:FULL|2)\s*;?\s*$/i.test(sql)
+      !/^\s*synchronous\s*=\s*(?:FULL|2|EXTRA|3)\s*;?\s*$/i.test(sql)
     ) {
       throw new Error('The mobile wallet requires SQLite synchronous=FULL.');
     }
@@ -152,44 +160,54 @@ export class NativeSqliteDatabase {
       : rows;
   }
 
-  transaction<F extends (...args: any[]) => any>(fn: F): F {
-    const wrapped = (...args: Parameters<F>): ReturnType<F> => {
-      const outer = this.depth === 0;
-      const savepoint = `beignet_${++this.sequence}`;
-      this.query(outer ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${savepoint}`);
-      this.depth++;
-      let committing = false;
-      try {
-        const result = fn(...args);
-        if (
-          result &&
-          typeof (result as { then?: unknown }).then === 'function'
-        ) {
-          throw new Error(
-            'A durable wallet transaction cannot be asynchronous.',
-          );
-        }
-        committing = true;
-        this.query(outer ? 'COMMIT' : `RELEASE SAVEPOINT ${savepoint}`);
-        return result;
-      } catch (error) {
+  transaction<F extends (...args: any[]) => any>(
+    fn: F,
+  ): F & { immediate: F; exclusive: F } {
+    const mode =
+      (begin: string) =>
+      (...args: Parameters<F>): ReturnType<F> => {
+        const outer = this.depth === 0;
+        const savepoint = `beignet_${++this.sequence}`;
+        this.query(outer ? begin : `SAVEPOINT ${savepoint}`);
+        this.depth++;
+        let committing = false;
         try {
-          this.query(outer ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${savepoint}`);
-          if (!outer) {
-            this.query(`RELEASE SAVEPOINT ${savepoint}`);
+          const result = fn(...args);
+          if (
+            result &&
+            typeof (result as { then?: unknown }).then === 'function'
+          ) {
+            throw new Error(
+              'A durable wallet transaction cannot be asynchronous.',
+            );
           }
-        } catch {
-          this.poisoned = true;
+          committing = true;
+          this.query(outer ? 'COMMIT' : `RELEASE SAVEPOINT ${savepoint}`);
+          return result;
+        } catch (error) {
+          try {
+            this.query(
+              outer ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${savepoint}`,
+            );
+            if (!outer) {
+              this.query(`RELEASE SAVEPOINT ${savepoint}`);
+            }
+          } catch {
+            this.poisoned = true;
+          }
+          // Even a successful rollback cannot undo advanced in-memory channel
+          // state after a failed commit barrier. Stop all use until restart.
+          if (committing) this.poisoned = true;
+          throw error;
+        } finally {
+          this.depth--;
         }
-        // Even a successful rollback cannot undo advanced in-memory channel
-        // state after a failed commit barrier. Stop all use until restart.
-        if (committing) this.poisoned = true;
-        throw error;
-      } finally {
-        this.depth--;
-      }
-    };
-    return wrapped as F;
+      };
+    const immediate = mode('BEGIN IMMEDIATE') as F;
+    return Object.assign(immediate, {
+      immediate,
+      exclusive: mode('BEGIN EXCLUSIVE') as F,
+    });
   }
 
   backup(): never {
